@@ -19,8 +19,40 @@ jobs:
         run: cargo build --workspace --locked
       - name: Cài FFmpeg (cho test video chạy ffmpeg thật)
         run: choco install ffmpeg -y --no-progress
+      - name: Tải pdfium.dll (bản ghim, kiểm SHA256) cho test đọc PDF thật
+        shell: pwsh
+        run: |
+          $url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8125/pdfium-win-x64.tgz"
+          Invoke-WebRequest -Uri $url -OutFile pdfium.tgz
+          $h = (Get-FileHash pdfium.tgz -Algorithm SHA256).Hash
+          if ($h -ne "9A964261760CFF52570AABF038AB346D3A5034DD8B30D0D5FE8861235D356B8B") { throw "Sai SHA256 pdfium.tgz: $h" }
+          New-Item -ItemType Directory -Force pdfium | Out-Null
+          tar -x -z -f pdfium.tgz -C pdfium bin/pdfium.dll
+          $dll = (Resolve-Path pdfium\bin\pdfium.dll).Path
+          $d = (Get-FileHash $dll -Algorithm SHA256).Hash
+          if ($d -ne "4B0DEC92555D69437BEF0DF37BE630181AB3E83A6823CA264EDE355A4F2EF994") { throw "Sai SHA256 pdfium.dll: $d" }
+          "PCTOOL_PDFIUM_LIB=$dll" >> $env:GITHUB_ENV
+      - name: Cài Tesseract + dữ liệu vie, eng (bản ghim, kiểm SHA256) cho test OCR thật
+        shell: pwsh
+        run: |
+          choco install tesseract -y --no-progress
+          $exe = "C:\Program Files\Tesseract-OCR\tesseract.exe"
+          if (-not (Test-Path $exe)) { throw "Không thấy $exe" }
+          & $exe --version
+          New-Item -ItemType Directory -Force tessdata | Out-Null
+          $base = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd"
+          $pins = @{ vie = "79DF64CAF7BCFB2A27DF5042ECB6121E196EADA34DA774956995747636D5BFA1"; eng = "7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2" }
+          foreach ($c in $pins.Keys) {
+            Invoke-WebRequest -Uri "$base/$c.traineddata" -OutFile "tessdata\$c.traineddata"
+            $h = (Get-FileHash "tessdata\$c.traineddata" -Algorithm SHA256).Hash
+            if ($h -ne $pins[$c]) { throw "Sai SHA256 $c.traineddata: $h" }
+          }
+          "PCTOOL_TESSERACT_EXE=$exe" >> $env:GITHUB_ENV
+          "PCTOOL_TESSDATA=$((Resolve-Path tessdata).Path)" >> $env:GITHUB_ENV
       - name: Test
         env:
-          # Không có ffmpeg thì test video thật báo LỖI thay vì lặng lẽ bỏ qua.
+          # Không có ffmpeg / pdfium / Tesseract thì test thật báo LỖI thay vì lặng lẽ bỏ qua.
           PCTOOL_REQUIRE_FFMPEG: "1"
+          PCTOOL_REQUIRE_PDFIUM: "1"
+          PCTOOL_REQUIRE_TESSERACT: "1"
         run: cargo test --workspace --locked
