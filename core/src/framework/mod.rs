@@ -1,6 +1,7 @@
 //! Khung chung: Check → Finding → Fix, bộ thực thi FixExecutor, quét, nhật ký, cài đặt.
 //! Viết lại từ PCTool.Core/Framework (C#).
 
+pub mod atomic_file;
 mod cancel;
 mod error;
 mod executor;

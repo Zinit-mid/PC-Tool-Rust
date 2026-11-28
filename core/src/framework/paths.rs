@@ -27,7 +27,31 @@ pub fn settings_file() -> PathBuf {
 pub fn program_data() -> PathBuf {
     // Hỏi thẳng Windows (SHGetKnownFolderPath) giống C# Environment.GetFolderPath,
     // không tin biến môi trường vì người dùng có thể tự đặt.
-    win::known_program_data().unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+    win::known_folder(&win::FOLDERID_PROGRAM_DATA)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+}
+
+/// Desktop của tài khoản đang chạy app (app chạy quyền Admin nên là tài khoản đã nâng quyền).
+/// `None` nếu Windows không trả lời.
+#[cfg(windows)]
+pub fn user_desktop() -> Option<PathBuf> {
+    win::known_folder(&win::FOLDERID_DESKTOP)
+}
+
+/// Desktop chung của mọi tài khoản (thường `C:\Users\Public\Desktop`).
+#[cfg(windows)]
+pub fn public_desktop() -> Option<PathBuf> {
+    win::known_folder(&win::FOLDERID_PUBLIC_DESKTOP)
+}
+
+#[cfg(not(windows))]
+pub fn user_desktop() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn public_desktop() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -42,7 +66,7 @@ mod win {
     use std::path::PathBuf;
 
     #[repr(C)]
-    struct Guid {
+    pub struct Guid {
         d1: u32,
         d2: u16,
         d3: u16,
@@ -50,11 +74,27 @@ mod win {
     }
 
     // FOLDERID_ProgramData {62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}
-    const FOLDERID_PROGRAM_DATA: Guid = Guid {
+    pub const FOLDERID_PROGRAM_DATA: Guid = Guid {
         d1: 0x62AB5D82,
         d2: 0xFDC1,
         d3: 0x4DC3,
         d4: [0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97],
+    };
+
+    // FOLDERID_Desktop {B4BFCC3A-DB2C-424C-B029-7FE99A87C641}
+    pub const FOLDERID_DESKTOP: Guid = Guid {
+        d1: 0xB4BFCC3A,
+        d2: 0xDB2C,
+        d3: 0x424C,
+        d4: [0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41],
+    };
+
+    // FOLDERID_PublicDesktop {C4AA340D-F20F-4863-AFEF-F87EF2E6BA25}
+    pub const FOLDERID_PUBLIC_DESKTOP: Guid = Guid {
+        d1: 0xC4AA340D,
+        d2: 0xF20F,
+        d3: 0x4863,
+        d4: [0xAF, 0xEF, 0xF8, 0x7E, 0xF2, 0xE6, 0xBA, 0x25],
     };
 
     #[link(name = "shell32")]
@@ -72,11 +112,11 @@ mod win {
         fn CoTaskMemFree(pv: *mut core::ffi::c_void);
     }
 
-    pub fn known_program_data() -> Option<PathBuf> {
+    pub fn known_folder(id: &Guid) -> Option<PathBuf> {
         let mut p: *mut u16 = std::ptr::null_mut();
         // SAFETY: gọi đúng chữ ký API; Windows cấp chuỗi kết thúc bằng 0, ta đọc rồi giải phóng bằng CoTaskMemFree.
         unsafe {
-            let hr = SHGetKnownFolderPath(&FOLDERID_PROGRAM_DATA, 0, 0, &mut p);
+            let hr = SHGetKnownFolderPath(id, 0, 0, &mut p);
             let result = if hr >= 0 && !p.is_null() {
                 let mut len = 0;
                 while *p.add(len) != 0 {
@@ -112,5 +152,15 @@ mod tests {
     fn data_dir_is_program_data_on_windows() {
         let s = data_dir().to_string_lossy().to_lowercase();
         assert!(s.ends_with(r"\programdata\pctool"), "{s}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn desktops_are_found_on_windows() {
+        let user = user_desktop().expect("Desktop riêng");
+        let public = public_desktop().expect("Desktop chung");
+        assert!(user.is_absolute(), "{}", user.display());
+        assert!(public.is_absolute(), "{}", public.display());
+        assert_ne!(user, public);
     }
 }

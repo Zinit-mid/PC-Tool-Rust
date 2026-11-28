@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use super::atomic_file::{self, with_suffix};
 use super::{FixOptions, logger, paths};
 
 /// File cài đặt lớn hơn mức này coi như hỏng (CLAUDE.md: file nhập ≤ 1.000.000 byte).
@@ -72,12 +73,6 @@ pub struct SettingsService {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(suffix);
-    PathBuf::from(s)
 }
 
 impl SettingsService {
@@ -210,37 +205,9 @@ fn read_limited(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
-/// Ghi nguyên tử: xoay vòng .bak1 → .bak2 → .bak3, ghi .tmp, rồi đổi tên đè lên file chính.
-/// Trên Windows, `fs::rename` thay thế file đích nếu đã có.
 fn save_atomic(path: &Path, data: &SettingsData) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-
-    if path.exists() {
-        let bak = |n: u8| with_suffix(path, &format!(".bak{n}"));
-        match fs::remove_file(bak(3)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        if bak(2).exists() {
-            fs::rename(bak(2), bak(3))?;
-        }
-        if bak(1).exists() {
-            fs::rename(bak(1), bak(2))?;
-        }
-        fs::copy(path, bak(1))?;
-    }
-
     let json = serde_json::to_string_pretty(data).map_err(std::io::Error::other)?;
-    let tmp = with_suffix(path, ".tmp");
-    {
-        use std::io::Write;
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(json.as_bytes())?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp, path)
+    atomic_file::write_atomic(path, json.as_bytes())
 }
 
 #[cfg(test)]
