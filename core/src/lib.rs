@@ -1,7 +1,9 @@
 //! Logic của PCTool (không có giao diện).
 
+pub mod cleanup;
 pub mod framework;
 pub mod hardware;
+pub mod sha256;
 pub mod system;
 
 /// Tên app, dùng chung cho core và app.

@@ -1,5 +1,6 @@
 //! Bộ chạy tiến trình giả cho kiểm thử: ghi lại lời gọi, trả kết quả định sẵn.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -11,6 +12,8 @@ pub struct ProcessCall {
     pub program: String,
     pub args: Vec<String>,
     pub timeout: Duration,
+    /// Thư mục làm việc (chỉ có khi gọi `run_in`).
+    pub dir: Option<PathBuf>,
 }
 
 pub struct FakeProcessRunner {
@@ -52,7 +55,23 @@ impl ProcessRunner for FakeProcessRunner {
             program: program.into(),
             args: args.iter().map(|a| a.to_string()).collect(),
             timeout,
+            dir: None,
         });
         self.result.clone()
+    }
+
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[&str],
+        dir: &Path,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<ProcessOutput, Error> {
+        let r = self.run(program, args, timeout, cancel);
+        if let Some(last) = self.calls.lock().unwrap().last_mut() {
+            last.dir = Some(dir.to_path_buf());
+        }
+        r
     }
 }

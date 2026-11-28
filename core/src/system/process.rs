@@ -2,7 +2,7 @@
 //! Viết lại từ PCTool.Core/AppInstaller/ProcessRunner.cs.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -36,6 +36,17 @@ pub trait ProcessRunner: Send + Sync {
         timeout: Duration,
         cancel: &CancelToken,
     ) -> Result<ProcessOutput, Error>;
+
+    /// Giống [`ProcessRunner::run`] nhưng chạy với thư mục làm việc `dir`
+    /// (ví dụ `icacls /save` cần đứng ở thư mục cha để ghi tên tương đối).
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[&str],
+        dir: &Path,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<ProcessOutput, Error>;
 }
 
 /// Chạy chương trình thật, ẩn cửa sổ, đọc stdout/stderr dạng UTF-8.
@@ -56,55 +67,79 @@ impl ProcessRunner for SystemProcessRunner {
         timeout: Duration,
         cancel: &CancelToken,
     ) -> Result<ProcessOutput, Error> {
-        cancel.check()?;
+        run_command(program, args, None, timeout, cancel)
+    }
 
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        hide_window(&mut command);
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[&str],
+        dir: &Path,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<ProcessOutput, Error> {
+        run_command(program, args, Some(dir), timeout, cancel)
+    }
+}
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| Error::other(format!("Không khởi động được {program}: {e}")))?;
+fn run_command(
+    program: &str,
+    args: &[&str],
+    dir: Option<&Path>,
+    timeout: Duration,
+    cancel: &CancelToken,
+) -> Result<ProcessOutput, Error> {
+    cancel.check()?;
 
-        let stdout = read_in_background(child.stdout.take());
-        let stderr = read_in_background(child.stderr.take());
-        let started = Instant::now();
+    let mut command = Command::new(program);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_window(&mut command);
 
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    return Ok(ProcessOutput {
-                        exit_code: status.code().unwrap_or(NO_EXIT_CODE),
-                        output: collect(&stdout),
-                        error: collect(&stderr),
-                        timed_out: false,
-                    });
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    kill_tree(&mut child);
-                    return Err(Error::other(format!("Lỗi khi chờ {program}: {e}")));
-                }
-            }
-            if cancel.is_cancelled() {
-                kill_tree(&mut child);
-                return Err(Error::Cancelled);
-            }
-            if started.elapsed() >= timeout {
-                kill_tree(&mut child);
+    let mut child = command
+        .spawn()
+        .map_err(|e| Error::other(format!("Không khởi động được {program}: {e}")))?;
+
+    let stdout = read_in_background(child.stdout.take());
+    let stderr = read_in_background(child.stderr.take());
+    let started = Instant::now();
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
                 return Ok(ProcessOutput {
-                    exit_code: NO_EXIT_CODE,
-                    output: String::new(),
-                    error: format!("Quá thời gian chờ ({} giây).", timeout.as_secs()),
-                    timed_out: true,
+                    exit_code: status.code().unwrap_or(NO_EXIT_CODE),
+                    output: collect(&stdout),
+                    error: collect(&stderr),
+                    timed_out: false,
                 });
             }
-            thread::sleep(POLL_INTERVAL);
+            Ok(None) => {}
+            Err(e) => {
+                kill_tree(&mut child);
+                return Err(Error::other(format!("Lỗi khi chờ {program}: {e}")));
+            }
         }
+        if cancel.is_cancelled() {
+            kill_tree(&mut child);
+            return Err(Error::Cancelled);
+        }
+        if started.elapsed() >= timeout {
+            kill_tree(&mut child);
+            return Ok(ProcessOutput {
+                exit_code: NO_EXIT_CODE,
+                output: String::new(),
+                error: format!("Quá thời gian chờ ({} giây).", timeout.as_secs()),
+                timed_out: true,
+            });
+        }
+        thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -190,6 +225,32 @@ mod tests {
             Err(Error::Other(msg)) => assert!(msg.contains("chuong-trinh-khong-ton-tai-123")),
             other => panic!("kết quả lạ: {other:?}"),
         }
+    }
+
+    #[test]
+    fn run_in_uses_the_given_working_directory() {
+        // Thư mục mã nguồn: không có tên rút gọn kiểu RUNNER~1 như thư mục tạm.
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        #[cfg(windows)]
+        let r = SystemProcessRunner.run_in(
+            &windows_path(r"System32\cmd.exe").to_string_lossy(),
+            &["/c", "cd"],
+            &dir,
+            Duration::from_secs(30),
+            &CancelToken::new(),
+        );
+        #[cfg(not(windows))]
+        let r = SystemProcessRunner.run_in(
+            "pwd",
+            &[],
+            &dir,
+            Duration::from_secs(30),
+            &CancelToken::new(),
+        );
+        let out = r.unwrap();
+        assert_eq!(out.exit_code, 0);
+        let shown = out.output.trim().to_lowercase();
+        assert_eq!(shown, dir.to_string_lossy().to_lowercase());
     }
 
     #[test]

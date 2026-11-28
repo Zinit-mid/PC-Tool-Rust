@@ -24,14 +24,14 @@ pub fn settings_file() -> PathBuf {
 }
 
 #[cfg(windows)]
-fn program_data() -> PathBuf {
+pub fn program_data() -> PathBuf {
     // Hỏi thẳng Windows (SHGetKnownFolderPath) giống C# Environment.GetFolderPath,
     // không tin biến môi trường vì người dùng có thể tự đặt.
     win::known_program_data().unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
 }
 
 #[cfg(not(windows))]
-fn program_data() -> PathBuf {
+pub fn program_data() -> PathBuf {
     std::env::temp_dir()
 }
 
