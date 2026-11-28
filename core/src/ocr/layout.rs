@@ -279,19 +279,8 @@ fn cut(items: Vec<&Item>, h: f32, depth: usize, out: &mut Vec<Block>) {
         return;
     }
     if items.len() > 1 && depth < 40 {
-        match vertical_split(&items, h) {
-            Some(VSplit::Table(groups)) => {
-                out.push(table_block(&items, &groups));
-                return;
-            }
-            Some(VSplit::Columns(groups)) => {
-                for g in groups {
-                    cut(subset(&items, &g), h, depth + 1, out);
-                }
-                return;
-            }
-            None => {}
-        }
+        // Chia ngang trước (tiêu đề, các đoạn), rồi mới chia dọc trong từng dải. Kiểm chứng trên
+        // CI Windows: chia dọc trước làm tiêu đề hẹp hơn cột trái bị gộp vào cột, cả trang thành bảng.
         // Chia ngang theo khe trắng giữa các đoạn.
         let hg = gaps(
             items.iter().map(|i| (i.rect.y0, i.rect.y1)).collect(),
@@ -331,6 +320,19 @@ fn cut(items: Vec<&Item>, h: f32, depth: usize, out: &mut Vec<Block>) {
                 return;
             }
         }
+        match vertical_split(&items, h) {
+            Some(VSplit::Table(groups)) => {
+                out.push(table_block(&items, &groups));
+                return;
+            }
+            Some(VSplit::Columns(groups)) => {
+                for g in groups {
+                    cut(subset(&items, &g), h, depth + 1, out);
+                }
+                return;
+            }
+            None => {}
+        }
     }
     let lines = build_lines(&items);
     out.push(Block::Lines(
@@ -362,7 +364,20 @@ pub fn layout_text(items: &[Item]) -> String {
         })
         .filter(|s| !s.trim().is_empty())
         .collect();
-    parts.join("\n\n")
+    // Các hàng bảng cách nhau rộng bị chia thành từng khối một dòng: nối lại không có dòng trống.
+    let row_like = |s: &str| !s.contains('\n') && s.contains('\t');
+    let mut out = String::new();
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push_str(if row_like(&parts[i - 1]) && row_like(p) {
+                "\n"
+            } else {
+                "\n\n"
+            });
+        }
+        out.push_str(p);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -458,6 +473,21 @@ mod tests {
         assert!(t.starts_with("TIÊU ĐỀ"), "{t}");
         assert!(
             t.find("Cột trái dòng bốn").unwrap() < t.find("Cột phải dòng một").unwrap(),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn narrow_title_above_two_columns_is_not_a_table() {
+        // Tiêu đề hẹp hơn cột trái (gặp trên CI Windows với font Arial).
+        let mut items = line_items("BẢN TIN TUẦN", 40.0, 740.0);
+        items.extend(para(&L[..3], 40.0, 712.0));
+        items.extend(para(&R[..3], 320.0, 712.0));
+        let t = layout_text(&items);
+        assert!(t.starts_with("BẢN TIN TUẦN\n\n"), "{t}");
+        assert!(!t.contains('\t'), "{t}");
+        assert!(
+            t.find("Cột trái dòng ba").unwrap() < t.find("Cột phải dòng một").unwrap(),
             "{t}"
         );
     }

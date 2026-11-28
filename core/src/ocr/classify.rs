@@ -130,6 +130,23 @@ pub fn is_legacy_vietnamese_font(name: &str) -> bool {
     tcvn3 || vni
 }
 
+/// Dấu gạch nối mềm (U+00AD) đứng riêng (cạnh khoảng trắng hoặc đầu/cuối) là dấu gạch "-" thật:
+/// nhiều font (Arial...) dùng chung một hình cho "-" và U+00AD nên PDF ghi nhầm (kiểm chứng trên
+/// CI Windows). U+00AD nằm giữa chữ (kiểu TCVN3 "Tr­êng") thì giữ nguyên để còn nhận ra lỗi bảng mã.
+pub fn fix_lone_soft_hyphens(chars: &mut [TextChar]) {
+    let n = chars.len();
+    for i in 0..n {
+        if chars[i].ch != '\u{AD}' {
+            continue;
+        }
+        let prev_space = i == 0 || chars[i - 1].ch.is_whitespace();
+        let next_space = i + 1 >= n || chars[i + 1].ch.is_whitespace();
+        if prev_space || next_space {
+            chars[i].ch = '-';
+        }
+    }
+}
+
 pub fn garble_stats<'a>(chars: impl IntoIterator<Item = &'a TextChar>) -> GarbleStats {
     let mut s = GarbleStats::default();
     for c in chars {
@@ -437,6 +454,14 @@ mod tests {
         // Một chữ "für" lẻ trong văn bản dài không bị coi là lỗi.
         let long = format!("{BODY} {BODY} für {BODY}");
         assert!(!garble_stats(line(&long, 0.0, 0.0).iter()).is_garbled());
+    }
+
+    #[test]
+    fn lone_soft_hyphen_becomes_dash_but_mid_word_stays() {
+        let mut cs = line("Độc lập \u{AD} Tự do Tr\u{AD}êng \u{AD}", 0.0, 0.0);
+        fix_lone_soft_hyphens(&mut cs);
+        let t: String = cs.iter().map(|c| c.ch).collect();
+        assert_eq!(t, "Độc lập - Tự do Tr\u{AD}êng -");
     }
 
     #[test]

@@ -148,7 +148,10 @@ pub fn build_args(
         a.push("--dpi".into());
         a.push(d.clamp(70, 1200).to_string());
     }
-    a.push("tsv".into());
+    // Bật đầu ra TSV bằng tham số, không dùng file cấu hình "tsv": file đó nằm trong
+    // tessdata\configs và có thể không có (kiểm chứng trên CI: thiếu thì Tesseract ra chữ thường).
+    a.push("-c".into());
+    a.push("tessedit_create_tsv=1".into());
     Ok(a)
 }
 
@@ -265,6 +268,11 @@ impl OcrEngine for Tesseract<'_> {
                 e.to_string()
             }));
         }
+        if !r.output.trim().is_empty() && !r.output.trim_start().starts_with("level\t") {
+            return Err(Error::other(
+                "Tesseract không trả kết quả dạng bảng TSV như mong đợi (bản Tesseract lạ?).",
+            ));
+        }
         Ok(parse_tsv(&r.output))
     }
 }
@@ -327,7 +335,7 @@ mod tests {
         assert_eq!(a[0], r"C:\Anh\a b.png");
         assert_eq!(a[1], "stdout");
         assert!(a.contains(&"vie+eng".to_string()));
-        assert_eq!(a.last().unwrap(), "tsv");
+        assert_eq!(a.last().unwrap(), "tessedit_create_tsv=1");
         assert!(
             build_args(
                 Path::new("-l"),
@@ -455,6 +463,36 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(e, Error::other("lỗi"));
+    }
+
+    #[test]
+    fn recognize_rejects_non_tsv_output() {
+        let run = FakeProcessRunner::ok("Xin chào\n");
+        let t = Tesseract::new(&run, Path::new(r"C:\T\tesseract.exe"));
+        let e = t
+            .recognize(
+                Path::new(r"C:\a.png"),
+                "vie",
+                OcrLayout::Auto,
+                None,
+                &CancelToken::new(),
+            )
+            .unwrap_err();
+        assert!(e.to_string().contains("TSV"), "{e}");
+        // Ảnh trống: Tesseract có thể không in gì.
+        let empty = FakeProcessRunner::ok("");
+        let t = Tesseract::new(&empty, Path::new(r"C:\T\tesseract.exe"));
+        assert!(
+            t.recognize(
+                Path::new(r"C:\a.png"),
+                "vie",
+                OcrLayout::Auto,
+                None,
+                &CancelToken::new()
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]

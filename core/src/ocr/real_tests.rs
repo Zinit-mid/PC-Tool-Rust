@@ -69,8 +69,9 @@ fn tesseract_paths() -> Option<(PathBuf, PathBuf)> {
 fn font_file() -> PathBuf {
     let candidates = [
         r"C:\Windows\Fonts\arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        // Liberation Sans cùng số đo với Arial: chạy trên Linux giống Windows hơn.
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ];
     candidates
         .iter()

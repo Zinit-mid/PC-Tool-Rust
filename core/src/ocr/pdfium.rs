@@ -221,6 +221,7 @@ impl PdfSource for PdfiumDocument {
                 map_error: false,
             });
         }
+        super::classify::fix_lone_soft_hyphens(&mut chars);
         let mut images = Vec::new();
         collect_images(page.objects().iter(), &mut images);
         Ok(PageData {
