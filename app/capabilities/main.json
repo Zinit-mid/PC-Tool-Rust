@@ -1,0 +1,17 @@
+{
+  "identifier": "main",
+  "description": "Quyền của cửa sổ chính: chỉ các lệnh của PC Tool và nhận sự kiện tiến độ / nhật ký.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:default",
+    "allow-ping",
+    "allow-bao-san-sang",
+    "allow-lay-cai-dat",
+    "allow-doi-cai-dat",
+    "allow-lay-nhat-ky",
+    "allow-mo-thu-muc-nhat-ky",
+    "allow-xac-nhan-sua",
+    "allow-bo-sua",
+    "allow-dung-viec"
+  ]
+}

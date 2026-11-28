@@ -1,0 +1,44 @@
+//! Cầu nối giữa giao diện và lõi. Rust thuần, không cần cửa sổ, test được.
+
+pub mod fixes;
+pub mod jobs;
+pub mod log;
+pub mod settings;
+
+use std::sync::Arc;
+
+use pctool_core::framework::restore_point::RestorePoints;
+use pctool_core::framework::{FixExecutor, SettingsService};
+
+pub use fixes::{FixPreview, PendingFixes};
+pub use jobs::{EventSink, JobEvent, JobKind, JobOutput, Jobs};
+pub use log::LogBuffer;
+
+/// Trạng thái chung của app, dùng cho mọi lệnh.
+pub struct AppState {
+    pub settings: Arc<SettingsService>,
+    pub jobs: Arc<Jobs>,
+    pub pending: PendingFixes,
+    pub executor: Arc<FixExecutor>,
+    pub log: Arc<LogBuffer>,
+}
+
+impl AppState {
+    pub fn new(settings: Arc<SettingsService>, restore_points: Arc<dyn RestorePoints>) -> Self {
+        Self {
+            settings,
+            jobs: Arc::new(Jobs::new()),
+            pending: PendingFixes::new(),
+            executor: Arc::new(FixExecutor::new(restore_points)),
+            log: Arc::new(LogBuffer::new()),
+        }
+    }
+}
+
+/// Khóa không bị "nhiễm độc" khi một luồng khác panic lúc đang giữ khóa.
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) mod test_support;

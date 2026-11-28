@@ -141,6 +141,23 @@ impl SettingsService {
         self.update(|d| d.dry_run_default = on)
     }
 
+    /// Số phút tắt tạm Defender mặc định. Chỉ nhận 15, 30, 60; số khác bị từ chối (trả `false`,
+    /// không đổi gì) để giao diện không lặng lẽ lưu một giá trị khác với điều người dùng chọn.
+    pub fn set_defender_off_minutes(&self, minutes: i32) -> bool {
+        if !matches!(minutes, 15 | 30 | 60) {
+            return false;
+        }
+        self.update(|d| d.defender_off_minutes = minutes)
+    }
+
+    /// Số ngày giữ nhật ký. Chỉ nhận 7 đến 365; số khác bị từ chối (trả `false`, không đổi gì).
+    pub fn set_log_retention_days(&self, days: i32) -> bool {
+        if !(7..=365).contains(&days) {
+            return false;
+        }
+        self.update(|d| d.log_retention_days = days)
+    }
+
     /// Trả về false nếu không ghi được (file chỉ đọc hoặc lỗi ổ đĩa).
     /// Giá trị trong bộ nhớ vẫn đổi để phiên này an toàn.
     fn update(&self, change: impl FnOnce(&mut SettingsData)) -> bool {
@@ -401,5 +418,35 @@ mod tests {
 
         assert_eq!(r.outcome, FixOutcome::Blocked);
         assert_eq!(fix.execute_calls(), 0);
+    }
+    #[test]
+    fn defender_minutes_only_accepts_15_30_60() {
+        let dir = TempDir::new("defender-minutes");
+        let s = SettingsService::open(dir.file());
+        assert!(s.set_defender_off_minutes(60));
+        assert_eq!(s.defender_off_minutes(), 60);
+        for bad in [0, 14, 45, 61, -30] {
+            assert!(!s.set_defender_off_minutes(bad), "{bad}");
+            assert_eq!(
+                s.defender_off_minutes(),
+                60,
+                "{bad} không được làm đổi giá trị"
+            );
+        }
+        let again = SettingsService::open(dir.file());
+        assert_eq!(again.defender_off_minutes(), 60, "đã lưu ra file");
+    }
+
+    #[test]
+    fn log_days_only_accepts_7_to_365() {
+        let dir = TempDir::new("log-days");
+        let s = SettingsService::open(dir.file());
+        assert!(s.set_log_retention_days(7));
+        assert!(s.set_log_retention_days(365));
+        assert_eq!(s.data().log_retention_days, 365);
+        for bad in [0, 6, 366, -1] {
+            assert!(!s.set_log_retention_days(bad), "{bad}");
+        }
+        assert_eq!(s.data().log_retention_days, 365);
     }
 }
