@@ -6,7 +6,7 @@ mod error;
 mod executor;
 mod finding;
 mod fix_result;
-mod local_time;
+pub mod local_time;
 pub mod logger;
 pub mod paths;
 pub mod restore_point;
