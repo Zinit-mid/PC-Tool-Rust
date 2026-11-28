@@ -20,11 +20,11 @@ use crate::cleanup::fs_util::test_support::TestDir;
 use crate::framework::CancelToken;
 use crate::system::SystemProcessRunner;
 
-fn required(var: &str) -> bool {
+pub(crate) fn required(var: &str) -> bool {
     std::env::var(var).is_ok_and(|v| v == "1")
 }
 
-fn pdfium() -> Option<&'static Pdfium> {
+pub(crate) fn pdfium() -> Option<&'static Pdfium> {
     let lib = std::env::var_os("PCTOOL_PDFIUM_LIB").map(PathBuf::from);
     match lib {
         Some(p) if p.is_file() => Some(load_for_tests(&p).expect("nạp được pdfium")),
@@ -66,7 +66,7 @@ fn tesseract_paths() -> Option<(PathBuf, PathBuf)> {
     found
 }
 
-fn font_file() -> PathBuf {
+pub(crate) fn font_file() -> PathBuf {
     let candidates = [
         r"C:\Windows\Fonts\arial.ttf",
         // Liberation Sans cùng số đo với Arial: chạy trên Linux giống Windows hơn.
@@ -81,10 +81,10 @@ fn font_file() -> PathBuf {
 }
 
 /// Một dòng chữ cần đặt lên trang: (x, y, cỡ chữ, nội dung).
-type Line<'a> = (f32, f32, f32, &'a str);
+pub(crate) type Line<'a> = (f32, f32, f32, &'a str);
 
 /// Tạo một trang A4 có các dòng chữ (font TrueType nhúng, có bảng ToUnicode).
-fn add_text_page(doc: &mut PdfDocument<'static>, font: PdfFontToken, lines: &[Line]) {
+pub(crate) fn add_text_page(doc: &mut PdfDocument<'static>, font: PdfFontToken, lines: &[Line]) {
     let mut page = doc
         .pages_mut()
         .create_page_at_end(PdfPagePaperSize::a4())
@@ -103,7 +103,7 @@ fn add_text_page(doc: &mut PdfDocument<'static>, font: PdfFontToken, lines: &[Li
 }
 
 /// Dựng trang 0 của `src` thành ảnh rồi đặt ảnh đó vào vùng `rect` của một trang mới (giả lập scan).
-fn add_image_of(
+pub(crate) fn add_image_of(
     pdfium: &'static Pdfium,
     doc: &mut PdfDocument<'static>,
     src_pdf: &Path,
@@ -146,7 +146,7 @@ fn add_image_of(
     }
 }
 
-fn new_doc(pdfium: &'static Pdfium) -> (PdfDocument<'static>, PdfFontToken) {
+pub(crate) fn new_doc(pdfium: &'static Pdfium) -> (PdfDocument<'static>, PdfFontToken) {
     let mut doc = pdfium.create_new_pdf().unwrap();
     let font = doc
         .fonts_mut()
@@ -155,12 +155,17 @@ fn new_doc(pdfium: &'static Pdfium) -> (PdfDocument<'static>, PdfFontToken) {
     (doc, font)
 }
 
-const VI_1: &str = "Cộng hòa xã hội chủ nghĩa Việt Nam";
-const VI_2: &str = "Độc lập - Tự do - Hạnh phúc";
-const VI_3: &str = "Hà Nội, ngày 28 tháng 11 năm 2026";
+pub(crate) const VI_1: &str = "Cộng hòa xã hội chủ nghĩa Việt Nam";
+pub(crate) const VI_2: &str = "Độc lập - Tự do - Hạnh phúc";
+pub(crate) const VI_3: &str = "Hà Nội, ngày 28 tháng 11 năm 2026";
 
 /// File một trang chỉ có chữ, để dùng làm "ảnh chụp".
-fn make_source(pdfium: &'static Pdfium, dir: &TestDir, name: &str, lines: &[Line]) -> PathBuf {
+pub(crate) fn make_source(
+    pdfium: &'static Pdfium,
+    dir: &TestDir,
+    name: &str,
+    lines: &[Line],
+) -> PathBuf {
     let (mut doc, font) = new_doc(pdfium);
     add_text_page(&mut doc, font, lines);
     let p = dir.join(name);
