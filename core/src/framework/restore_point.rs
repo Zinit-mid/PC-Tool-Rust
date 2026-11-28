@@ -99,8 +99,7 @@ impl RestorePointService {
             .unwrap_or("")
             .split('\n')
             .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .next_back()
+            .rfind(|l| !l.is_empty())
             .unwrap_or("");
 
         if last_line == "CREATED" {
