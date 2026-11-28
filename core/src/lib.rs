@@ -6,6 +6,7 @@ pub mod hardware;
 pub mod installer;
 pub mod sha256;
 pub mod system;
+pub mod uninstall;
 pub mod video;
 
 /// Tên app, dùng chung cho core và app.
