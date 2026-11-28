@@ -1,0 +1,1062 @@
+{
+  "phien_ban": 1,
+  "muc": [
+    {
+      "ma": "kernel-power-41",
+      "ten": "Máy khởi động lại mà không tắt đúng cách (Kernel-Power 41)",
+      "nguon": "Microsoft-Windows-Kernel-Power",
+      "ma_loi": [
+        "41"
+      ],
+      "tu_khoa": [
+        "rebooted without cleanly shutting down"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Máy tự tắt hoặc tự khởi động lại; sau đó Event Viewer có sự kiện 41 mức Critical.",
+      "nguyen_nhan": [
+        "Lỗi màn hình xanh (stop error)",
+        "Mất điện, bộ nguồn yếu/hỏng, pin hết",
+        "Máy bị treo rồi bị bấm giữ nút nguồn để tắt",
+        "Quá nhiệt",
+        "Ép xung (overclock)"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã BugcheckCode trong sự kiện 41: khác 0 thì đổi sang hệ 16 và tra như lỗi màn hình xanh",
+        "Xem các sự kiện xảy ra ngay trước lần tắt (ví dụ 6008) trong log System và Application",
+        "Kiểm tra máy có quá nóng không",
+        "Xem có đang ép xung không"
+      ],
+      "cac_buoc_sua": [
+        "Kiểm tra RAM",
+        "Tắt ép xung, đưa cấu hình về mặc định",
+        "Kiểm tra công suất bộ nguồn, cân nhắc dùng bộ lưu điện (UPS)",
+        "Xử lý quá nhiệt (vệ sinh quạt, tản nhiệt)"
+      ],
+      "rui_ro": "Bấm giữ nút nguồn để tắt máy làm gián đoạn quá trình tắt của Windows; chỉ dùng khi không còn cách khác.",
+      "hoan_tac": "Các bước trên chủ yếu là kiểm tra; đổi cấu hình ép xung thì ghi lại thông số cũ để đặt lại.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "eventlog-6008",
+      "ten": "Lần tắt máy trước bị bất thường (EventLog 6008)",
+      "nguon": "EventLog",
+      "ma_loi": [
+        "6008"
+      ],
+      "tu_khoa": [
+        "previous system shutdown",
+        "unexpected"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Event Viewer ghi lần tắt máy trước là bất thường, thường đi kèm sự kiện Kernel-Power 41.",
+      "nguyen_nhan": [
+        "Máy bị tắt đột ngột (mất điện, treo, màn hình xanh, bấm giữ nút nguồn)"
+      ],
+      "cach_kiem_tra": [
+        "Xem có sự kiện Kernel-Power 41 cùng thời điểm không",
+        "Xem các sự kiện ngay trước giờ tắt trong log System và Application"
+      ],
+      "cac_buoc_sua": [
+        "Làm theo hướng dẫn của mục Kernel-Power 41"
+      ],
+      "rui_ro": "Không có rủi ro vì đây chỉ là bước kiểm tra.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "bsod-chung",
+      "ten": "Lỗi màn hình xanh (stop code / bugcheck)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "bugcheck",
+        "bluescreen",
+        "blue screen",
+        "stop code",
+        "màn hình xanh",
+        "minidump"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Máy hiện màn hình xanh rồi khởi động lại; Windows có thể ghi file minidump.",
+      "nguyen_nhan": [
+        "Driver của hãng thứ ba (Microsoft cho biết đây là nguyên nhân phổ biến nhất)",
+        "Phần cứng hoặc driver của thiết bị mới lắp",
+        "Phần mềm"
+      ],
+      "cach_kiem_tra": [
+        "Ghi lại mã stop code",
+        "Mở Trình quản lý thiết bị, tìm thiết bị có dấu chấm than",
+        "Xem ổ hệ thống còn trống 10–15% không",
+        "Nhớ lại gần đây có lắp phần cứng hay cài driver mới không"
+      ],
+      "cac_buoc_sua": [
+        "Gỡ phần cứng mới lắp",
+        "Cài bản cập nhật Windows mới nhất",
+        "Cập nhật hoặc gỡ driver của thiết bị bị lỗi",
+        "Giữ ổ hệ thống còn trống 10–15%",
+        "Cập nhật BIOS/firmware",
+        "Kiểm tra phần cứng và RAM",
+        "Nếu cần: khôi phục Windows về điểm khôi phục"
+      ],
+      "rui_ro": "Công cụ Driver Verifier tốn nhiều CPU, có thể làm máy chậm và gây thêm màn hình xanh; không bật cho tất cả driver cùng lúc.",
+      "hoan_tac": "Khôi phục điểm khôi phục hoặc cài lại driver cũ nếu bản mới làm lỗi nặng hơn.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/resolving-blue-screen-errors-in-windows-60b01860-58f2-be66-7516-5c45a66ae3c6",
+        "https://learn.microsoft.com/en-US/windows/client-management/troubleshoot-stop-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "bugcheck-0a",
+      "ten": "Màn hình xanh mã 0x0000000A (IRQL_NOT_LESS_OR_EQUAL)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x0000000a",
+        "irql_not_less_or_equal"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Màn hình xanh hoặc sự kiện bugcheck có mã IRQL_NOT_LESS_OR_EQUAL (0x0000000a).",
+      "nguyen_nhan": [
+        "Thường do driver hoặc phần cứng; cần xem driver nào được nhắc trong minidump"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã và tên driver trong thông báo/minidump",
+        "Đối chiếu với mục Lỗi màn hình xanh chung"
+      ],
+      "cac_buoc_sua": [
+        "Làm theo các bước của mục Lỗi màn hình xanh chung (cập nhật Windows, cập nhật/gỡ driver lỗi, kiểm tra RAM)"
+      ],
+      "rui_ro": "Trùng mã chưa đủ kết luận nguyên nhân; cần xem driver/thiết bị cụ thể.",
+      "hoan_tac": "Như mục Lỗi màn hình xanh chung.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "bugcheck-1e",
+      "ten": "Màn hình xanh mã 0x0000001E (KMODE_EXCEPTION_NOT_HANDLED)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x0000001e",
+        "kmode_exception_not_handled"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Màn hình xanh hoặc sự kiện bugcheck có mã KMODE_EXCEPTION_NOT_HANDLED (0x0000001e).",
+      "nguyen_nhan": [
+        "Thường do driver hoặc phần cứng; cần xem driver nào được nhắc trong minidump"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã và tên driver trong thông báo/minidump",
+        "Đối chiếu với mục Lỗi màn hình xanh chung"
+      ],
+      "cac_buoc_sua": [
+        "Làm theo các bước của mục Lỗi màn hình xanh chung (cập nhật Windows, cập nhật/gỡ driver lỗi, kiểm tra RAM)"
+      ],
+      "rui_ro": "Trùng mã chưa đủ kết luận nguyên nhân; cần xem driver/thiết bị cụ thể.",
+      "hoan_tac": "Như mục Lỗi màn hình xanh chung.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2",
+        "https://learn.microsoft.com/en-US/windows/client-management/troubleshoot-stop-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "bugcheck-3b",
+      "ten": "Màn hình xanh mã 0x0000003B (SYSTEM_SERVICE_EXCEPTION)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x0000003b",
+        "system_service_exception"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Màn hình xanh hoặc sự kiện bugcheck có mã SYSTEM_SERVICE_EXCEPTION (0x0000003b).",
+      "nguyen_nhan": [
+        "Thường do driver hoặc phần cứng; cần xem driver nào được nhắc trong minidump"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã và tên driver trong thông báo/minidump",
+        "Đối chiếu với mục Lỗi màn hình xanh chung"
+      ],
+      "cac_buoc_sua": [
+        "Làm theo các bước của mục Lỗi màn hình xanh chung (cập nhật Windows, cập nhật/gỡ driver lỗi, kiểm tra RAM)"
+      ],
+      "rui_ro": "Trùng mã chưa đủ kết luận nguyên nhân; cần xem driver/thiết bị cụ thể.",
+      "hoan_tac": "Như mục Lỗi màn hình xanh chung.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "bugcheck-50",
+      "ten": "Màn hình xanh mã 0x00000050 (PAGE_FAULT_IN_NONPAGED_AREA)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x00000050",
+        "page_fault_in_nonpaged_area"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Màn hình xanh hoặc sự kiện bugcheck có mã PAGE_FAULT_IN_NONPAGED_AREA (0x00000050).",
+      "nguyen_nhan": [
+        "Thường do driver hoặc phần cứng; cần xem driver nào được nhắc trong minidump"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã và tên driver trong thông báo/minidump",
+        "Đối chiếu với mục Lỗi màn hình xanh chung"
+      ],
+      "cac_buoc_sua": [
+        "Làm theo các bước của mục Lỗi màn hình xanh chung (cập nhật Windows, cập nhật/gỡ driver lỗi, kiểm tra RAM)"
+      ],
+      "rui_ro": "Trùng mã chưa đủ kết luận nguyên nhân; cần xem driver/thiết bị cụ thể.",
+      "hoan_tac": "Như mục Lỗi màn hình xanh chung.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2",
+        "https://learn.microsoft.com/en-US/windows/client-management/troubleshoot-stop-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "bugcheck-7e",
+      "ten": "Màn hình xanh mã 0x0000007E (SYSTEM_THREAD_EXCEPTION_NOT_HANDLED)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x0000007e",
+        "system_thread_exception_not_handled"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Màn hình xanh hoặc sự kiện bugcheck có mã SYSTEM_THREAD_EXCEPTION_NOT_HANDLED (0x0000007e).",
+      "nguyen_nhan": [
+        "Thường do driver hoặc phần cứng; cần xem driver nào được nhắc trong minidump"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã và tên driver trong thông báo/minidump",
+        "Đối chiếu với mục Lỗi màn hình xanh chung"
+      ],
+      "cac_buoc_sua": [
+        "Làm theo các bước của mục Lỗi màn hình xanh chung (cập nhật Windows, cập nhật/gỡ driver lỗi, kiểm tra RAM)"
+      ],
+      "rui_ro": "Trùng mã chưa đủ kết luận nguyên nhân; cần xem driver/thiết bị cụ thể.",
+      "hoan_tac": "Như mục Lỗi màn hình xanh chung.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "whea-uncorrectable",
+      "ten": "Màn hình xanh WHEA_UNCORRECTABLE_ERROR (lỗi phần cứng)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "whea_uncorrectable_error"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Máy tắt đột ngột/màn hình xanh với mã WHEA_UNCORRECTABLE_ERROR.",
+      "nguyen_nhan": [
+        "Lỗi phần cứng được Windows phát hiện"
+      ],
+      "cach_kiem_tra": [
+        "Xem thông báo có nhắc tên driver/thiết bị không",
+        "Nhớ lại gần đây có cập nhật, đổi driver hay cài app không"
+      ],
+      "cac_buoc_sua": [
+        "Cập nhật Windows và driver qua Windows Update (Microsoft khuyên làm trước)",
+        "Cập nhật driver của thiết bị được nhắc trong thông báo",
+        "Dùng System Restore hoặc Startup Repair nếu lỗi xuất hiện sau thay đổi gần đây"
+      ],
+      "rui_ro": "System Restore đưa cài đặt và driver về thời điểm cũ.",
+      "hoan_tac": "Có thể hoàn tác System Restore trong công cụ System Restore.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-US/Windows/Experience/Performance-Optimization/how-to-fix-whea-uncorrectable-error"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_windows_update",
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "ntfs-55",
+      "ten": "Hệ thống file trên ổ bị hỏng (Ntfs 55)",
+      "nguon": "Ntfs",
+      "ma_loi": [
+        "55"
+      ],
+      "tu_khoa": [
+        "file system structure on the disk is corrupt"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Event Viewer báo cấu trúc hệ thống file bị hỏng và khuyên chạy chkdsk.",
+      "nguyen_nhan": [
+        "Khối hỏng trên ổ",
+        "Thao tác đọc/ghi không hoàn tất (mất điện, rút ổ)"
+      ],
+      "cach_kiem_tra": [
+        "Chạy chkdsk /scan (quét khi máy đang chạy, chỉ với ổ NTFS)",
+        "Xem ổ có được đánh dấu cần sửa (dirty) không"
+      ],
+      "cac_buoc_sua": [
+        "Sao lưu dữ liệu quan trọng trước",
+        "Cập nhật driver và firmware của ổ/bộ điều khiển",
+        "Nếu ổ bị đánh dấu cần sửa: hẹn giờ chạy chkdsk /f /r lúc rảnh"
+      ],
+      "rui_ro": "Không nên ngắt chkdsk giữa chừng. chkdsk /f /r có thể chạy rất lâu trên ổ lớn; nếu không sửa được thì phải khôi phục dữ liệu từ bản sao lưu.",
+      "hoan_tac": "chkdsk sửa trực tiếp trên ổ, không hoàn tác được; vì vậy phải sao lưu trước.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors",
+        "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "run_chkdsk_scan"
+      ]
+    },
+    {
+      "ma": "ntfs-98",
+      "ten": "Ổ cần kiểm tra lỗi toàn bộ (Ntfs 98)",
+      "nguon": "Ntfs",
+      "ma_loi": [
+        "98"
+      ],
+      "tu_khoa": [
+        "needs to be taken offline to perform a full chkdsk"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Windows báo ổ cần đưa ra ngoài (offline) để chạy chkdsk đầy đủ.",
+      "nguyen_nhan": [
+        "Hệ thống file có lỗi cần sửa sâu"
+      ],
+      "cach_kiem_tra": [
+        "Chạy chkdsk /scan để xem lỗi"
+      ],
+      "cac_buoc_sua": [
+        "Sao lưu dữ liệu quan trọng",
+        "Hẹn giờ chạy chkdsk /f /r lúc rảnh"
+      ],
+      "rui_ro": "Không nên ngắt chkdsk giữa chừng.",
+      "hoan_tac": "Không hoàn tác được; sao lưu trước.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors",
+        "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "run_chkdsk_scan"
+      ]
+    },
+    {
+      "ma": "disk-153",
+      "ten": "Ổ đĩa phải thử lại thao tác đọc/ghi (disk 153)",
+      "nguon": "disk",
+      "ma_loi": [
+        "153"
+      ],
+      "tu_khoa": [
+        "was retried"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Event Viewer báo thao tác đọc/ghi ở một vị trí trên ổ phải thử lại.",
+      "nguyen_nhan": [
+        "Ổ hoặc bộ điều khiển quá tải, yêu cầu bị quá thời gian",
+        "Lỗi phần cứng ổ/dây cáp"
+      ],
+      "cach_kiem_tra": [
+        "Xem lỗi lặp lại nhiều không và trên ổ nào",
+        "Xem sức khỏe ổ trong phần Ổ đĩa"
+      ],
+      "cac_buoc_sua": [
+        "Cập nhật driver và firmware của ổ/bộ điều khiển",
+        "Giảm tải cho ổ; nếu vẫn lặp lại thì liên hệ hãng phần cứng"
+      ],
+      "rui_ro": "Microsoft khuyên không tự sửa thời gian chờ ổ trong registry khi chưa có hướng dẫn của hãng.",
+      "hoan_tac": "Cập nhật driver có thể quay lại bản cũ trong Trình quản lý thiết bị.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "storport-129",
+      "ten": "Bộ điều khiển ổ phải khởi động lại (reset to device, sự kiện 129)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "reset to device",
+        "raidport"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Event Viewer báo đã gửi lệnh reset tới bộ điều khiển ổ vì yêu cầu bị quá thời gian.",
+      "nguyen_nhan": [
+        "Ổ/bộ điều khiển quá tải",
+        "Driver hoặc phần cứng lưu trữ có vấn đề"
+      ],
+      "cach_kiem_tra": [
+        "Xem lỗi lặp lại nhiều không",
+        "Xem có kèm sự kiện disk 153 không"
+      ],
+      "cac_buoc_sua": [
+        "Cập nhật driver và firmware lưu trữ",
+        "Giảm tải; nếu vẫn lặp lại thì liên hệ hãng phần cứng"
+      ],
+      "rui_ro": "Không tự sửa thời gian chờ trong registry khi chưa có hướng dẫn của hãng.",
+      "hoan_tac": "Driver có thể quay lại bản cũ.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "disk-157",
+      "ten": "Ổ đĩa bị rút ra đột ngột (disk 157)",
+      "nguon": "disk",
+      "ma_loi": [
+        "157"
+      ],
+      "tu_khoa": [
+        "surprise removed"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Event Viewer báo ổ đĩa bị rút ra đột ngột.",
+      "nguyen_nhan": [
+        "Rút ổ USB/ổ ngoài khi đang dùng",
+        "Cáp, cổng hoặc ổ bị lỗi"
+      ],
+      "cach_kiem_tra": [
+        "Xem đó là ổ ngoài hay ổ trong máy"
+      ],
+      "cac_buoc_sua": [
+        "Dùng Tháo thiết bị an toàn trước khi rút ổ ngoài",
+        "Thử cáp/cổng khác; nếu là ổ trong máy thì kiểm tra phần cứng"
+      ],
+      "rui_ro": "Rút ổ khi đang ghi có thể làm hỏng dữ liệu.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "o-gan-day",
+      "ten": "Ổ đĩa sắp đầy hoặc gần đầy",
+      "nguon": "PCTool.Hardware",
+      "ma_loi": [
+        "volume.full",
+        "volume.low"
+      ],
+      "tu_khoa": [
+        "sắp đầy",
+        "gần đầy"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Ổ còn ít chỗ trống; máy chậm, Windows Update dễ lỗi.",
+      "nguyen_nhan": [
+        "Nhiều file tạm, thùng rác, bản Windows cũ, file tải về"
+      ],
+      "cach_kiem_tra": [
+        "Mở Cài đặt > Hệ thống > Lưu trữ xem phần nào chiếm nhiều chỗ"
+      ],
+      "cac_buoc_sua": [
+        "Bật Storage Sense",
+        "Dùng Cleanup recommendations trong Cài đặt Lưu trữ",
+        "Xóa bản cài Windows cũ trong Temporary files nếu không cần quay lại",
+        "Gỡ tính năng tùy chọn/ngôn ngữ không dùng",
+        "Dùng trang Dọn dẹp của PCTool"
+      ],
+      "rui_ro": "Storage Sense chỉ chạy trên ổ hệ thống; xóa bản Windows cũ thì không quay lại bản trước được. Bản cập nhật tính năng cần khoảng 6–11 GB trống trở lên.",
+      "hoan_tac": "File trong thùng rác có thể khôi phục cho tới khi dọn thùng rác.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/manage-drive-space-with-storage-sense",
+        "https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/free-up-space-for-windows-updates"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_storage_settings",
+        "open_cleanup"
+      ]
+    },
+    {
+      "ma": "o-bao-hong",
+      "ten": "Ổ cứng báo hỏng hoặc có cảnh báo sức khỏe",
+      "nguon": "PCTool.Hardware",
+      "ma_loi": [
+        "disk.unhealthy",
+        "disk.warning"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Windows báo trạng thái sức khỏe ổ không tốt.",
+      "nguyen_nhan": [
+        "Ổ đang hỏng dần (khối hỏng, lỗi đọc/ghi)"
+      ],
+      "cach_kiem_tra": [
+        "Xem có sự kiện Ntfs 55 hoặc disk 153 đi kèm không"
+      ],
+      "cac_buoc_sua": [
+        "Sao lưu dữ liệu quan trọng NGAY",
+        "Chạy chkdsk /scan",
+        "Chuẩn bị thay ổ mới"
+      ],
+      "rui_ro": "Ổ hỏng có thể mất dữ liệu bất cứ lúc nào.",
+      "hoan_tac": "Không áp dụng.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors",
+        "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "run_chkdsk_scan"
+      ]
+    },
+    {
+      "ma": "driver-khong-khoi-dong",
+      "ten": "Thiết bị không khởi động được hoặc không nạp được driver (mã 10, 31, 39)",
+      "nguon": "PCTool.Devices",
+      "ma_loi": [
+        "10",
+        "31",
+        "39"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thiết bị có dấu chấm than trong Trình quản lý thiết bị, báo mã 10, 31 hoặc 39.",
+      "nguyen_nhan": [
+        "Driver lỗi, thiếu hoặc không tương thích"
+      ],
+      "cach_kiem_tra": [
+        "Mở Trình quản lý thiết bị, xem thiết bị có dấu chấm than và mã lỗi"
+      ],
+      "cac_buoc_sua": [
+        "Cập nhật driver (tự động hoặc tải từ trang chính thức của hãng)",
+        "Gỡ thiết bị rồi khởi động lại để Windows cài lại",
+        "Nếu lỗi sau Windows Update: Roll Back Driver"
+      ],
+      "rui_ro": "Roll Back Driver cần quyền Admin; nên lưu việc đang làm và đóng app trước. Chỉ tải driver từ trang chính thức của hãng.",
+      "hoan_tac": "Có thể Roll Back Driver về bản trước trong Thuộc tính > Driver.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-manager-error-messages",
+        "https://support.microsoft.com/en-us/windows/hardware/drivers/update-drivers-through-device-manager-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "driver-chua-cai",
+      "ten": "Thiết bị chưa cài driver hoặc cần cài lại (mã 1, 18, 28)",
+      "nguon": "PCTool.Devices",
+      "ma_loi": [
+        "1",
+        "18",
+        "28"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thiết bị báo mã 1, 18 hoặc 28 trong Trình quản lý thiết bị.",
+      "nguyen_nhan": [
+        "Driver lỗi, thiếu hoặc không tương thích"
+      ],
+      "cach_kiem_tra": [
+        "Mở Trình quản lý thiết bị, xem thiết bị có dấu chấm than và mã lỗi"
+      ],
+      "cac_buoc_sua": [
+        "Cài/cập nhật driver: tìm tự động, Windows Update, hoặc tải từ trang chính thức của hãng",
+        "Gỡ thiết bị rồi khởi động lại để Windows cài lại"
+      ],
+      "rui_ro": "Roll Back Driver cần quyền Admin; nên lưu việc đang làm và đóng app trước. Chỉ tải driver từ trang chính thức của hãng.",
+      "hoan_tac": "Có thể Roll Back Driver về bản trước trong Thuộc tính > Driver.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-manager-error-messages",
+        "https://support.microsoft.com/en-us/windows/hardware/drivers/update-drivers-through-device-manager-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "driver-code-43",
+      "ten": "Windows đã dừng thiết bị vì thiết bị báo lỗi (mã 43)",
+      "nguon": "PCTool.Devices",
+      "ma_loi": [
+        "43"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thiết bị báo mã 43 trong Trình quản lý thiết bị.",
+      "nguyen_nhan": [
+        "Driver lỗi, thiếu hoặc không tương thích"
+      ],
+      "cach_kiem_tra": [
+        "Mở Trình quản lý thiết bị, xem thiết bị có dấu chấm than và mã lỗi"
+      ],
+      "cac_buoc_sua": [
+        "Gỡ thiết bị rồi khởi động lại",
+        "Cập nhật hoặc Roll Back Driver",
+        "Nếu vẫn lỗi: liên hệ hãng thiết bị"
+      ],
+      "rui_ro": "Roll Back Driver cần quyền Admin; nên lưu việc đang làm và đóng app trước. Chỉ tải driver từ trang chính thức của hãng.",
+      "hoan_tac": "Có thể Roll Back Driver về bản trước trong Thuộc tính > Driver.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-manager-error-messages",
+        "https://support.microsoft.com/en-us/windows/hardware/drivers/update-drivers-through-device-manager-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "driver-chua-ky",
+      "ten": "Driver chưa được ký số (mã 52)",
+      "nguon": "PCTool.Devices",
+      "ma_loi": [
+        "52"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thiết bị báo mã 52 trong Trình quản lý thiết bị.",
+      "nguyen_nhan": [
+        "Driver lỗi, thiếu hoặc không tương thích"
+      ],
+      "cach_kiem_tra": [
+        "Mở Trình quản lý thiết bị, xem thiết bị có dấu chấm than và mã lỗi"
+      ],
+      "cac_buoc_sua": [
+        "Cài driver chính thức từ trang của hãng hoặc Windows Update"
+      ],
+      "rui_ro": "Roll Back Driver cần quyền Admin; nên lưu việc đang làm và đóng app trước. Chỉ tải driver từ trang chính thức của hãng.",
+      "hoan_tac": "Có thể Roll Back Driver về bản trước trong Thuộc tính > Driver.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-manager-error-messages",
+        "https://support.microsoft.com/en-us/windows/hardware/drivers/update-drivers-through-device-manager-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "thiet-bi-bi-tat",
+      "ten": "Thiết bị đang bị tắt (mã 22)",
+      "nguon": "PCTool.Devices",
+      "ma_loi": [
+        "22"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thiết bị báo mã 22 (bị tắt) trong Trình quản lý thiết bị.",
+      "nguyen_nhan": [
+        "Thiết bị đã bị tắt (thường do người dùng tắt)"
+      ],
+      "cach_kiem_tra": [
+        "Xem bạn có cố ý tắt thiết bị này không"
+      ],
+      "cac_buoc_sua": [
+        "Nếu cần dùng: bật lại thiết bị trong Trình quản lý thiết bị"
+      ],
+      "rui_ro": "Không có nếu bạn cố ý tắt.",
+      "hoan_tac": "Tắt lại thiết bị.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-manager-error-messages"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "thiet-bi-can-khoi-dong-lai",
+      "ten": "Thiết bị cần khởi động lại máy (mã 14)",
+      "nguon": "PCTool.Devices",
+      "ma_loi": [
+        "14"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thiết bị báo mã 14 trong Trình quản lý thiết bị.",
+      "nguyen_nhan": [
+        "Driver vừa cài/cập nhật cần khởi động lại"
+      ],
+      "cach_kiem_tra": [
+        "Xem gần đây có cài driver không"
+      ],
+      "cac_buoc_sua": [
+        "Khởi động lại máy"
+      ],
+      "rui_ro": "Lưu việc đang làm trước khi khởi động lại.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-manager-error-messages"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "wu-thieu-dung-luong",
+      "ten": "Windows Update lỗi 0x800f0922 (thiếu chỗ trống hoặc lỗi thành phần)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x800f0922"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Cập nhật Windows thất bại với mã 0x800f0922.",
+      "nguyen_nhan": [
+        "Không đủ dung lượng trống",
+        "Lỗi .NET hoặc thành phần hệ thống"
+      ],
+      "cach_kiem_tra": [
+        "Xem ổ hệ thống còn bao nhiêu chỗ trống"
+      ],
+      "cac_buoc_sua": [
+        "Giải phóng dung lượng (Storage Sense, Cleanup recommendations)",
+        "Chạy trình gỡ rối Windows Update"
+      ],
+      "rui_ro": "Xóa file cũ thì không khôi phục được nếu đã dọn thùng rác.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/troubleshoot-problems-updating-windows",
+        "https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/free-up-space-for-windows-updates"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_storage_settings",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "wu-file-hong",
+      "ten": "Windows Update lỗi do file cập nhật/kho thành phần bị hỏng",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x8007000d",
+        "0x80073712",
+        "0x800f081f",
+        "0x800f0831",
+        "0x80070002"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Cập nhật Windows thất bại với một trong các mã 0x8007000d, 0x80073712, 0x800f081f, 0x800f0831, 0x80070002.",
+      "nguyen_nhan": [
+        "File cập nhật hoặc bộ nhớ đệm cập nhật bị hỏng",
+        "Kho thành phần Windows (CBS/SxS) bị hỏng hoặc thiếu nguồn sửa"
+      ],
+      "cach_kiem_tra": [
+        "Xem mã lỗi trong lịch sử Windows Update",
+        "Xem file %windir%\\Logs\\CBS\\CBS.log"
+      ],
+      "cac_buoc_sua": [
+        "Chạy trình gỡ rối Windows Update",
+        "Chạy DISM /Online /Cleanup-Image /RestoreHealth rồi sfc /scannow (quyền Admin)",
+        "Thử cập nhật lại"
+      ],
+      "rui_ro": "Các bước dòng lệnh cần quyền Admin; nên sao lưu file cá nhân trước.",
+      "hoan_tac": "Có điểm khôi phục Windows tạo trước khi sửa.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/troubleshoot-problems-updating-windows",
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/fix-windows-update-errors"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "run_dism_restorehealth",
+        "run_sfc_scan",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "wu-driver-khong-tuong-thich",
+      "ten": "Nâng cấp Windows lỗi 0xC1900101 (driver không tương thích)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0xc1900101"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Cập nhật/nâng cấp Windows thất bại với mã 0xC1900101.",
+      "nguyen_nhan": [
+        "Driver không tương thích"
+      ],
+      "cach_kiem_tra": [
+        "Mở Trình quản lý thiết bị tìm thiết bị lỗi"
+      ],
+      "cac_buoc_sua": [
+        "Cập nhật driver",
+        "Chạy trình gỡ rối Windows Update"
+      ],
+      "rui_ro": "Gỡ driver có thể làm thiết bị ngừng chạy; nên lưu sẵn driver của hãng.",
+      "hoan_tac": "Cài lại driver cũ.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/troubleshoot-problems-updating-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager",
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "wu-dich-vu",
+      "ten": "Windows Update lỗi do dịch vụ không chạy (0x80248014, 0x80070426)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x80248014",
+        "0x80070426"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Cập nhật Windows thất bại với mã 0x80248014 hoặc 0x80070426.",
+      "nguyen_nhan": [
+        "Dịch vụ Windows Update hoặc dịch vụ liên quan không chạy",
+        "Cơ sở dữ liệu Windows Update có vấn đề"
+      ],
+      "cach_kiem_tra": [
+        "Xem dịch vụ Windows Update và Update Orchestrator có chạy không"
+      ],
+      "cac_buoc_sua": [
+        "Chạy trình gỡ rối Windows Update",
+        "Cài bản servicing stack update mới nhất"
+      ],
+      "rui_ro": "Không có nếu chỉ chạy trình gỡ rối.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/troubleshoot-problems-updating-windows",
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-client/installing-updates-features-roles/windows-update-issues-troubleshooting"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_windows_update"
+      ]
+    },
+    {
+      "ma": "file-he-thong-hong",
+      "ten": "File hệ thống Windows bị thiếu hoặc hỏng",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "system file checker",
+        "cbs.log",
+        "integrity violations",
+        "corrupt system files"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Một số tính năng Windows không chạy, lỗi hệ thống hoặc máy bị treo.",
+      "nguyen_nhan": [
+        "File hệ thống bị thiếu hoặc hỏng"
+      ],
+      "cach_kiem_tra": [
+        "Chạy DISM /Online /Cleanup-Image /CheckHealth",
+        "Chạy sfc /scannow và đọc kết quả"
+      ],
+      "cac_buoc_sua": [
+        "Chạy DISM /Online /Cleanup-Image /RestoreHealth trước",
+        "Rồi chạy sfc /scannow, không đóng cửa sổ trước khi xong 100%"
+      ],
+      "rui_ro": "Không đóng cửa sổ khi đang quét. File không sửa được thì có thể phải cài lại Windows.",
+      "hoan_tac": "Có điểm khôi phục Windows tạo trước khi sửa.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/experience/backup-recovery/use-the-system-file-checker-tool-to-repair-missing-or-corrupted-system-files",
+        "https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/repair-a-windows-image?view=windows-11"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "run_dism_restorehealth",
+        "run_sfc_scan"
+      ]
+    },
+    {
+      "ma": "am-thanh",
+      "ten": "Mất tiếng hoặc lỗi âm thanh",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "audiosrv",
+        "windows audio",
+        "audioendpointbuilder",
+        "âm thanh"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Không có tiếng, tiếng nhỏ, hoặc dịch vụ âm thanh bị dừng.",
+      "nguyen_nhan": [
+        "Chọn sai thiết bị phát",
+        "Cáp lỏng/cắm sai cổng",
+        "Bị tắt tiếng",
+        "Driver âm thanh cũ, lỗi hoặc lỗi sau cập nhật",
+        "Dịch vụ âm thanh không chạy"
+      ],
+      "cach_kiem_tra": [
+        "Kiểm tra thiết bị phát mặc định và mức âm lượng",
+        "Kiểm tra dây/cổng",
+        "Xem thiết bị âm thanh trong Trình quản lý thiết bị"
+      ],
+      "cac_buoc_sua": [
+        "Chạy trình gỡ rối Âm thanh trong Cài đặt",
+        "Tắt audio enhancements",
+        "Khởi động lại dịch vụ âm thanh",
+        "Cập nhật, Roll Back hoặc cài lại driver âm thanh"
+      ],
+      "rui_ro": "Lưu việc đang làm trước khi khởi động lại; Roll Back driver thay đổi trạng thái hệ thống.",
+      "hoan_tac": "Roll Back driver về bản trước.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/hardware/audio/fix-sound-or-audio-problems-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "restart_audio_service",
+        "open_sound_troubleshooter",
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "mang-dns",
+      "ten": "Mất mạng hoặc lỗi phân giải tên miền (DNS)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "dns",
+        "name resolution",
+        "wlansvc",
+        "wlan autoconfig",
+        "dhcp"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Không vào được mạng, hoặc mở web báo không tìm thấy tên miền.",
+      "nguyen_nhan": [
+        "Cấu hình TCP/IP hoặc DNS sai",
+        "Không tới được máy chủ DNS",
+        "Máy nhớ tạm kết quả lỗi",
+        "Driver mạng có vấn đề",
+        "Không nhận được địa chỉ IP (169.254.x.x)",
+        "Router hoặc nhà mạng có vấn đề"
+      ],
+      "cach_kiem_tra": [
+        "Chạy ipconfig /all xem địa chỉ IP và máy chủ DNS",
+        "ping tới router (default gateway) và máy chủ DNS"
+      ],
+      "cac_buoc_sua": [
+        "Xóa bộ nhớ DNS tạm: ipconfig /flushdns",
+        "ipconfig /release rồi ipconfig /renew",
+        "Khởi động lại modem/router",
+        "Cập nhật hoặc cài lại driver mạng",
+        "Cuối cùng mới dùng Network reset"
+      ],
+      "rui_ro": "Network reset xóa và cài lại card mạng, đặt lại cấu hình mạng, có thể phải cài lại VPN.",
+      "hoan_tac": "ipconfig /flushdns không cần hoàn tác.",
+      "tham_khao": [
+        "https://learn.microsoft.com/en-us/windows-server/networking/dns/troubleshoot/troubleshoot-dns-client",
+        "https://support.microsoft.com/en-us/windows/fix-wi-fi-connection-issues-in-windows-9424a1f7-6a3b-65a6-4d78-7f07eee84d2c",
+        "https://support.microsoft.com/en-us/windows/experience/connectivity-networking/fix-ethernet-connection-problems-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "flush_dns",
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "nhieu-app-khoi-dong",
+      "ten": "Có nhiều app khởi động cùng Windows",
+      "nguon": "PCTool.Startup",
+      "ma_loi": [
+        "startup.many"
+      ],
+      "tu_khoa": [],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Máy khởi động chậm, nhiều app tự chạy khi mở máy.",
+      "nguyen_nhan": [
+        "Nhiều app tự đăng ký chạy cùng Windows"
+      ],
+      "cach_kiem_tra": [
+        "Xem danh sách app khởi động, app nào không cần"
+      ],
+      "cac_buoc_sua": [
+        "Tắt bớt app không cần trong Task Manager > Startup",
+        "Nếu nghi app nền gây lỗi: làm clean boot để tìm app gây xung đột"
+      ],
+      "rui_ro": "Clean boot làm máy tạm mất một số tính năng; dùng System Configuration sai có thể làm máy khó dùng.",
+      "hoan_tac": "Bật lại app trong Task Manager; sau clean boot thì chọn lại Normal Startup.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/experience/startup-boot/how-to-perform-a-clean-boot-in-windows"
+      ],
+      "cap_nhat": "2026-11-28",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_startup_apps"
+      ]
+    }
+  ]
+}
