@@ -6,6 +6,7 @@ pub mod hardware;
 pub mod installer;
 pub mod sha256;
 pub mod system;
+pub mod uninstall;
 
 /// Tên app, dùng chung cho core và app.
 pub const APP_NAME: &str = "PCTool";
