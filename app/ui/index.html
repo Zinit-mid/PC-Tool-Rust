@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PCTool</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="safe-banner" class="safe-banner" hidden>
+    Chế độ an toàn đang BẬT: mọi thao tác thay đổi máy đều bị khóa. Bạn vẫn quét và xem thông số được.
+  </div>
+
+  <header class="top">
+    <span class="brand">PCTool</span>
+    <label class="switch"><input type="checkbox" id="safe-mode"> Chế độ an toàn (chỉ xem, không sửa)</label>
+    <label class="switch"><input type="checkbox" id="dry-run"> Chạy thử (chỉ liệt kê, không thay đổi máy)</label>
+    <span class="spacer"></span>
+    <span id="top-status" class="top-status"></span>
+  </header>
+
+  <div id="back-bar" class="back-bar" hidden>
+    <button type="button" id="home-button">←  Trang chủ</button>
+    <span id="page-title" class="page-title"></span>
+  </div>
+
+  <main id="page" class="page"></main>
+
+  <details id="log-panel" class="log-panel">
+    <summary>Nhật ký thao tác (bấm để mở)</summary>
+    <div class="log-tools">
+      <button type="button" id="open-log-dir">Mở thư mục nhật ký</button>
+      <span class="hint">Nhật ký đầy đủ nằm trong thư mục này, mỗi ngày một file.</span>
+    </div>
+    <pre id="log-box" class="log-box"></pre>
+  </details>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="modal-buttons">
+        <button type="button" id="modal-cancel">Thôi</button>
+        <button type="button" id="modal-ok" class="primary">Đồng ý</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

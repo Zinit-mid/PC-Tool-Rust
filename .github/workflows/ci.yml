@@ -17,6 +17,22 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Build
         run: cargo build --workspace --locked
+      - name: Build bản phát hành của app (file exe để thử)
+        run: cargo build --release -p pctool-app --locked
+      - name: Tự kiểm mở cửa sổ (WebView2 + giao diện + cầu nối Rust)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $p = Start-Process -FilePath "target\release\pctool.exe" -ArgumentList "--tu-kiem" -PassThru -Wait
+          $log = Get-ChildItem "$env:ProgramData\PCTool\logs" -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if ($log) { Get-Content $log.FullName -Tail 20 }
+          if ($p.ExitCode -ne 0) { throw "Tự kiểm lỗi, mã thoát $($p.ExitCode) (2: giao diện báo lỗi, 3: quá giờ, 1: không mở được cửa sổ)" }
+      - name: Tải lên file exe để Zen thử
+        uses: actions/upload-artifact@v4
+        with:
+          name: pctool-exe
+          path: target/release/pctool.exe
+          if-no-files-found: error
       - name: Cài FFmpeg (cho test video chạy ffmpeg thật)
         run: choco install ffmpeg -y --no-progress
       - name: Tải pdfium.dll (bản ghim, kiểm SHA256) cho test đọc PDF thật
