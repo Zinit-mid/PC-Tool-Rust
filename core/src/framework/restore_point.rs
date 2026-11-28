@@ -1,9 +1,12 @@
 //! Tạo điểm khôi phục Windows bằng Checkpoint-Computer (cần quyền Administrator).
 //!
-//! Bước 1 chỉ có phần soạn lệnh, lọc ký tự và đọc kết quả. Phần chạy PowerShell thật
-//! (EncodedCommand + ProcessRunner) làm ở bước 2 và sẽ được truyền vào qua `with_runner`.
+//! `RestorePointService::new()` chạy PowerShell thật (EncodedCommand, hẹn giờ 180 giây);
+//! kiểm thử dùng `with_runner` với hàm giả.
+
+use std::time::Duration;
 
 use super::{CancelToken, Error, logger};
+use crate::system::{PowerShellRunner, ScriptRunner};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestorePointStatus {
@@ -35,26 +38,28 @@ pub trait RestorePoints: Send + Sync {
     fn create(&self, description: &str, cancel: &CancelToken) -> Result<RestorePointResult, Error>;
 }
 
-/// Kết quả chạy một đoạn PowerShell. Tạm đặt ở đây, bước 2 sẽ chuyển sang module PowerShell.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PowerShellOutput {
-    pub exit_code: i32,
-    pub output: String,
-    pub error: String,
+pub struct RestorePointService {
+    run: Box<dyn ScriptRunner>,
 }
 
-/// Hàm chạy một đoạn PowerShell.
-pub type PowerShellRun =
-    Box<dyn Fn(&str, &CancelToken) -> Result<PowerShellOutput, Error> + Send + Sync>;
-
-pub struct RestorePointService {
-    run: PowerShellRun,
+impl Default for RestorePointService {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RestorePointService {
-    /// Truyền hàm chạy PowerShell (bước 2 sẽ có hàm thật; kiểm thử dùng hàm giả).
-    pub fn with_runner(run: PowerShellRun) -> Self {
-        Self { run }
+    /// Thời gian chờ tối đa (Checkpoint-Computer có thể chạy lâu), giống bản C#.
+    pub const TIMEOUT: Duration = Duration::from_secs(180);
+
+    /// Bản thật: chạy Windows PowerShell.
+    pub fn new() -> Self {
+        Self::with_runner(PowerShellRunner::new(Self::TIMEOUT))
+    }
+
+    /// Truyền bộ chạy PowerShell khác (kiểm thử dùng hàm giả).
+    pub fn with_runner(run: impl ScriptRunner + 'static) -> Self {
+        Self { run: Box::new(run) }
     }
 
     /// Chỉ giữ chữ, số, khoảng trắng và vài dấu an toàn. Mô tả được đặt trong dấu nháy đơn của PowerShell,
@@ -128,7 +133,7 @@ impl RestorePointService {
 
 impl RestorePoints for RestorePointService {
     fn create(&self, description: &str, cancel: &CancelToken) -> Result<RestorePointResult, Error> {
-        match (self.run)(&Self::build_script(description), cancel) {
+        match self.run.run(&Self::build_script(description), cancel) {
             Ok(r) => Ok(Self::parse_output(Some(&r.output), Some(&r.error))),
             Err(Error::Cancelled) => Err(Error::Cancelled),
             Err(Error::Other(msg)) => {
@@ -142,6 +147,7 @@ impl RestorePoints for RestorePointService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::PowerShellOutput;
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -241,14 +247,15 @@ mod tests {
     fn create_uses_runner_output() {
         let seen = Arc::new(Mutex::new(String::new()));
         let seen2 = seen.clone();
-        let service = RestorePointService::with_runner(Box::new(move |script, _| {
+        let service = RestorePointService::with_runner(move |script: &str, _: &CancelToken| {
             *seen2.lock().unwrap() = script.to_string();
             Ok(PowerShellOutput {
                 exit_code: 0,
                 output: "CREATED".into(),
                 error: String::new(),
+                timed_out: false,
             })
-        }));
+        });
 
         let r = service.create("PCTool: thử", &CancelToken::new()).unwrap();
 
@@ -258,9 +265,9 @@ mod tests {
 
     #[test]
     fn create_runner_error_returns_failed_instead_of_crashing() {
-        let service = RestorePointService::with_runner(Box::new(|_, _| {
+        let service = RestorePointService::with_runner(|_: &str, _: &CancelToken| {
             Err(Error::other("không có PowerShell"))
-        }));
+        });
 
         let r = service.create("x", &CancelToken::new()).unwrap();
 
@@ -270,7 +277,8 @@ mod tests {
 
     #[test]
     fn create_cancellation_propagates() {
-        let service = RestorePointService::with_runner(Box::new(|_, _| Err(Error::Cancelled)));
+        let service =
+            RestorePointService::with_runner(|_: &str, _: &CancelToken| Err(Error::Cancelled));
 
         assert_eq!(
             service.create("x", &CancelToken::new()),
