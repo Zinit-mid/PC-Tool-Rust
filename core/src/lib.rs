@@ -5,6 +5,7 @@ pub mod doctor;
 pub mod framework;
 pub mod hardware;
 pub mod installer;
+pub mod ocr;
 pub mod sha256;
 pub mod system;
 pub mod uninstall;
