@@ -8,7 +8,7 @@
 
 pub mod duplicates;
 pub mod folder_guard;
-mod fs_util;
+pub(crate) mod fs_util;
 pub mod junk;
 mod junk_fix;
 pub mod organize;

@@ -3,6 +3,7 @@
 pub mod cleanup;
 pub mod framework;
 pub mod hardware;
+pub mod installer;
 pub mod sha256;
 pub mod system;
 
