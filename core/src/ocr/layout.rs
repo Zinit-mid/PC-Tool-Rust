@@ -274,7 +274,7 @@ fn table_block(items: &[&Item], groups: &[Vec<usize>]) -> Block {
     Block::Table(rows)
 }
 
-fn cut(items: Vec<&Item>, h: f32, depth: usize, out: &mut Vec<Block>) {
+fn cut(items: Vec<&Item>, h: f32, depth: usize, out: &mut Vec<Block>, shape: &mut LayoutShape) {
     if items.is_empty() {
         return;
     }
@@ -315,19 +315,21 @@ fn cut(items: Vec<&Item>, h: f32, depth: usize, out: &mut Vec<Block>) {
             }
             if merged.len() > 1 {
                 for b in merged {
-                    cut(b, h, depth + 1, out);
+                    cut(b, h, depth + 1, out, shape);
                 }
                 return;
             }
         }
         match vertical_split(&items, h) {
             Some(VSplit::Table(groups)) => {
+                shape.tables += 1;
                 out.push(table_block(&items, &groups));
                 return;
             }
             Some(VSplit::Columns(groups)) => {
+                shape.max_columns = shape.max_columns.max(groups.len());
                 for g in groups {
-                    cut(subset(&items, &g), h, depth + 1, out);
+                    cut(subset(&items, &g), h, depth + 1, out, shape);
                 }
                 return;
             }
@@ -340,18 +342,41 @@ fn cut(items: Vec<&Item>, h: f32, depth: usize, out: &mut Vec<Block>) {
     ));
 }
 
-/// Xếp các mẩu chữ thành văn bản theo thứ tự đọc.
-pub fn layout_text(items: &[Item]) -> String {
+/// Hình dạng bố cục đoán được của một trang (dùng để cảnh báo trước khi chuyển sang Word).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LayoutShape {
+    /// Số cột nhiều nhất tìm thấy ở một chỗ (0 hoặc 1 = một cột).
+    pub max_columns: usize,
+    /// Số bảng tìm thấy.
+    pub tables: usize,
+}
+
+fn cut_all(items: &[Item]) -> (Vec<Block>, LayoutShape) {
     let items: Vec<&Item> = items
         .iter()
         .filter(|i| !i.text.trim().is_empty() && i.rect.height() > 0.0)
         .collect();
+    let mut blocks = Vec::new();
+    let mut shape = LayoutShape::default();
     if items.is_empty() {
-        return String::new();
+        return (blocks, shape);
     }
     let h = median(items.iter().map(|i| i.rect.height()).collect()).max(1.0);
-    let mut blocks = Vec::new();
-    cut(items, h, 0, &mut blocks);
+    cut(items, h, 0, &mut blocks, &mut shape);
+    (blocks, shape)
+}
+
+/// Đoán trang có nhiều cột / có bảng không (cùng quy tắc với [`layout_text`]).
+pub fn layout_shape(items: &[Item]) -> LayoutShape {
+    cut_all(items).1
+}
+
+/// Xếp các mẩu chữ thành văn bản theo thứ tự đọc.
+pub fn layout_text(items: &[Item]) -> String {
+    let (blocks, _) = cut_all(items);
+    if blocks.is_empty() {
+        return String::new();
+    }
     let parts: Vec<String> = blocks
         .into_iter()
         .map(|b| match b {

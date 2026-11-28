@@ -26,4 +26,4 @@ pub use job::{OcrReport, PageReport, ReadOptions, read_file, read_pdf, reocr_pag
 pub use tesseract::OcrLayout;
 
 #[cfg(test)]
-mod real_tests;
+pub(crate) mod real_tests;
