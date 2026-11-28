@@ -470,8 +470,14 @@ mod tests {
         assert!(fix.output_path().to_string_lossy().ends_with(".mp4"));
         let r = || ok_runner(2);
         assert!(
-            VideoMergeFix::new(tools(), std::slice::from_ref(&a), true, EncodeSettings::default(), r())
-                .is_err()
+            VideoMergeFix::new(
+                tools(),
+                std::slice::from_ref(&a),
+                true,
+                EncodeSettings::default(),
+                r()
+            )
+            .is_err()
         );
         assert!(
             VideoMergeFix::new(

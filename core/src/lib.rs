@@ -1,6 +1,7 @@
 //! Logic của PCTool (không có giao diện).
 
 pub mod cleanup;
+pub mod defender;
 pub mod framework;
 pub mod hardware;
 pub mod installer;
