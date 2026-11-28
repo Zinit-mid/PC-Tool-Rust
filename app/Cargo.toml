@@ -1,0 +1,13 @@
+[package]
+name = "pctool-app"
+description = "Giao diện PCTool (chưa chọn thư viện giao diện)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "pctool"
+path = "src/main.rs"
+
+[dependencies]
+pctool-core = { path = "../core" }

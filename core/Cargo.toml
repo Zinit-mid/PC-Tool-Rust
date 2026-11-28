@@ -1,0 +1,8 @@
+[package]
+name = "pctool-core"
+description = "Logic của PCTool, không có giao diện"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
