@@ -17,6 +17,7 @@ use pctool_core::ocr::{
     OcrLayout, OcrReport, PdfiumFix, ReadOptions, TesseractDataFix, read_file, reocr_pages,
 };
 use pctool_core::system::SystemProcessRunner;
+use pctool_core::word::{TextDoc, WordRunner, save_text_as, text_doc_path};
 use serde::Serialize;
 
 use super::findings::read_output;
@@ -408,6 +409,102 @@ pub fn preview_save(state: &AppState, token: u64) -> Result<FixPreview, String> 
     Ok(fixes::preview(state, recorded(state, fix)))
 }
 
+/// Lưu chữ thành file Word (.docx) / PDF MỚI cạnh file gốc bằng Microsoft Word trên máy.
+pub struct SaveDocFix {
+    input: PathBuf,
+    text: String,
+    kind: TextDoc,
+    runner: Arc<dyn WordRunner>,
+    created: Mutex<Option<PathBuf>>,
+}
+
+impl MakesFile for SaveDocFix {
+    fn created(&self) -> Option<PathBuf> {
+        lock(&self.created).clone()
+    }
+}
+
+impl Fix for SaveDocFix {
+    fn title(&self) -> &str {
+        match self.kind {
+            TextDoc::Docx => "Lưu chữ thành file Word",
+            TextDoc::Pdf => "Lưu chữ thành file PDF",
+        }
+    }
+    fn actions(&self) -> Vec<String> {
+        vec![
+            format!(
+                "Tạo file {} MỚI: {} ({} ký tự)",
+                self.kind.label(),
+                text_doc_path(&self.input, self.kind).display(),
+                self.text.chars().count()
+            ),
+            "Mở Microsoft Word chạy ẩn để tạo file (cần có Word trên máy); xong thì đóng Word đó"
+                .into(),
+            "File gốc giữ nguyên; không ghi đè file nào (trùng tên thì thêm số (2), (3)...)".into(),
+            "Chỉ có chữ đã đọc, không giữ ảnh / bố cục gốc".into(),
+        ]
+    }
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+    fn is_undoable(&self) -> bool {
+        false
+    }
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        let p = save_text_as(
+            &self.text,
+            &self.input,
+            self.kind,
+            self.runner.as_ref(),
+            None,
+            cancel,
+            progress,
+        )?;
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        *lock(&self.created) = Some(p);
+        Ok(FixResult::succeeded(format!("Đã lưu file mới: {name}")))
+    }
+    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
+        Ok(lock(&self.created).as_ref().is_some_and(|p| p.is_file()))
+    }
+}
+
+/// Nút "Lưu thành Word (.docx)" / "Lưu thành PDF": `format` là `docx` hoặc `pdf`.
+/// Chữ lấy từ kết quả giữ trong Rust, không nhận chữ từ giao diện.
+pub fn preview_save_doc(
+    state: &AppState,
+    token: u64,
+    format: &str,
+    runner: Arc<dyn WordRunner>,
+) -> Result<FixPreview, String> {
+    let kind = match format {
+        "docx" => TextDoc::Docx,
+        "pdf" => TextDoc::Pdf,
+        _ => return Err("Định dạng không hợp lệ.".into()),
+    };
+    let (input, report) = stored(state, token)?;
+    let text = report.text();
+    if text.trim().is_empty() {
+        return Err("Không có chữ nào để lưu.".into());
+    }
+    let fix = SaveDocFix {
+        input,
+        text,
+        kind,
+        runner,
+        created: Mutex::new(None),
+    };
+    Ok(fixes::preview(state, recorded(state, fix)))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -606,6 +703,60 @@ mod tests {
         );
         assert!(start_read(&st, sink.clone(), svc.clone(), &"a".repeat(3000), 1).is_err());
         assert_eq!(svc.reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn save_as_word_or_pdf_goes_through_word_and_makes_new_file() {
+        use pctool_core::system::PowerShellOutput;
+        let dir = TempDir::new("ocr-doc");
+        let st = state(&dir);
+        let svc = FakeOcr::new();
+        let sink = RecordingSink::new();
+        let pdf = file(&dir, "hop-dong.pdf");
+        let id = start_read(&st, sink.clone(), svc.clone(), &pdf, 1).unwrap();
+        let token = last(&sink, id).2.unwrap()["token"].as_u64().unwrap();
+
+        // Word giả: ghi vào file rỗng Rust đã giữ chỗ trước khi gọi Word.
+        let folder = dir.0.clone();
+        let word = move |script: &str, _t: std::time::Duration, _c: &CancelToken| {
+            let (ext, data): (&str, &[u8]) = if script.contains("$fmt = 17") {
+                (".pdf", b"%PDF-1.7")
+            } else {
+                (".docx", b"PK\x03\x04")
+            };
+            for e in std::fs::read_dir(&folder).unwrap() {
+                let p = e.unwrap().path();
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                if name.ends_with(ext) && std::fs::metadata(&p).unwrap().len() == 0 {
+                    std::fs::write(&p, data).unwrap();
+                }
+            }
+            Ok::<_, Error>(PowerShellOutput {
+                exit_code: 0,
+                output: "PCTOOL_WORD=OWN".into(),
+                error: String::new(),
+                timed_out: false,
+            })
+        };
+        let runner: Arc<dyn WordRunner> = Arc::new(word);
+        assert!(preview_save_doc(&st, token, "exe", runner.clone()).is_err());
+        assert!(preview_save_doc(&st, token + 50, "pdf", runner.clone()).is_err());
+        let p = preview_save_doc(&st, token, "docx", runner.clone()).unwrap();
+        assert!(
+            p.actions[0].contains("hop-dong-chu.docx"),
+            "{:?}",
+            p.actions
+        );
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        let (o, m, _) = last(&sink, id);
+        assert_eq!(o, "succeeded", "{m}");
+        let p = preview_save_doc(&st, token, "pdf", runner).unwrap();
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        assert_eq!(last(&sink, id).0, "succeeded");
+        assert_eq!(
+            files_in(&dir),
+            ["hop-dong-chu.docx", "hop-dong-chu.pdf", "hop-dong.pdf"]
+        );
     }
 
     #[test]

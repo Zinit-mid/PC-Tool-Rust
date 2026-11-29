@@ -12,6 +12,7 @@ use pctool_core::defender::{DefenderControl, DefenderService, local_utc_offset_s
 use pctool_core::framework::{CancelToken, RestorePointService, SettingsService, logger};
 use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use pctool_core::system::{PowerShellRunner, ScriptRunner};
+use pctool_core::word::PowerShellWordRunner;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -310,6 +311,21 @@ fn xem_truoc_don_thung(state: State<'_, AppState>, ma: String) -> Result<FixPrev
 }
 
 // ---------------------------------------------------------------- Cài nhanh
+
+/// Đọc nền icon gốc của app đã cài cho màn hình Cài nhanh (chỉ đọc).
+#[tauri::command]
+fn doc_icon_cai_nhanh(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    installer::start_icons(
+        &state,
+        sink(&app),
+        services.installer.as_ref(),
+        services.uninstall.scripts(),
+    )
+}
 
 #[tauri::command]
 fn danh_sach_cai_nhanh(services: State<'_, Services>) -> CatalogView {
@@ -690,6 +706,16 @@ fn xem_truoc_luu_chu(state: State<'_, AppState>, ma_quet: u64) -> Result<FixPrev
     ocr::preview_save(&state, ma_quet)
 }
 
+/// Nút "Lưu thành Word (.docx)" / "Lưu thành PDF" ở thẻ Đọc chữ (`dinh_dang`: docx / pdf).
+#[tauri::command]
+fn xem_truoc_luu_chu_tai_lieu(
+    state: State<'_, AppState>,
+    ma_quet: u64,
+    dinh_dang: String,
+) -> Result<FixPreview, String> {
+    ocr::preview_save_doc(&state, ma_quet, &dinh_dang, Arc::new(PowerShellWordRunner))
+}
+
 // ---------------------------------------------------------------- Word <-> PDF
 
 /// Hộp chọn file Word (`wordToPdf`) hoặc PDF (`pdfToWord`).
@@ -1051,6 +1077,7 @@ pub fn run() {
             xem_truoc_chuyen_vao_thung,
             xem_truoc_don_thung,
             danh_sach_cai_nhanh,
+            doc_icon_cai_nhanh,
             xem_truoc_cai,
             them_ung_dung,
             xoa_ung_dung,
@@ -1084,6 +1111,7 @@ pub fn run() {
             doc_chu,
             doc_lai_trang,
             xem_truoc_luu_chu,
+            xem_truoc_luu_chu_tai_lieu,
             chon_file_word,
             xem_truoc_pdf,
             xem_truoc_chuyen_word,

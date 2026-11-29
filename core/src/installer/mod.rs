@@ -8,6 +8,7 @@
 pub mod browser;
 pub mod catalog;
 pub mod entry;
+pub mod icons;
 pub mod install;
 
 pub use catalog::{

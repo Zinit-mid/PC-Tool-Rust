@@ -198,6 +198,19 @@ function watchJob(jobId, container, title) {
 
 // ---------- Các trang ----------
 
+/** Icon của app: ảnh PNG nhúng (chỉ nhận data:image/png), không có thì ô tròn chữ cái đầu. */
+function appBadge(name, icon) {
+  if (typeof icon === "string" && icon.startsWith("data:image/png;base64,")) {
+    return el("img", { class: "app-icon", src: icon, alt: "", width: 24, height: 24 });
+  }
+  const letter = (name || "?").trim().charAt(0).toUpperCase() || "?";
+  let h = 0;
+  for (const c of name || "") h = (h * 31 + c.charCodeAt(0)) % 360;
+  const badge = el("span", { class: "app-letter", "aria-hidden": "true" }, letter);
+  badge.style.background = "hsl(" + h + ", 55%, 45%)";
+  return badge;
+}
+
 const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["doctor", "notebook", "hardware", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "installer", "uninstall"] },
@@ -878,6 +891,9 @@ function renderInstaller(container) {
   const checked = new Set();
   let view = null;
   let first = true;
+  /** Icon gốc của app đã cài: mã mục → { icon, installedAs } (đọc nền một lần khi mở trang). */
+  const icons = new Map();
+  let iconsAsked = false;
 
   const installBtn = el("button", { type: "button", class: "primary" }, "Cài các mục đã chọn");
   const allBtn = el("button", { type: "button" }, "Chọn tất cả");
@@ -929,8 +945,11 @@ function renderInstaller(container) {
       ...items.map((item) => {
         const box = el("input", { type: "checkbox", id: "app-" + item.id, checked: checked.has(item.id),
           onChange: (e) => { if (e.target.checked) checked.add(item.id); else checked.delete(item.id); updateInstallText(); } });
+        const found = icons.get(item.id);
         return el("div", { class: "app-row" },
-          el("label", { for: "app-" + item.id }, box, " ", el("strong", {}, item.name)),
+          el("label", { for: "app-" + item.id }, box, " ", appBadge(item.name, found && found.icon), " ",
+            el("strong", {}, item.name),
+            found ? el("span", { class: "app-tag ok", title: "Trên máy: " + found.installedAs }, "Đã cài") : null),
           el("span", { class: "hint" }, item.kindLabel + ": "),
           el("span", { class: "mono" }, item.detail),
           el("button", { type: "button", class: "small", disabled: v.readOnly,
@@ -938,6 +957,25 @@ function renderInstaller(container) {
       }))));
     updateInstallText();
     busy(false);
+    if (!iconsAsked) loadIcons();
+  }
+
+  /** Đọc nền icon app đã cài; lỗi thì thôi (giữ ô chữ cái), không làm phiền người dùng. */
+  async function loadIcons() {
+    iconsAsked = true;
+    let jobId;
+    try {
+      jobId = await invoke("doc_icon_cai_nhanh");
+    } catch (e) {
+      return;
+    }
+    app.jobListeners.set(jobId, (ev) => {
+      if (ev.loai === "tienDo") return;
+      app.jobListeners.delete(jobId);
+      if (ev.outcome !== "succeeded" || !Array.isArray(ev.data)) return;
+      for (const a of ev.data) icons.set(a.id, { icon: a.icon, installedAs: a.installedAs });
+      if (view && !listBox.querySelector("input:focus")) show(view);
+    });
   }
 
   function say(kind, text) {
@@ -2136,7 +2174,9 @@ function renderPdf(container) {
       all.value = d.text;
       const copyMsg = el("div", {});
       const copyBtn = el("button", { type: "button" }, "Sao chép");
-      const saveBtn = el("button", { type: "button" }, "Lưu");
+      const saveBtn = el("button", { type: "button" }, "Lưu .txt");
+      const docxBtn = el("button", { type: "button" }, "Lưu thành Word (.docx)");
+      const pdfBtn = el("button", { type: "button" }, "Lưu thành PDF");
       const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục");
       const reMode = el("select", { id: "ocr-remode" }, status.modes.map((t, i) => el("option", { value: String(i) }, t)));
       reMode.value = mode.value;
@@ -2145,7 +2185,7 @@ function renderPdf(container) {
       const tbody = el("tbody", {});
       let selectedRow = -1;
       readBusy = (b) => {
-        saveBtn.disabled = copyBtn.disabled = b;
+        saveBtn.disabled = docxBtn.disabled = pdfBtn.disabled = copyBtn.disabled = b;
         reBtn.disabled = b || ticks.size === 0 || !status.tesseract;
       };
 
@@ -2194,11 +2234,14 @@ function renderPdf(container) {
       rows(d.pages);
 
       copyBtn.addEventListener("click", () => copyText(all.value, all, copyMsg));
-      saveBtn.addEventListener("click", async () => {
+      async function saveAs(cmd, args) {
         openBtn.hidden = true;
-        const done = await previewAndRun("xem_truoc_luu_chu", { maQuet: token }, local, busy);
+        const done = await previewAndRun(cmd, { maQuet: token, ...args }, local, busy);
         if (done && done.outcome === "succeeded") openBtn.hidden = false;
-      });
+      }
+      saveBtn.addEventListener("click", () => saveAs("xem_truoc_luu_chu", {}));
+      docxBtn.addEventListener("click", () => saveAs("xem_truoc_luu_chu_tai_lieu", { dinhDang: "docx" }));
+      pdfBtn.addEventListener("click", () => saveAs("xem_truoc_luu_chu_tai_lieu", { dinhDang: "pdf" }));
       openBtn.addEventListener("click", () => {
         invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
       });
@@ -2235,8 +2278,9 @@ function renderPdf(container) {
         el("div", { class: "card" },
           el("h3", {}, "Toàn bộ chữ"),
           all,
-          el("div", { class: "row" }, copyBtn, saveBtn, openBtn),
-          el("p", { class: "hint" }, "Lưu luôn tạo file .txt MỚI cạnh file gốc (tên-chu.txt), không ghi đè file nào."),
+          el("div", { class: "row" }, copyBtn, saveBtn, docxBtn, pdfBtn, openBtn),
+          el("p", { class: "hint" }, "Lưu luôn tạo file MỚI cạnh file gốc (tên-chu.txt / .docx / .pdf), không ghi đè file nào. " +
+            "Word và PDF chỉ có chữ đã đọc (không giữ ảnh, bố cục gốc) và cần Microsoft Word trên máy."),
           copyMsg));
     }
 

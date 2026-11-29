@@ -20,7 +20,7 @@ pub mod verify;
 pub use input::Direction;
 pub use job::{
     ConvertRequest, ConvertResult, PdfOpenError, PdfOpener, PdfiumOpener, PowerShellWordRunner,
-    WordRunner, convert, precheck_pdf,
+    TextDoc, WordRunner, convert, precheck_pdf, save_text_as, text_doc_path,
 };
 pub use precheck::{PageWarning, PreCheck, WarningKind};
 pub use verify::{Issue, Verdict, VerifyReport};

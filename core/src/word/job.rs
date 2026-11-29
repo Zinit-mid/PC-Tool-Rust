@@ -13,6 +13,7 @@ use super::input::{Direction, check_input, check_output_dir, reserve_output, tim
 use super::precheck::{PageInfo, PreCheck, analyze};
 use super::script::{
     KillOutcome, MODE_PREFIX, ScriptPaths, WordOwner, convert_script, kill_script, parse_marker,
+    text_script,
 };
 use super::verify::{MAX_INFO_BYTES, VerifyReport, WordInfo, verify};
 use crate::framework::{CancelToken, Error, logger};
@@ -301,6 +302,155 @@ fn read_info(path: &Path) -> WordInfo {
         Ok(b) => WordInfo::parse(&String::from_utf8_lossy(&b)).unwrap_or_else(bad),
         Err(e) => bad(e.to_string()),
     }
+}
+
+/// Lưu chữ đã đọc (thẻ Đọc chữ) thành tài liệu Word hoặc PDF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextDoc {
+    Docx,
+    Pdf,
+}
+
+impl TextDoc {
+    pub fn extension(self) -> &'static str {
+        match self {
+            TextDoc::Docx => ".docx",
+            TextDoc::Pdf => ".pdf",
+        }
+    }
+
+    /// Mã định dạng của Word khi lưu (wdFormatXMLDocument = 16, wdFormatPDF = 17).
+    fn word_format(self) -> u32 {
+        match self {
+            TextDoc::Docx => 16,
+            TextDoc::Pdf => 17,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextDoc::Docx => "Word (.docx)",
+            TextDoc::Pdf => "PDF",
+        }
+    }
+
+    /// Mấy byte đầu của file đúng loại: .docx là file zip (`PK`), PDF bắt đầu bằng `%PDF`.
+    fn magic(self) -> &'static [u8] {
+        match self {
+            TextDoc::Docx => b"PK",
+            TextDoc::Pdf => b"%PDF",
+        }
+    }
+}
+
+/// Tên file kết quả dự kiến: `<tên gốc>-chu.docx` / `-chu.pdf` cạnh file gốc (trùng thì thêm số).
+pub fn text_doc_path(input: &Path, kind: TextDoc) -> PathBuf {
+    let full = full_path(input).unwrap_or_else(|| input.to_path_buf());
+    let dir = full.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = full
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    crate::video::info::unique_path(&dir, &format!("{stem}-chu"), kind.extension())
+}
+
+fn reserve_text_doc(input: &Path, kind: TextDoc) -> std::io::Result<PathBuf> {
+    for _ in 0..50 {
+        let target = text_doc_path(input, kind);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(_) => return Ok(target),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("không tìm được tên file trống"))
+}
+
+/// Lưu `text` thành file Word / PDF MỚI cạnh `input` bằng Microsoft Word trên máy.
+/// Không ghi đè file nào; lỗi / bấm Dừng thì xóa file dở và đóng Word do ToolPC mở.
+pub fn save_text_as(
+    text: &str,
+    input: &Path,
+    kind: TextDoc,
+    runner: &dyn WordRunner,
+    temp_root: Option<&Path>,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&str),
+) -> Result<PathBuf, Error> {
+    if text.trim().is_empty() {
+        return Err(Error::other("Không có chữ nào để lưu."));
+    }
+    let dir = full_path(input)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    if let Some(e) = check_output_dir(Some(&dir)) {
+        return Err(Error::Other(e));
+    }
+    cancel.check()?;
+    let temp = TempDir::new(temp_root)?;
+    let txt = temp.0.join("chu.txt");
+    std::fs::write(&txt, text.as_bytes())
+        .map_err(|e| Error::other(format!("Không ghi được file tạm: {e}")))?;
+    let marker = temp.0.join("word.txt");
+    let output = reserve_text_doc(input, kind)
+        .map_err(|e| Error::other(format!("Không tạo được file kết quả: {e}")))?;
+    let mut own = OwnOutput {
+        path: output.clone(),
+        keep: false,
+    };
+    let timeout = timeout_for(None);
+    progress(&format!(
+        "Đang lưu thành {} bằng Microsoft Word (chạy ẩn, chờ tối đa {} phút)...",
+        kind.label(),
+        timeout.as_secs().div_ceil(60)
+    ));
+    logger::info(&format!(
+        "Đọc chữ: lưu thành {} -> {}",
+        kind.label(),
+        output.display()
+    ));
+    let script = text_script(&txt, &output, &marker, kind.word_format());
+    let o = match runner.run(&script, timeout, cancel) {
+        Ok(o) => o,
+        Err(e) => {
+            let note = stop_own_word(&marker, runner);
+            own.discard();
+            return Err(match e {
+                Error::Cancelled => Error::Cancelled,
+                Error::Other(m) => {
+                    let msg = if m.contains("chạy quá") {
+                        "Word chạy quá lâu nên đã dừng. Đã bỏ file dở.".to_string()
+                    } else {
+                        m
+                    };
+                    Error::Other(join_note(msg, &note))
+                }
+            });
+        }
+    };
+    if o.exit_code != 0 {
+        let note = stop_own_word(&marker, runner);
+        own.discard();
+        let msg = friendly_error(&o.error);
+        logger::warn(&format!("Đọc chữ: {msg} ({})", o.error.trim()));
+        return Err(Error::Other(join_note(msg, &note)));
+    }
+    let head = std::fs::read(&output)
+        .map(|b| b.into_iter().take(8).collect::<Vec<u8>>())
+        .unwrap_or_default();
+    if !head.starts_with(kind.magic()) {
+        own.discard();
+        return Err(Error::other(format!(
+            "Word báo xong nhưng file {} tạo ra không đúng dạng. Đã bỏ file lỗi.",
+            kind.label()
+        )));
+    }
+    own.keep = true;
+    Ok(output)
 }
 
 /// Yêu cầu chuyển.
@@ -687,6 +837,109 @@ mod tests {
         // Thư mục tạm đã xóa.
         assert!(files_in(&tmp).is_empty());
         assert!(steps.iter().any(|s| s.contains("Microsoft Word")));
+    }
+
+    #[test]
+    fn ocr_text_saved_as_docx_and_pdf_new_files() {
+        let (d, input, _) = setup("word-text-ok", ".pdf");
+        let tmp = d.join("tam");
+        std::fs::write(d.join("Hợp đồng số 1-chu.docx"), "cu").unwrap();
+        let mut word = FakeWord::success(b"PK\x03\x04gia", INFO);
+        word.info = None;
+        let mut steps = Vec::new();
+        let out = save_text_as(
+            "Hà Nội\nGiá 12.500.000",
+            &input,
+            TextDoc::Docx,
+            &word,
+            Some(&tmp),
+            &CancelToken::new(),
+            &mut |s| steps.push(s.to_string()),
+        )
+        .unwrap();
+        assert_eq!(out, d.join("Hợp đồng số 1-chu (2).docx"));
+        assert_eq!(
+            std::fs::read(d.join("Hợp đồng số 1-chu.docx")).unwrap(),
+            b"cu"
+        );
+        assert_eq!(std::fs::read(&input).unwrap(), b"goc");
+        let calls = word.convert_calls();
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[0].0.contains("Hợp đồng"), "không có đường dẫn thô");
+        assert!(calls[0].0.contains("$fmt = 16"));
+        assert!(calls[0].0.contains("Documents.Add()"));
+        assert!(files_in(&tmp).is_empty(), "thư mục tạm đã xóa");
+        assert!(steps.iter().any(|s| s.contains("Microsoft Word")));
+
+        let mut word = FakeWord::success(b"%PDF-1.7", INFO);
+        word.info = None;
+        let out = save_text_as(
+            "abc",
+            &input,
+            TextDoc::Pdf,
+            &word,
+            Some(&tmp),
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(out, d.join("Hợp đồng số 1-chu.pdf"));
+        assert!(word.convert_calls()[0].0.contains("$fmt = 17"));
+    }
+
+    #[test]
+    fn ocr_text_save_failures_leave_no_file() {
+        let (d, input, _) = setup("word-text-bad", ".png");
+        let tmp = d.join("tam");
+        let before = files_in(&d.path);
+        // Word báo xong nhưng file không phải .docx thật.
+        let mut word = FakeWord::success(b"rac", INFO);
+        word.info = None;
+        let e = save_text_as(
+            "abc",
+            &input,
+            TextDoc::Docx,
+            &word,
+            Some(&tmp),
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("không đúng dạng"), "{e}");
+        assert_eq!(files_in(&d.path), before);
+        // Máy chưa cài Word.
+        let word = FakeWord::failing(
+            "BEFORE|5|\n",
+            true,
+            Ok(fail(
+                "Retrieving the COM class factory ... 80040154 Class not registered",
+            )),
+        );
+        let e = save_text_as(
+            "abc",
+            &input,
+            TextDoc::Pdf,
+            &word,
+            Some(&tmp),
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("chưa cài Microsoft Word"), "{e}");
+        assert_eq!(files_in(&d.path), before);
+        // Không có chữ.
+        assert!(
+            save_text_as(
+                "  ",
+                &input,
+                TextDoc::Pdf,
+                &word,
+                Some(&tmp),
+                &CancelToken::new(),
+                &mut |_| {}
+            )
+            .is_err()
+        );
     }
 
     // Tương đương C#: Word báo xong mà không có file kết quả.
