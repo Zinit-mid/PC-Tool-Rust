@@ -16,6 +16,24 @@ use super::jobs::{EventSink, JobKind};
 
 pub const MINUTES_MESSAGE: &str = "Chỉ chọn được 15, 30 hoặc 60 phút.";
 
+/// Trang cài đặt "Virus & threat protection" của Windows Security, nơi có công tắc Tamper Protection.
+/// Windows KHÔNG cho app nào bật/tắt Tamper Protection; ToolPC chỉ mở trang này để người dùng tự gạt.
+/// Giá trị cố định, không nhận từ giao diện.
+pub const TAMPER_SETTINGS_URI: &str = "windowsdefender://threatsettings";
+
+/// Nút "Mở cài đặt Tamper Protection": mở Windows Security bằng Explorer (danh sách tham số, không qua shell).
+pub fn open_tamper_settings() -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("Chỉ mở được Windows Security trên Windows.".to_string());
+    }
+    let explorer = pctool_core::system::process::windows_path("explorer.exe");
+    std::process::Command::new(explorer)
+        .arg(TAMPER_SETTINGS_URI)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Không mở được Windows Security: {e}"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DefenderView {
@@ -85,6 +103,14 @@ pub fn preview_enable(state: &AppState, svc: Arc<dyn DefenderControl>) -> FixPre
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tamper_settings_page_is_fixed_and_safe() {
+        assert!(TAMPER_SETTINGS_URI.starts_with("windowsdefender://"));
+        assert!(!TAMPER_SETTINGS_URI.contains(char::is_whitespace));
+        #[cfg(not(windows))]
+        assert!(open_tamper_settings().is_err());
+    }
+
     use super::*;
     use crate::bridge::JobEvent;
     use crate::bridge::test_support::{FakeRestorePoints, RecordingSink, TempDir};

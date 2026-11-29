@@ -147,6 +147,39 @@ pub fn parse_icon_output(json: &str, count: usize) -> Vec<Option<String>> {
         .collect()
 }
 
+/// Lấy ảnh PNG (data URL) cho từng đường dẫn file icon, mỗi lần PowerShell tối đa
+/// [`ICONS_PER_SCRIPT`] file. Đường dẫn nào lỗi thì không có trong kết quả (không làm hỏng cả danh sách).
+pub fn load_images(
+    run: &dyn ScriptRunner,
+    paths: &[String],
+    cancel: &CancelToken,
+) -> Result<BTreeMap<String, String>, Error> {
+    let mut images: BTreeMap<String, String> = BTreeMap::new();
+    for chunk in paths.chunks(ICONS_PER_SCRIPT) {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let Ok(out) = run.run(&icon_script(chunk), cancel) else {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            continue;
+        };
+        if out.exit_code != 0 {
+            continue;
+        }
+        for (path, img) in chunk
+            .iter()
+            .zip(parse_icon_output(&out.output, chunk.len()))
+        {
+            if let Some(img) = img {
+                images.insert(path.clone(), img);
+            }
+        }
+    }
+    Ok(images)
+}
+
 /// Ghép danh sách app (`(mã, tên)`) với chương trình đã cài rồi lấy icon.
 /// `file_exists` để test; bản thật kiểm tra file có trên máy.
 pub fn load_icons_with(
@@ -168,30 +201,7 @@ pub fn load_icons_with(
     let mut unique: Vec<String> = found.iter().filter_map(|f| f.2.clone()).collect();
     unique.sort();
     unique.dedup();
-    let mut images: BTreeMap<String, String> = BTreeMap::new();
-    for chunk in unique.chunks(ICONS_PER_SCRIPT) {
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        // Lỗi khi lấy icon không làm hỏng cả danh sách: chỉ mất icon, vẫn còn nhãn "Đã cài".
-        let Ok(out) = run.run(&icon_script(chunk), cancel) else {
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            continue;
-        };
-        if out.exit_code != 0 {
-            continue;
-        }
-        for (path, img) in chunk
-            .iter()
-            .zip(parse_icon_output(&out.output, chunk.len()))
-        {
-            if let Some(img) = img {
-                images.insert(path.clone(), img);
-            }
-        }
-    }
+    let images = load_images(run, &unique, cancel)?;
 
     Ok(found
         .into_iter()

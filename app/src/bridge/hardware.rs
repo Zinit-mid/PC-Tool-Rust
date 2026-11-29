@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pctool_core::framework::{CancelToken, Error};
-use pctool_core::hardware::{HardwareReader, analyze};
+use pctool_core::hardware::{HardwareReader, HardwareReport, analyze, format_bytes};
 use serde::Serialize;
 
 use super::AppState;
@@ -16,6 +16,55 @@ pub struct HardwareView {
     /// Báo cáo chữ (hiển thị và để sao chép).
     pub text: String,
     pub findings: Vec<FindingView>,
+    /// Các đoạn ngắn cho dòng chạy ở thanh trên: CPU, GPU, RAM, ổ đĩa, Windows.
+    pub specs: Vec<String>,
+}
+
+/// Các đoạn cấu hình ngắn gọn (không hiện dung lượng card đồ họa vì Windows báo không chính xác).
+pub fn spec_lines(r: &HardwareReport) -> Vec<String> {
+    let mut v = Vec::new();
+    for c in &r.cpus {
+        v.push(format!(
+            "CPU: {} ({} nhân / {} luồng)",
+            c.name.trim(),
+            c.cores,
+            c.logical_processors
+        ));
+    }
+    let mut gpus: Vec<&str> = Vec::new();
+    for g in &r.gpus {
+        let n = g.name.trim();
+        if !n.is_empty() && !gpus.contains(&n) {
+            gpus.push(n);
+        }
+    }
+    for g in gpus {
+        v.push(format!("GPU: {g}"));
+    }
+    if r.total_ram_bytes > 0 {
+        let mut ram = format!("RAM: {}", format_bytes(r.total_ram_bytes));
+        if r.ram_speed_mhz > 0 {
+            ram.push_str(&format!(" ({} MHz)", r.ram_speed_mhz));
+        }
+        v.push(ram);
+    }
+    for d in &r.disks {
+        let kind = match d.media_type.to_ascii_lowercase().as_str() {
+            "ssd" => "SSD",
+            "hdd" => "HDD",
+            _ => "Ổ đĩa",
+        };
+        v.push(format!(
+            "{kind}: {} ({})",
+            d.name.trim(),
+            format_bytes(d.size_bytes)
+        ));
+    }
+    if let Some(os) = &r.os {
+        let cap = os.caption.trim().trim_start_matches("Microsoft ").trim();
+        v.push(format!("Windows: {cap} (bản {})", os.build));
+    }
+    v
 }
 
 pub fn read(
@@ -27,6 +76,7 @@ pub fn read(
     Ok(HardwareView {
         text: report.to_text(),
         findings: views(&analyze(&report, now)),
+        specs: spec_lines(&report),
     })
 }
 
@@ -76,6 +126,45 @@ mod tests {
             volumes: vec![VolumeInfo::new("C:", "", 100 * GB, 4 * GB)],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn spec_lines_cover_cpu_gpu_ram_disk_windows() {
+        use pctool_core::hardware::{DiskInfo, GpuInfo, OsInfo};
+        let mut r = report();
+        r.gpus = vec![
+            GpuInfo {
+                name: "GPU A".into(),
+                driver_version: None,
+                adapter_ram_bytes: 0,
+            },
+            GpuInfo {
+                name: "GPU A".into(),
+                driver_version: None,
+                adapter_ram_bytes: 0,
+            },
+        ];
+        r.ram_speed_mhz = 3200;
+        r.disks = vec![DiskInfo {
+            name: "Ổ thử".into(),
+            media_type: "SSD".into(),
+            size_bytes: 512 * GB,
+            health_status: String::new(),
+            operational_status: String::new(),
+        }];
+        r.os = Some(OsInfo {
+            caption: "Microsoft Windows 11 Pro".into(),
+            version: String::new(),
+            build: "22631".into(),
+            architecture: String::new(),
+            last_boot: None,
+        });
+        let s = spec_lines(&r);
+        assert_eq!(s[0], "CPU: CPU Thử 9000 (8 nhân / 16 luồng)");
+        assert_eq!(s.iter().filter(|x| x.starts_with("GPU")).count(), 1);
+        assert!(s.contains(&"RAM: 16 GB (3200 MHz)".to_string()), "{s:?}");
+        assert!(s.contains(&"SSD: Ổ thử (512 GB)".to_string()), "{s:?}");
+        assert_eq!(s.last().unwrap(), "Windows: Windows 11 Pro (bản 22631)");
     }
 
     #[test]

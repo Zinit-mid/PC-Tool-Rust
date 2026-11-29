@@ -60,7 +60,6 @@ const app = {
 
 function applySettings(view) {
   app.settings = view;
-  document.getElementById("safe-mode").checked = view.safeMode;
   document.getElementById("safe-banner").hidden = !view.safeMode;
   const status = [];
   if (view.readOnly) status.push("Cài đặt chỉ đọc");
@@ -212,13 +211,14 @@ function appBadge(name, icon) {
 }
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["doctor", "notebook", "hardware", "defender"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "hardware", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Khác", items: ["settings"] },
 ];
 
 const PAGES = {
+  status: { name: "Tình trạng máy", desc: "Xem nhanh Defender, ổ đĩa, cập nhật... (chỉ đọc, mở khi cần).", render: (c) => c.append(renderOverview()) },
   doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), AI giải thích lỗi, xuất báo cáo.", render: renderDoctor },
   notebook: { name: "Sổ tay lỗi", desc: "Lỗi đã biết và cách sửa (chữ để đọc), AI dùng khi giải thích.", render: renderNotebook },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
@@ -256,7 +256,7 @@ function showPage(id) {
 }
 
 function renderHome() {
-  const root = el("div", {}, renderOverview());
+  const root = el("div", {});
   for (const group of GROUPS) {
     root.append(el("div", { class: "group-title" }, group.title));
     root.append(el("div", { class: "tiles" }, group.items.map((id) => {
@@ -481,7 +481,8 @@ function renderDefender(container) {
   const checkBtn = el("button", { type: "button" }, "Kiểm tra trạng thái");
   const offBtn = el("button", { type: "button", class: "primary" }, "Tắt tạm Defender");
   const onBtn = el("button", { type: "button" }, "Bật lại ngay");
-  const buttons = [checkBtn, offBtn, onBtn];
+  const tamperBtn = el("button", { type: "button" }, "Mở cài đặt Tamper Protection");
+  const buttons = [checkBtn, offBtn, onBtn, tamperBtn];
   const busy = (b) => buttons.forEach((x) => { x.disabled = b; });
 
   async function checkStatus() {
@@ -491,13 +492,23 @@ function renderDefender(container) {
     busy(false);
     if (!done || !done.data) return;
     const d = done.data;
-    statusBox.replaceChildren(
+    fill(statusBox,
       el("div", { class: "row" }, el("span", { class: "hint" }, "Bảo vệ thời gian thực:"),
         el("strong", {}, onOff(d.realTime, "ĐANG BẬT", "ĐANG TẮT"))),
       el("div", { class: "row" }, el("span", { class: "hint" }, "Tamper Protection:"),
         el("strong", {}, onOff(d.tamperProtected, "bật", "tắt"))),
       d.serviceEnabled === false
         ? el("div", { class: "row" }, el("span", { class: "hint" }, "Defender không hoạt động trên máy này."))
+        : null,
+      d.tamperProtected === true
+        ? el("div", { class: "note warn" },
+          el("strong", {}, "Tamper Protection đang BẬT nên Windows không cho ToolPC tắt Defender. "),
+          "Cách làm: bấm \"Mở cài đặt Tamper Protection\" bên dưới, gạt công tắc Tamper Protection sang Tắt, " +
+          "rồi quay lại đây bấm \"Tắt tạm Defender\". Xong việc, nhớ vào lại và gạt Tamper Protection sang Bật " +
+          "(Tamper Protection KHÔNG tự bật lại; Defender thì tự bật lại khi hết giờ).")
+        : null,
+      d.timerActive
+        ? el("div", { class: "note ok" }, "Đang có hẹn giờ: Windows sẽ tự bật lại Defender khi hết giờ.")
         : null,
       d.findings.length ? findingsTable(d.findings, "") : null);
   }
@@ -519,6 +530,13 @@ function renderDefender(container) {
   checkBtn.addEventListener("click", checkStatus);
   offBtn.addEventListener("click", () => change("xem_truoc_tat_defender", { phut: Number(minutes.value) }));
   onBtn.addEventListener("click", () => change("xem_truoc_bat_defender", {}));
+  tamperBtn.addEventListener("click", async () => {
+    try {
+      await invoke("mo_cai_dat_tamper");
+    } catch (e) {
+      await showMessage("Không mở được Windows Security", errorText(e));
+    }
+  });
 
   container.append(
     el("div", { class: "card" },
@@ -530,7 +548,9 @@ function renderDefender(container) {
     el("div", { class: "card" }, el("h3", {}, "Trạng thái hiện tại"), statusBox),
     el("div", { class: "card" },
       el("div", { class: "row" }, el("label", { for: "def-minutes" }, "Tắt trong:"), minutes, offBtn, onBtn, checkBtn),
-      el("p", { class: "hint" }, "Chế độ an toàn ở thanh trên khóa việc này.")),
+      el("div", { class: "row" }, tamperBtn),
+      el("p", { class: "hint" }, "Chế độ an toàn (bật ở trang Cài đặt) khóa việc này. " +
+        "Tamper Protection là khóa của Windows: ToolPC không bật/tắt được, chỉ mở giúp trang để bạn tự gạt.")),
     jobs);
 
   checkStatus();
@@ -575,7 +595,7 @@ async function previewAndRun(cmd, args, jobs, busy) {
 
 function confirmHint() {
   return el("p", { class: "hint" }, "Mọi việc đều hỏi xác nhận trước; bấm Đồng ý là làm thật. " +
-    "Chế độ an toàn ở thanh trên khóa mọi thao tác thay đổi máy.");
+    "Chế độ an toàn (bật ở trang Cài đặt) khóa mọi thao tác thay đổi máy.");
 }
 
 /** Nút "Chọn thư mục..." / "Chọn file...": hộp chọn của Windows, đường dẫn hiện ở `label`. */
@@ -1105,6 +1125,8 @@ function renderUninstall(container) {
   const tableBox = el("div", {}, el("p", { class: "hint" }, "Bấm \"Tải danh sách\" để bắt đầu."));
   const extra = el("div", {});
   let list = null;
+  /** Số dòng → icon gốc (data:image/png), điền sau khi danh sách đã hiện. */
+  const icons = new Map();
   const ticked = new Set();
   let selected = null;
   let activityToken = null;
@@ -1156,7 +1178,8 @@ function renderUninstall(container) {
         return el("tr", { class: cls || null, title: r.allowed ? (r.warning || null) : r.reason,
           onClick: () => select(r.index) },
           el("td", {}, box),
-          el("td", {}, r.name, r.allowed ? null : el("div", { class: "hint" }, r.reason)),
+          el("td", {}, el("div", { class: "un-name" }, appBadge(r.name, icons.get(r.index)),
+            el("div", {}, r.name, r.allowed ? null : el("div", { class: "hint" }, r.reason)))),
           el("td", {}, r.publisher), el("td", {}, r.date), el("td", { class: "num" }, r.size),
           el("td", {}, r.version), el("td", {}, r.kind));
       }))));
@@ -1176,6 +1199,7 @@ function renderUninstall(container) {
   async function load() {
     busy(true);
     list = null;
+    icons.clear();
     ticked.clear();
     selected = null;
     activityToken = leftoverToken = null;
@@ -1193,8 +1217,25 @@ function renderUninstall(container) {
           (list.rows.length - list.allowedCount) + " mục đã ẩn (hệ thống, thư viện, bản cập nhật...)."),
         list.warning ? el("div", { class: "note warn" }, list.warning) : null);
       draw();
+      loadIcons(list);
     }
     busy(false);
+  }
+
+  /** Lấy icon gốc ở nền; danh sách đã hiện trước, icon điền vào sau. Lỗi thì giữ ô chữ cái. */
+  async function loadIcons(forList) {
+    try {
+      const id = await invoke("doc_icon_ds_go", { maDs: forList.token });
+      app.jobListeners.set(id, (ev) => {
+        if (ev.loai === "tienDo") return;
+        app.jobListeners.delete(id);
+        if (list !== forList || !Array.isArray(ev.data)) return;
+        for (const it of ev.data) icons.set(it.index, it.icon);
+        draw();
+      });
+    } catch (e) {
+      // Không lấy được icon: bỏ qua.
+    }
   }
 
   async function readSelected(cmd, title, show) {
@@ -1613,7 +1654,30 @@ function renderVideo(container) {
   refreshStatus();
 }
 
-// ---------- Tổng quan (Trang chủ) ----------
+// ---------- Dòng cấu hình chạy ở thanh trên ----------
+
+/** Đọc cấu hình máy (chỉ đọc) rồi cho chạy ngang ở thanh trên. Lỗi thì để trống, không báo gì. */
+async function loadSpecTicker() {
+  const track = document.getElementById("spec-track");
+  try {
+    const id = await invoke("doc_phan_cung");
+    app.jobListeners.set(id, (ev) => {
+      if (ev.loai === "tienDo") return;
+      app.jobListeners.delete(id);
+      const specs = ev.data && Array.isArray(ev.data.specs) ? ev.data.specs : [];
+      if (!specs.length) return;
+      const line = specs.join("   •   ") + "   •   ";
+      // Hai bản nối nhau để chạy vòng liền mạch.
+      fill(track, el("span", {}, line), el("span", { "aria-hidden": "true" }, line));
+      track.style.animationDuration = Math.max(20, Math.round(line.length / 6)) + "s";
+      track.classList.add("running");
+    });
+  } catch (e) {
+    // Không đọc được cấu hình: bỏ qua.
+  }
+}
+
+// ---------- Tổng quan (trang Tình trạng máy) ----------
 
 /** Ô "Tình trạng nhanh": đọc lần đầu mở Trang chủ, sau đó giữ kết quả cho tới khi bấm Đọc lại. */
 function renderOverview() {
@@ -2439,10 +2503,7 @@ async function toggleSafeMode(on) {
     const sure = await showModal("Tắt Chế độ an toàn?", [
       el("p", {}, "Khi tắt, các nút sửa / dọn / cài / gỡ sẽ được phép thay đổi máy (vẫn hỏi xác nhận từng lần)."),
     ], "Tắt Chế độ an toàn");
-    if (!sure) {
-      document.getElementById("safe-mode").checked = true;
-      return;
-    }
+    if (!sure) return;
   }
   await changeSetting("safeMode", on);
 }
@@ -2475,12 +2536,7 @@ async function start() {
   const view = await invoke("lay_cai_dat");
   applySettings(view);
 
-  const safe = document.getElementById("safe-mode");
-  safe.addEventListener("change", () => {
-    toggleSafeMode(safe.checked)
-      .catch((e) => showMessage("Lỗi", errorText(e)))
-      .finally(() => { if (app.page === "settings") showPage("settings"); });
-  });
+  loadSpecTicker();
 
   document.getElementById("home-button").addEventListener("click", () => showPage(null));
   document.getElementById("open-log-dir").addEventListener("click", () => {
