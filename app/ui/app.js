@@ -205,7 +205,7 @@ const PAGES = {
   doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), giải thích lỗi, Sổ tay lỗi.", step: "5.7" },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
-  cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", step: "5.3" },
+  cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", step: "5.4" },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", step: "5.4" },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", step: "5.5" },
@@ -450,6 +450,322 @@ function renderDefender(container) {
     jobs);
 
   checkStatus();
+}
+
+// ---------- Trang Dọn dẹp ----------
+
+/** Các thẻ con trong một trang. `tabs`: [{ name, render(container) }]. */
+function tabbed(container, tabs) {
+  const body = el("div", {});
+  const buttons = tabs.map((t, i) => el("button", {
+    type: "button", class: "tab", role: "tab",
+    onClick: () => select(i),
+  }, t.name));
+  // Vẽ mỗi thẻ một lần, đổi thẻ chỉ ẩn / hiện nên kết quả quét không mất.
+  const panes = tabs.map(() => el("div", { role: "tabpanel" }));
+  const drawn = new Set();
+  function select(i) {
+    buttons.forEach((b, j) => b.classList.toggle("active", i === j));
+    panes.forEach((p, j) => { p.hidden = i !== j; });
+    if (!drawn.has(i)) { drawn.add(i); tabs[i].render(panes[i]); }
+  }
+  body.append(...panes);
+  container.append(el("div", { class: "tabs", role: "tablist" }, buttons), body);
+  select(0);
+}
+
+/** Bấm một nút thay đổi máy: hỏi Rust dựng cách sửa (lệnh xem trước), rồi xác nhận + chạy. */
+async function previewAndRun(cmd, args, jobs, busy) {
+  busy(true);
+  jobs.replaceChildren();
+  try {
+    const preview = await invoke(cmd, args);
+    return await runFix(preview, jobs);
+  } catch (e) {
+    jobs.append(el("div", { class: "note bad" }, errorText(e)));
+    return null;
+  } finally {
+    busy(false);
+  }
+}
+
+function dryRunHint() {
+  return el("p", { class: "hint" }, "Làm theo ô \"Chạy thử\" và \"Chế độ an toàn\" ở thanh trên. " +
+    "Lần đầu nên bật Chạy thử và thử với thư mục không quan trọng.");
+}
+
+/** Nút "Chọn thư mục..." / "Chọn file...": hộp chọn của Windows, đường dẫn hiện ở `label`. */
+function pickButton(text, cmd, onPicked) {
+  return el("button", {
+    type: "button",
+    onClick: async () => {
+      try {
+        const path = await invoke(cmd);
+        if (path) onPicked(path);
+      } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+      }
+    },
+  }, text);
+}
+
+function renderCleanup(container) {
+  tabbed(container, [
+    { name: "Dọn rác", render: renderJunk },
+    { name: "Thư mục thông minh", render: renderSmartFolder },
+    { name: "File cứng đầu / Quyền", render: renderStubborn },
+  ]);
+}
+
+function renderJunk(container) {
+  const jobs = el("div", {});
+  const result = el("div", {});
+  const scanBtn = el("button", { type: "button", class: "primary" }, "Quét");
+  const cleanBtn = el("button", { type: "button", disabled: true }, "Dọn");
+  let token = null;
+  let boxes = [];
+  const busy = (b) => {
+    scanBtn.disabled = b;
+    cleanBtn.disabled = b || token === null;
+  };
+
+  async function scan() {
+    busy(true);
+    token = null;
+    jobs.replaceChildren();
+    result.replaceChildren();
+    const done = await runRead("quet_rac", {}, jobs, "Quét rác");
+    if (done && done.data) {
+      jobs.replaceChildren();
+      token = done.data.token;
+      boxes = [];
+      const rows = done.data.rows.map((r) => {
+        const box = el("input", { type: "checkbox", checked: r.selected, disabled: r.bytes === 0,
+          "aria-label": r.name });
+        if (r.bytes > 0) boxes.push({ id: r.id, box });
+        return el("tr", {},
+          el("td", {}, box), el("td", {}, r.name),
+          el("td", {}, r.error ? "Không quét được: " + r.error : r.description),
+          el("td", { class: "num" }, r.files), el("td", { class: "num" }, r.sizeText));
+      });
+      result.append(el("div", { class: "card" },
+        el("table", { class: "findings" },
+          el("thead", {}, el("tr", {}, el("th", {}, "Dọn"), el("th", {}, "Mục"), el("th", {}, "Chi tiết"),
+            el("th", {}, "Số file"), el("th", {}, "Dung lượng"))),
+          el("tbody", {}, rows),
+          el("tfoot", {}, el("tr", {}, el("td", {}), el("th", {}, "Tổng"), el("td", {}), el("td", {}),
+            el("th", { class: "num" }, done.data.totalText))))));
+    }
+    busy(false);
+  }
+
+  async function clean() {
+    const ids = boxes.filter((b) => b.box.checked).map((b) => b.id);
+    if (ids.length === 0) {
+      await showMessage("Chưa chọn mục nào", "Hãy tick ít nhất một mục có rác rồi bấm Dọn.");
+      return;
+    }
+    const done = await previewAndRun("xem_truoc_don_rac", { maQuet: token, cacMuc: ids }, jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+      result.replaceChildren(el("p", { class: "hint" }, "Bấm Quét lại để xem dung lượng sau khi dọn."));
+      token = null;
+      busy(false);
+    }
+  }
+
+  scanBtn.addEventListener("click", scan);
+  cleanBtn.addEventListener("click", clean);
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Dọn dẹp rác"),
+      el("p", {}, "Bấm Quét để xem dung lượng từng mục, tick mục cần dọn rồi bấm Dọn. " +
+        "Chỉ xóa file tạm/cache, không đụng dữ liệu cá nhân."),
+      el("div", { class: "row" }, scanBtn, cleanBtn),
+      dryRunHint()),
+    jobs, result);
+}
+
+function renderSmartFolder(container) {
+  const jobs = el("div", {});
+  const result = el("div", {});
+  const pathText = el("span", { class: "mono" }, "Chưa chọn thư mục.");
+  let path = null;
+  let dupToken = null;
+  let planToken = null;
+  const scanBtn = el("button", { type: "button", class: "primary" }, "Quét file trùng");
+  const moveBtn = el("button", { type: "button" }, "Chuyển file trùng");
+  const planBtn = el("button", { type: "button" }, "Xem gợi ý sắp xếp");
+  const sortBtn = el("button", { type: "button" }, "Sắp xếp theo loại");
+  let running = false;
+  const busy = (b) => {
+    running = b;
+    pick.disabled = b;
+    scanBtn.disabled = b || !path;
+    planBtn.disabled = b || !path;
+    moveBtn.disabled = b || dupToken === null;
+    sortBtn.disabled = b || planToken === null;
+  };
+  const pick = pickButton("Chọn thư mục...", "chon_thu_muc", (p) => {
+    path = p;
+    pathText.textContent = p;
+    dupToken = null;
+    planToken = null;
+    jobs.replaceChildren();
+    result.replaceChildren();
+    busy(running);
+  });
+
+  async function read(cmd, title, show) {
+    busy(true);
+    dupToken = null;
+    planToken = null;
+    jobs.replaceChildren();
+    result.replaceChildren();
+    const done = await runRead(cmd, { duongDan: path }, jobs, title);
+    if (done && done.data) {
+      jobs.replaceChildren();
+      show(done.data);
+    }
+    busy(false);
+  }
+
+  function showDuplicates(d) {
+    if (d.totalGroups === 0) {
+      result.append(el("div", { class: "note ok" }, "Không thấy file trùng nội dung trong thư mục này."));
+      return;
+    }
+    dupToken = d.token;
+    const shown = d.groups.length < d.totalGroups
+      ? el("p", { class: "hint" }, "Chỉ hiện " + d.groups.length + " nhóm đầu, nhưng sẽ chuyển đủ " + d.totalGroups + " nhóm.")
+      : null;
+    result.append(el("div", { class: "card" },
+      el("h3", {}, d.totalGroups + " nhóm trùng, " + d.totalExtras + " file thừa, phí " + d.wastedText),
+      shown,
+      el("table", { class: "findings" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Giữ lại (bản cũ nhất)"), el("th", {}, "File thừa sẽ chuyển đi"),
+          el("th", {}, "Mỗi file"), el("th", {}, "Phí"))),
+        el("tbody", {}, d.groups.map((g) => el("tr", {},
+          el("td", { class: "mono" }, g.keep),
+          el("td", { class: "mono" }, g.extras.map((x) => el("div", {}, x))),
+          el("td", { class: "num" }, g.sizeText), el("td", { class: "num" }, g.wastedText)))))));
+  }
+
+  function showPlan(d) {
+    if (d.total === 0) {
+      result.append(el("div", { class: "note ok" }, "Không có file nào cần sắp xếp trong thư mục này."));
+      return;
+    }
+    planToken = d.token;
+    const shown = d.rows.length < d.total
+      ? el("p", { class: "hint" }, "Chỉ hiện " + d.rows.length + " file đầu, nhưng sẽ sắp xếp đủ " + d.total + " file.")
+      : null;
+    result.append(el("div", { class: "card" },
+      el("h3", {}, "Gợi ý: " + d.total + " file chuyển vào thư mục theo loại"),
+      shown,
+      el("table", { class: "findings" },
+        el("thead", {}, el("tr", {}, el("th", {}, "File"), el("th", {}, "Chuyển vào"), el("th", {}, "Dung lượng"))),
+        el("tbody", {}, d.rows.map((r) => el("tr", {},
+          el("td", { class: "mono" }, r.file), el("td", {}, r.folder), el("td", { class: "num" }, r.sizeText)))))));
+  }
+
+  async function change(cmd, token) {
+    const done = await previewAndRun(cmd, { maQuet: token }, jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+      // Thư mục đã đổi: kết quả quét cũ không còn đúng.
+      dupToken = null;
+      planToken = null;
+      result.replaceChildren();
+      busy(false);
+    }
+  }
+
+  scanBtn.addEventListener("click", () => read("quet_file_trung", "Tìm file trùng", showDuplicates));
+  planBtn.addEventListener("click", () => read("goi_y_sap_xep", "Xem gợi ý sắp xếp", showPlan));
+  moveBtn.addEventListener("click", () => change("xem_truoc_chuyen_trung", dupToken));
+  sortBtn.addEventListener("click", () => change("xem_truoc_sap_xep", planToken));
+  busy(false);
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Dọn thư mục thông minh"),
+      el("p", {}, "Chọn một thư mục (ví dụ Downloads hoặc Desktop). PC Tool tìm file trùng nội dung và gợi ý " +
+        "sắp xếp theo loại. App KHÔNG xóa file nào: file trùng được chuyển sang một thư mục riêng bắt đầu " +
+        "bằng _PCTool_ và có file vi-tri-cu.csv để bạn kéo lại."),
+      el("div", { class: "row" }, pick, pathText),
+      el("div", { class: "row" }, scanBtn, moveBtn),
+      el("div", { class: "row" }, planBtn, sortBtn),
+      dryRunHint()),
+    jobs, result);
+}
+
+function renderStubborn(container) {
+  const jobs = el("div", {});
+  const pathText = el("span", { class: "mono" }, "Chưa chọn đường dẫn.");
+  const moveCodeText = el("strong", {}, "(chọn đường dẫn trước)");
+  let path = null;
+  const grantCode = el("input", { type: "text", id: "code-grant", autocomplete: "off", spellcheck: "false" });
+  const moveCode = el("input", { type: "text", id: "code-move", autocomplete: "off", spellcheck: "false" });
+  const emptyCode = el("input", { type: "text", id: "code-empty", autocomplete: "off", spellcheck: "false" });
+  const grantBtn = el("button", { type: "button" }, "Cấp quyền");
+  const moveBtn = el("button", { type: "button" }, "Chuyển vào thùng");
+  const emptyBtn = el("button", { type: "button", class: "danger" }, "Dọn thùng");
+  let running = false;
+  const busy = (b) => {
+    running = b;
+    pickDir.disabled = b;
+    pickFile.disabled = b;
+    grantBtn.disabled = b || !path;
+    moveBtn.disabled = b || !path;
+    emptyBtn.disabled = b;
+  };
+  async function picked(p) {
+    jobs.replaceChildren();
+    try {
+      const code = await invoke("ma_chuyen_vao_thung", { duongDan: p });
+      path = p;
+      pathText.textContent = p;
+      moveCodeText.textContent = code;
+    } catch (e) {
+      path = null;
+      pathText.textContent = "Chưa chọn đường dẫn.";
+      moveCodeText.textContent = "(chọn đường dẫn trước)";
+      jobs.append(el("div", { class: "note bad" }, errorText(e)));
+    }
+    grantCode.value = "";
+    moveCode.value = "";
+    busy(running);
+  }
+  const pickDir = pickButton("Chọn thư mục...", "chon_thu_muc", picked);
+  const pickFile = pickButton("Chọn file...", "chon_file", picked);
+
+  grantBtn.addEventListener("click", () =>
+    previewAndRun("xem_truoc_cap_quyen", { duongDan: path, ma: grantCode.value }, jobs, busy));
+  moveBtn.addEventListener("click", () =>
+    previewAndRun("xem_truoc_chuyen_vao_thung", { duongDan: path, ma: moveCode.value }, jobs, busy));
+  emptyBtn.addEventListener("click", () =>
+    previewAndRun("xem_truoc_don_thung", { ma: emptyCode.value }, jobs, busy));
+  busy(false);
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "File cứng đầu / Cấp lại quyền"),
+      el("p", {}, "Dùng khi một thư mục/file không mở, không xóa được vì thiếu quyền (thường là dữ liệu từ ổ " +
+        "Windows cũ). PC Tool KHÔNG xóa thẳng: file được CHUYỂN vào thùng riêng của PC Tool, bạn xem lại rồi " +
+        "mới dọn thùng. Không đụng thư mục hệ thống."),
+      el("div", { class: "note warn" }, "Chưa thử trên máy thật; hãy thử với thư mục không quan trọng."),
+      el("div", { class: "row" }, pickDir, pickFile, pathText),
+      dryRunHint()),
+    el("div", { class: "card" },
+      el("h3", {}, "1. Cấp lại toàn quyền (lưu quyền cũ trước)"),
+      el("div", { class: "row" }, el("label", { for: "code-grant" }, "Gõ mã CAP QUYEN:"), grantCode, grantBtn)),
+    el("div", { class: "card" },
+      el("h3", {}, "2. Chuyển vào thùng PC Tool (thay cho xóa)"),
+      el("p", { class: "hint" }, "Mã xác nhận: CHUYEN + khoảng trắng + tên file/thư mục."),
+      el("div", { class: "row" }, el("label", { for: "code-move" }, "Gõ mã "), moveCodeText, moveCode, moveBtn)),
+    el("div", { class: "card" },
+      el("h3", {}, "3. Dọn thùng PC Tool (XÓA THẬT, không hoàn tác)"),
+      el("div", { class: "row" }, el("label", { for: "code-empty" }, "Gõ mã XOA THUNG:"), emptyCode, emptyBtn)),
+    jobs);
 }
 
 async function toggleSafeMode(on) {
