@@ -156,7 +156,7 @@ pub fn parse_manifest(text: &str) -> Result<UpdateInfo, String> {
     if !is_allowed_initial_url(&m.url, OWNER, REPO)
         || !m.url.to_ascii_lowercase().ends_with(&format!("/{ASSET}"))
     {
-        return Err("Đường dẫn tải không hợp lệ (không phải từ GitHub của ToolPC).".into());
+        return Err("Đường dẫn tải không hợp lệ (không phải từ GitHub của Tool PC).".into());
     }
     let sha256 = parse_sha256(&m.sha256).ok_or(
         "Bản mới không có mã SHA256 hợp lệ nên app từ chối tự cập nhật. Hãy tải bản mới thủ công.",
@@ -362,7 +362,7 @@ impl UpdateFix {
         }
         Ok(Self {
             exe: exe.to_path_buf(),
-            title: format!("Cập nhật ToolPC lên bản {}", info.version),
+            title: format!("Cập nhật Tool PC lên bản {}", info.version),
             info,
             stamp: stamp.into(),
             downloader,
@@ -390,7 +390,7 @@ impl Fix for UpdateFix {
     fn actions(&self) -> Vec<String> {
         vec![
             format!(
-                "Tải bản {} ({:.1} MB) từ GitHub của ToolPC: {}",
+                "Tải bản {} ({:.1} MB) từ GitHub của Tool PC: {}",
                 self.info.version,
                 self.info.size as f64 / 1_048_576.0,
                 self.info.url
@@ -404,7 +404,7 @@ impl Fix for UpdateFix {
                 self.exe.display(),
                 self.old_path().display()
             ),
-            "Đặt bản mới vào chỗ cũ (lỗi thì trả lại bản cũ), rồi mở lại ToolPC".into(),
+            "Đặt bản mới vào chỗ cũ (lỗi thì trả lại bản cũ), rồi mở lại Tool PC".into(),
         ]
     }
 
@@ -442,7 +442,7 @@ impl Fix for UpdateFix {
         if let Err(e) = std::fs::rename(&self.exe, &old) {
             let _ = std::fs::remove_file(&new);
             return Ok(FixResult::failed(format!(
-                "Không đổi tên được file đang chạy ({e}). Hãy đóng hẳn mọi cửa sổ ToolPC, mở lại rồi cập nhật lần nữa."
+                "Không đổi tên được file đang chạy ({e}). Hãy đóng hẳn mọi cửa sổ Tool PC, mở lại rồi cập nhật lần nữa."
             )));
         }
         if let Err(e) = std::fs::rename(&new, &self.exe) {
@@ -457,12 +457,12 @@ impl Fix for UpdateFix {
             }));
         }
         logger::info(&format!(
-            "Đã cập nhật ToolPC lên bản {} (bản cũ: {}).",
+            "Đã cập nhật Tool PC lên bản {} (bản cũ: {}).",
             self.info.version,
             old.display()
         ));
         Ok(FixResult::succeeded(format!(
-            "Đã cập nhật lên bản {}. ToolPC sẽ mở lại.",
+            "Đã cập nhật lên bản {}. Tool PC sẽ mở lại.",
             self.info.version
         )))
     }

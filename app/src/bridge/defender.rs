@@ -17,7 +17,7 @@ use super::jobs::{EventSink, JobKind};
 pub const MINUTES_MESSAGE: &str = "Chỉ chọn được 15, 30 hoặc 60 phút.";
 
 /// Trang cài đặt "Virus & threat protection" của Windows Security, nơi có công tắc Tamper Protection.
-/// Windows KHÔNG cho app nào bật/tắt Tamper Protection; ToolPC chỉ mở trang này để người dùng tự gạt.
+/// Windows KHÔNG cho app nào bật/tắt Tamper Protection; Tool PC chỉ mở trang này để người dùng tự gạt.
 /// Giá trị cố định, không nhận từ giao diện.
 pub const TAMPER_SETTINGS_URI: &str = "windowsdefender://threatsettings";
 

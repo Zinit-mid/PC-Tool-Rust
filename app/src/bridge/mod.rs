@@ -13,6 +13,7 @@ pub mod log;
 pub mod notebook;
 pub mod ocr;
 pub mod overview;
+pub mod printer;
 pub mod scans;
 pub mod settings;
 pub mod uninstall;
@@ -45,6 +46,8 @@ pub struct AppState {
     pub word_result: Arc<Mutex<Option<word::WordResultView>>>,
     /// Bản mới tìm thấy lần kiểm tra gần nhất (giao diện không gửi link / mã SHA256).
     pub update: Arc<Mutex<Option<update::PendingUpdate>>>,
+    /// Kết quả quét máy in gần nhất (nút sửa chỉ gửi số thứ tự máy in).
+    pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
 }
 
 impl AppState {
@@ -59,6 +62,7 @@ impl AppState {
             last_output: Arc::new(Mutex::new(None)),
             word_result: Arc::new(Mutex::new(None)),
             update: Arc::new(Mutex::new(None)),
+            printer: Arc::new(Mutex::new(None)),
         }
     }
 }

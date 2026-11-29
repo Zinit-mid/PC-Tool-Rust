@@ -445,11 +445,11 @@ impl AppCatalog {
             .as_object()
             .and_then(|o| o.get("items"))
             .and_then(|v| v.as_array())
-            .ok_or_else(|| bad("Đây không phải file danh sách app của ToolPC."))?;
+            .ok_or_else(|| bad("Đây không phải file danh sách app của Tool PC."))?;
         if let Some(ver) = root.get("schemaVersion").and_then(|v| v.as_i64()) {
             if ver > CURRENT_SCHEMA as i64 {
                 return Err(bad(
-                    "File do bản ToolPC mới hơn tạo ra. Hãy cập nhật ToolPC rồi nhập lại.",
+                    "File do bản Tool PC mới hơn tạo ra. Hãy cập nhật Tool PC rồi nhập lại.",
                 ));
             }
         }
@@ -551,7 +551,7 @@ impl AppCatalog {
                 let newer = file.schema_version > CURRENT_SCHEMA;
                 if newer {
                     warnings.push(
-                        "Danh sách app do bản ToolPC mới hơn tạo ra nên đang ở chế độ chỉ đọc."
+                        "Danh sách app do bản Tool PC mới hơn tạo ra nên đang ở chế độ chỉ đọc."
                             .into(),
                     );
                 }
@@ -576,7 +576,7 @@ impl AppCatalog {
         if read_only {
             return CatalogOpResult::new(
                 false,
-                "Danh sách app do bản ToolPC mới hơn tạo ra nên không ghi được. Hãy cập nhật ToolPC.",
+                "Danh sách app do bản Tool PC mới hơn tạo ra nên không ghi được. Hãy cập nhật Tool PC.",
             );
         }
 

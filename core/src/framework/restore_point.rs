@@ -80,7 +80,7 @@ impl RestorePointService {
                 .to_string();
         }
         if text.is_empty() {
-            "ToolPC".to_string()
+            "Tool PC".to_string()
         } else {
             text
         }
@@ -167,15 +167,15 @@ mod tests {
     #[test]
     fn sanitize_keeps_vietnamese_text() {
         assert_eq!(
-            RestorePointService::sanitize(Some("ToolPC: Tắt ứng dụng khởi động")),
-            "ToolPC: Tắt ứng dụng khởi động"
+            RestorePointService::sanitize(Some("Tool PC: Tắt ứng dụng khởi động")),
+            "Tool PC: Tắt ứng dụng khởi động"
         );
     }
 
     #[test]
     fn sanitize_empty_result_falls_back_to_default_name() {
         for input in [None, Some(""), Some("';$`")] {
-            assert_eq!(RestorePointService::sanitize(input), "ToolPC");
+            assert_eq!(RestorePointService::sanitize(input), "Tool PC");
         }
     }
 
@@ -257,7 +257,7 @@ mod tests {
             })
         });
 
-        let r = service.create("ToolPC: thử", &CancelToken::new()).unwrap();
+        let r = service.create("Tool PC: thử", &CancelToken::new()).unwrap();
 
         assert_eq!(r.status, RestorePointStatus::Created);
         assert!(seen.lock().unwrap().contains("Checkpoint-Computer"));

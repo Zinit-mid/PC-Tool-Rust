@@ -181,7 +181,7 @@ pub fn analyze(
         list.push(Finding::new(
             "defender.inactive",
             "Windows Defender không hoạt động",
-            "Có thể máy đang dùng phần mềm diệt virus khác. ToolPC không can thiệp vào phần mềm đó.",
+            "Có thể máy đang dùng phần mềm diệt virus khác. Tool PC không can thiệp vào phần mềm đó.",
             Severity::Info,
         ));
         return list;
@@ -219,7 +219,7 @@ pub fn analyze(
                 "Tamper Protection đang bật",
                 "Windows chặn mọi app tắt Defender. Nếu thật sự cần tắt, hãy tự vào Windows Security > \
                  Virus & threat protection > Manage settings > Tamper Protection và tắt một lần. \
-                 ToolPC không tìm cách vượt qua.",
+                 Tool PC không tìm cách vượt qua.",
                 Severity::Info,
             ));
         }

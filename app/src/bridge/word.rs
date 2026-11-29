@@ -22,7 +22,7 @@ use super::jobs::{EventSink, JobKind};
 use super::video::{MAX_TEXT, MakesFile, recorded};
 use super::{AppState, lock};
 
-pub const NEED_WORD: &str = "Cần cài Microsoft Word trên máy. ToolPC mở Word chạy ẩn để chuyển.";
+pub const NEED_WORD: &str = "Cần cài Microsoft Word trên máy. Tool PC mở Word chạy ẩn để chuyển.";
 pub const NEW_FILE_NOTE: &str = "Luôn tạo file MỚI, không sửa file gốc.";
 
 /// Những gì màn hình cần từ máy. Bản thật: [`RealWord`]; test dùng bản giả.
@@ -241,7 +241,7 @@ impl Fix for WordConvertFix {
                 self.out_dir.display()
             ),
             format!(
-                "Chờ tối đa {} đến {} phút tùy số trang. Quá giờ hoặc bấm Dừng thì chỉ đóng Word do ToolPC mở và xóa file làm dở",
+                "Chờ tối đa {} đến {} phút tùy số trang. Quá giờ hoặc bấm Dừng thì chỉ đóng Word do Tool PC mở và xóa file làm dở",
                 BASE_TIMEOUT.as_secs() / 60,
                 MAX_TIMEOUT.as_secs() / 60
             ),

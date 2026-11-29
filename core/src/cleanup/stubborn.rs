@@ -71,7 +71,7 @@ pub fn guard(path: &str) -> Result<String, String> {
         Err(_) => return Err("Không đọc được thuộc tính (có thể bị khóa quyền).".into()),
     };
     if fs_util::is_link(&meta) {
-        return Err("Đây là liên kết (shortcut thư mục), ToolPC không đụng tới.".into());
+        return Err("Đây là liên kết (shortcut thư mục), Tool PC không đụng tới.".into());
     }
     let dir = if meta.is_dir() {
         p.clone()
@@ -108,7 +108,7 @@ fn ensure_own_dir(dir: &Path) -> Result<(), String> {
             && fs_util::is_link(&m)
         {
             return Err(format!(
-                "{} là liên kết (junction/symlink), ToolPC dừng lại để an toàn.",
+                "{} là liên kết (junction/symlink), Tool PC dừng lại để an toàn.",
                 d.display()
             ));
         }
@@ -398,7 +398,7 @@ impl StubbornMoveToTrashFix {
             return Err(format!("Chưa gõ đúng mã xác nhận ({code})."));
         }
         Ok(Self {
-            title: format!("Chuyển vào thùng ToolPC: {}", leaf(&path)),
+            title: format!("Chuyển vào thùng Tool PC: {}", leaf(&path)),
             path,
             run,
             dirs,
@@ -471,8 +471,8 @@ impl Fix for StubbornMoveToTrashFix {
                 "Lấy quyền sở hữu {} rồi CHUYỂN nó vào %ProgramData%\\PCTool\\trash\\<ngày giờ> (kèm file ghi vị trí cũ)",
                 self.path
             ),
-            "Chưa xóa hẳn: bạn có thể chép lại từ thùng. Chỉ khi bấm \"Dọn thùng ToolPC\" mới xóa thật".into(),
-            "Nếu file đang được chương trình khác dùng thì sẽ báo lỗi; hãy đóng chương trình đó (ToolPC không tự tắt)".into(),
+            "Chưa xóa hẳn: bạn có thể chép lại từ thùng. Chỉ khi bấm \"Dọn thùng Tool PC\" mới xóa thật".into(),
+            "Nếu file đang được chương trình khác dùng thì sẽ báo lỗi; hãy đóng chương trình đó (Tool PC không tự tắt)".into(),
             "Nếu thùng và file khác ổ đĩa thì phải chép sang rồi mới bỏ bản gốc, có thể lâu".into(),
         ]
     }
@@ -491,7 +491,7 @@ impl Fix for StubbornMoveToTrashFix {
         cancel: &CancelToken,
     ) -> Result<FixResult, Error> {
         const NOTHING_DELETED: &str = " Chưa có gì bị xóa.";
-        progress("Đang lấy quyền và chuyển vào thùng ToolPC...");
+        progress("Đang lấy quyền và chuyển vào thùng Tool PC...");
         let src = Path::new(&self.path);
         let is_dir = fs_util::link_meta(src).is_ok_and(|m| m.is_dir());
         let name = leaf(&self.path).to_string();
@@ -538,7 +538,7 @@ impl Fix for StubbornMoveToTrashFix {
         }
         self.ok.store(true, Ordering::SeqCst);
         Ok(FixResult::succeeded(format!(
-            "Đã chuyển vào thùng ToolPC ({}). Chưa xóa hẳn; dọn thùng khi chắc chắn.",
+            "Đã chuyển vào thùng Tool PC ({}). Chưa xóa hẳn; dọn thùng khi chắc chắn.",
             trash.display()
         )))
     }
@@ -605,12 +605,12 @@ fn remove_entry(path: &Path) -> std::io::Result<()> {
 
 impl Fix for EmptyTrashFix {
     fn title(&self) -> &str {
-        "Dọn thùng ToolPC (xóa thật)"
+        "Dọn thùng Tool PC (xóa thật)"
     }
 
     fn actions(&self) -> Vec<String> {
         vec![
-            "XÓA HẲN mọi thứ trong %ProgramData%\\PCTool\\trash (những gì bạn đã chuyển vào bằng ToolPC)".into(),
+            "XÓA HẲN mọi thứ trong %ProgramData%\\PCTool\\trash (những gì bạn đã chuyển vào bằng Tool PC)".into(),
             "KHÔNG THỂ hoàn tác. Hãy mở thư mục đó xem lại trước".into(),
             "Không đụng gì ngoài thư mục thùng".into(),
         ]
@@ -645,7 +645,7 @@ impl Fix for EmptyTrashFix {
             .is_some_and(|m| fs_util::is_link(&m));
         if fs_util::is_link(&meta) || parent_is_link || !meta.is_dir() {
             return Ok(FixResult::failed(
-                "Thùng ToolPC không phải thư mục thường (có thể là liên kết), dừng lại để an toàn.",
+                "Thùng Tool PC không phải thư mục thường (có thể là liên kết), dừng lại để an toàn.",
             ));
         }
         let entries: Vec<PathBuf> = std::fs::read_dir(&self.trash)
@@ -662,7 +662,7 @@ impl Fix for EmptyTrashFix {
             .unwrap_or(0);
         if left == 0 {
             self.ok.store(true, Ordering::SeqCst);
-            Ok(FixResult::succeeded("Đã dọn sạch thùng ToolPC."))
+            Ok(FixResult::succeeded("Đã dọn sạch thùng Tool PC."))
         } else {
             Ok(FixResult::failed(format!(
                 "Còn {left} mục chưa xóa được (có thể đang bị chương trình khác giữ)."

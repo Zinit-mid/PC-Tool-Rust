@@ -107,5 +107,9 @@ jobs:
             --argjson size "$size" --arg sha "$sha" --rawfile notes notes.txt \
             '{version: $v, url: $url, size: $size, sha256: $sha, notes: $notes}' > pctool-update.json
           cat pctool-update.json
-          gh release create "v$VER" pctool.exe pctool-update.json -R "$repo" \
-            --title "PCTool $VER" --notes-file notes.txt --target "$GITHUB_SHA"
+          # Tool-PC.exe: tên cho người tải tay. pctool.exe: giữ cho bản đã cài tự cập nhật
+          # (bản cũ chỉ nhận link kết thúc bằng /pctool.exe). Hai file phải giống hệt nhau.
+          cp pctool.exe Tool-PC.exe
+          [ "$(sha256sum Tool-PC.exe | cut -d' ' -f1)" = "$sha" ] || { echo "Tool-PC.exe khác pctool.exe"; exit 1; }
+          gh release create "v$VER" Tool-PC.exe pctool.exe pctool-update.json -R "$repo" \
+            --title "Tool PC $VER" --notes-file notes.txt --target "$GITHUB_SHA"

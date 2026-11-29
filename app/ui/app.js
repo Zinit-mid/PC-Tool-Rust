@@ -136,7 +136,7 @@ function showMessage(title, text) {
  */
 async function runFix(preview, container) {
   const body = [
-    el("p", {}, "ToolPC sẽ làm những việc sau:"),
+    el("p", {}, "Tool PC sẽ làm những việc sau:"),
     el("ul", {}, preview.actions.map((a) => el("li", {}, a))),
   ];
   if (preview.safeMode) {
@@ -219,7 +219,7 @@ function appBadge(name, icon) {
 }
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "hardware", "defender"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Khác", items: ["settings"] },
@@ -229,6 +229,7 @@ const PAGES = {
   status: { name: "Tình trạng máy", desc: "Xem nhanh Defender, ổ đĩa, cập nhật... (chỉ đọc, mở khi cần).", render: (c) => c.append(renderOverview()) },
   doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), AI giải thích lỗi, xuất báo cáo.", render: renderDoctor },
   notebook: { name: "Sổ tay lỗi", desc: "Lỗi đã biết và cách sửa (chữ để đọc), AI dùng khi giải thích.", render: renderNotebook },
+  printer: { name: "Máy in", desc: "Quét lỗi máy in, gợi ý và hướng dẫn sửa, dọn lệnh in kẹt.", render: renderPrinter },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
@@ -338,8 +339,8 @@ function renderUpdateCard() {
   });
   return el("div", { class: "card" },
     el("h3", {}, "Phiên bản & cập nhật"),
-    el("div", { class: "row" }, el("span", {}, "Đang dùng ToolPC " + (app.settings.version || "?") + "."), btn),
-    el("p", { class: "hint" }, "Chỉ tải bản mới từ GitHub của ToolPC, bắt buộc khớp mã SHA256. " +
+    el("div", { class: "row" }, el("span", {}, "Đang dùng Tool PC " + (app.settings.version || "?") + "."), btn),
+    el("p", { class: "hint" }, "Chỉ tải bản mới từ GitHub của Tool PC, bắt buộc khớp mã SHA256. " +
       "Cập nhật đi qua hộp xác nhận như mọi thao tác khác; bản cũ được giữ tới lần mở app sau."),
     box);
 }
@@ -359,7 +360,7 @@ function showUpdate(v) {
       const now = await showModal("Đã cập nhật", [el("p", {}, "Đã cập nhật lên bản " + v.version + ". Bấm Mở lại để chạy bản mới.")],
         "Mở lại ngay", "Để sau");
       if (!now) {
-        jobs.append(el("div", { class: "note ok" }, "Bản mới sẽ chạy khi bạn tắt rồi mở lại ToolPC."));
+        jobs.append(el("div", { class: "note ok" }, "Bản mới sẽ chạy khi bạn tắt rồi mở lại Tool PC."));
         return;
       }
       try {
@@ -371,7 +372,7 @@ function showUpdate(v) {
   });
   fill(banner,
     el("div", { class: "row" },
-      el("strong", {}, "Có bản ToolPC mới " + v.version),
+      el("strong", {}, "Có bản Tool PC mới " + v.version),
       el("span", {}, "(đang dùng " + v.current + ", tải về khoảng " + v.sizeMb + " MB)"),
       v.blocked ? null : go, later),
     v.blocked ? el("div", { class: "hint" }, "Chưa tự cập nhật được: " + v.blocked) : null,
@@ -510,7 +511,7 @@ function renderDefender(container) {
         : null,
       d.tamperProtected === true
         ? el("div", { class: "note warn" },
-          el("strong", {}, "Tamper Protection đang BẬT nên Windows không cho ToolPC tắt Defender. "),
+          el("strong", {}, "Tamper Protection đang BẬT nên Windows không cho Tool PC tắt Defender. "),
           "Cách làm: bấm \"Mở cài đặt Tamper Protection\" bên dưới, gạt công tắc Tamper Protection sang Tắt, " +
           "rồi quay lại đây bấm \"Tắt tạm Defender\". Xong việc, nhớ vào lại và gạt Tamper Protection sang Bật " +
           "(Tamper Protection KHÔNG tự bật lại; Defender thì tự bật lại khi hết giờ).")
@@ -552,16 +553,168 @@ function renderDefender(container) {
       el("p", {}, "Tắt tạm Defender để cài phần mềm bị chặn nhầm. App luôn hẹn giờ để Windows tự bật lại, " +
         "kể cả khi bạn tắt app hoặc khởi động lại máy."),
       el("p", { class: "hint" }, "Nếu Tamper Protection đang bật, Windows không cho app nào tắt Defender. " +
-        "ToolPC chỉ báo lại, không tìm cách vượt qua.")),
+        "Tool PC chỉ báo lại, không tìm cách vượt qua.")),
     el("div", { class: "card" }, el("h3", {}, "Trạng thái hiện tại"), statusBox),
     el("div", { class: "card" },
       el("div", { class: "row" }, el("label", { for: "def-minutes" }, "Tắt trong:"), minutes, offBtn, onBtn, checkBtn),
       el("div", { class: "row" }, tamperBtn),
       el("p", { class: "hint" }, "Chế độ an toàn (bật ở trang Cài đặt) khóa việc này. " +
-        "Tamper Protection là khóa của Windows: ToolPC không bật/tắt được, chỉ mở giúp trang để bạn tự gạt.")),
+        "Tamper Protection là khóa của Windows: Tool PC không bật/tắt được, chỉ mở giúp trang để bạn tự gạt.")),
     jobs);
 
   checkStatus();
+}
+
+// ---------- Trang Máy in ----------
+
+const PRINTER_SEV = { error: "critical", warn: "warning", info: "info", ok: "info" };
+
+function renderPrinter(container) {
+  const jobs = el("div", {});
+  const result = el("div", {});
+  const commonBox = el("div", {});
+  const copyMsg = el("div", {});
+  const textBox = el("textarea", { class: "report mono", readonly: true, rows: 10, "aria-label": "Báo cáo máy in" });
+  const scanBtn = el("button", { type: "button", class: "primary" }, "Quét máy in");
+  const spoolerBtn = el("button", { type: "button" }, "Khởi động lại dịch vụ in");
+  const queueBtn = el("button", { type: "button" }, "Dọn hàng đợi in kẹt");
+  const copyBtn = el("button", { type: "button", disabled: true }, "Sao chép báo cáo");
+  const fixed = [scanBtn, spoolerBtn, queueBtn];
+  let extra = [];
+  const busy = (b) => fixed.concat(extra).forEach((x) => { x.disabled = b; });
+
+  async function openWin(loai) {
+    try {
+      await invoke("mo_cua_so_may_in", { loai });
+    } catch (e) {
+      await showMessage("Không mở được", errorText(e));
+    }
+  }
+
+  async function fix(loai, so) {
+    const done = await previewAndRun("xem_truoc_sua_may_in", { loai, so: so ?? null }, jobs, busy);
+    if (done) await scan(true);
+  }
+
+  function suggestionButton(f) {
+    if (!f.suggestion) return null;
+    const label = {
+      restartSpooler: "Khởi động lại dịch vụ in",
+      clearQueue: "Dọn hàng đợi in kẹt",
+      setOnline: "Bỏ chế độ Offline",
+      openPrinters: "Mở trang Máy in của Windows",
+      openDeviceManager: "Mở Trình quản lý thiết bị",
+    }[f.suggestion];
+    if (!label) return null;
+    const b = el("button", { type: "button", class: "small" }, label);
+    b.addEventListener("click", () => {
+      if (f.suggestion === "openPrinters") openWin("printers");
+      else if (f.suggestion === "openDeviceManager") openWin("deviceManager");
+      else fix(f.suggestion, f.printerIndex);
+    });
+    extra.push(b);
+    return b;
+  }
+
+  function findingBlock(f) {
+    const who = f.printer ? f.printer + ": " : "";
+    const levelText = { error: "Lỗi", warn: "Cảnh báo", info: "Thông tin", ok: "Ổn" }[f.level] || "";
+    return el("div", { class: "diagnosis sev-" + (PRINTER_SEV[f.level] || "info") },
+      el("h4", {}, "[" + levelText + "] " + who + f.problem),
+      f.advice ? el("p", {}, "Gợi ý: " + f.advice) : null,
+      suggestionButton(f),
+      f.steps && f.steps.length
+        ? el("details", { class: "evidence" }, el("summary", {}, "Hướng dẫn từng bước"),
+          el("ol", {}, f.steps.map((s) => el("li", {}, s))))
+        : null);
+  }
+
+  function printerTable(printers) {
+    if (!printers.length) return el("p", { class: "hint" }, "Không có máy in nào.");
+    return el("table", { class: "findings" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Máy in"), el("th", {}, "Driver"), el("th", {}, "Cổng"),
+        el("th", {}, "Trạng thái"), el("th", {}, "Kết nối"), el("th", {}, "Lệnh chờ"), el("th", {}, ""))),
+      el("tbody", {}, printers.map((p, i) => {
+        const btns = [];
+        if (p.workOffline) {
+          const b = el("button", { type: "button", class: "small" }, "Bỏ Offline");
+          b.addEventListener("click", () => fix("setOnline", i));
+          btns.push(b);
+        }
+        if (!p.isDefault) {
+          const b = el("button", { type: "button", class: "small" }, "Đặt mặc định");
+          b.addEventListener("click", () => fix("setDefault", i));
+          btns.push(b);
+        }
+        extra.push(...btns);
+        return el("tr", {},
+          el("td", {}, p.name + (p.isDefault ? " (mặc định)" : "")),
+          el("td", {}, p.driver || "(không có)"),
+          el("td", {}, p.port),
+          el("td", {}, p.status),
+          el("td", {}, p.connection),
+          el("td", {}, String(p.jobs)),
+          el("td", {}, btns));
+      })));
+  }
+
+  async function scan(keepJobs) {
+    busy(true);
+    if (!keepJobs) jobs.replaceChildren();
+    result.replaceChildren();
+    copyMsg.replaceChildren();
+    copyBtn.disabled = true;
+    const status = el("div", {});
+    result.append(status);
+    const done = await runRead("quet_may_in", {}, status, "Quét máy in");
+    busy(false);
+    if (!done || !done.data) return;
+    const r = done.data.report;
+    extra = [];
+    textBox.value = done.data.text;
+    copyBtn.disabled = false;
+    fill(result,
+      el("div", { class: "card" }, el("h3", {}, "Kết quả và cách sửa"),
+        el("p", { class: "hint" }, "Dịch vụ in (Print Spooler): " + r.spoolerText),
+        r.findings.map(findingBlock)),
+      el("div", { class: "card" }, el("h3", {}, "Máy in trên máy này"), printerTable(r.printers)),
+      el("div", { class: "card" }, el("h3", {}, "Báo cáo chữ (gửi người hỗ trợ)"), textBox));
+  }
+
+  async function loadCommon() {
+    try {
+      const list = await invoke("loi_may_in_hay_gap");
+      fill(commonBox, list.map((e) => el("details", { class: "nb-entry" },
+        el("summary", {}, e.title),
+        el("p", { class: "hint" }, "Nguyên nhân: " + e.cause),
+        el("ol", {}, e.steps.map((s) => el("li", {}, s))))));
+    } catch (e) {
+      fill(commonBox, el("div", { class: "note bad" }, errorText(e)));
+    }
+  }
+
+  scanBtn.addEventListener("click", () => scan(false));
+  spoolerBtn.addEventListener("click", () => fix("restartSpooler"));
+  queueBtn.addEventListener("click", () => fix("clearQueue"));
+  copyBtn.addEventListener("click", () => copyText(textBox.value, textBox, copyMsg));
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Máy in"),
+      el("p", {}, "Bấm Quét máy in để kiểm tra dịch vụ in, driver, kết nối mạng / USB, lệnh in bị kẹt và lỗi trong nhật ký Windows. " +
+        "Quét chỉ đọc, không thay đổi gì. Mỗi lỗi có gợi ý nút bấm và hướng dẫn từng bước."),
+      el("div", { class: "row" }, scanBtn, spoolerBtn, queueBtn, copyBtn),
+      el("div", { class: "row" },
+        el("button", { type: "button", onClick: () => openWin("printers") }, "Mở trang Máy in của Windows"),
+        el("button", { type: "button", onClick: () => openWin("deviceManager") }, "Mở Trình quản lý thiết bị")),
+      copyMsg,
+      confirmHint(),
+      el("p", { class: "hint" }, "Dọn hàng đợi: các lệnh in kẹt được chuyển vào thùng Tool PC (không xóa thẳng), tài liệu cần in lại. " +
+        "Tool PC không sửa registry và không tắt bản vá bảo mật của Windows.")),
+    jobs, result,
+    el("div", { class: "card" }, el("h3", {}, "Lỗi hay gặp (Windows báo mã lỗi khi in)"), commonBox));
+
+  loadCommon();
 }
 
 // ---------- Trang Dọn dẹp ----------
@@ -824,7 +977,7 @@ function renderSmartFolder(container) {
   container.append(
     el("div", { class: "card" },
       el("h3", {}, "Dọn thư mục thông minh"),
-      el("p", {}, "Chọn một thư mục (ví dụ Downloads hoặc Desktop). ToolPC tìm file trùng nội dung và gợi ý " +
+      el("p", {}, "Chọn một thư mục (ví dụ Downloads hoặc Desktop). Tool PC tìm file trùng nội dung và gợi ý " +
         "sắp xếp theo loại. Mỗi nhóm giữ lại một bản (cũ nhất hoặc mới nhất, bạn chọn), các bản thừa thì:"),
       el("ul", {},
         el("li", {}, "Chuyển vào thư mục riêng: sang thư mục bắt đầu bằng _PCTool_, có file vi-tri-cu.csv để bạn kéo lại."),
@@ -890,7 +1043,7 @@ function renderStubborn(container) {
     el("div", { class: "card" },
       el("h3", {}, "File cứng đầu / Cấp lại quyền"),
       el("p", {}, "Dùng khi một thư mục/file không mở, không xóa được vì thiếu quyền (thường là dữ liệu từ ổ " +
-        "Windows cũ). ToolPC KHÔNG xóa thẳng: file được CHUYỂN vào thùng riêng của ToolPC, bạn xem lại rồi " +
+        "Windows cũ). Tool PC KHÔNG xóa thẳng: file được CHUYỂN vào thùng riêng của Tool PC, bạn xem lại rồi " +
         "mới dọn thùng. Không đụng thư mục hệ thống."),
       el("div", { class: "note warn" }, "Chưa thử trên máy thật; hãy thử với thư mục không quan trọng."),
       el("div", { class: "row" }, pickDir, pickFile, pathText),
@@ -899,11 +1052,11 @@ function renderStubborn(container) {
       el("h3", {}, "1. Cấp lại toàn quyền (lưu quyền cũ trước)"),
       el("div", { class: "row" }, el("label", { for: "code-grant" }, "Gõ mã CAP QUYEN:"), grantCode, grantBtn)),
     el("div", { class: "card" },
-      el("h3", {}, "2. Chuyển vào thùng ToolPC (thay cho xóa)"),
+      el("h3", {}, "2. Chuyển vào thùng Tool PC (thay cho xóa)"),
       el("p", { class: "hint" }, "Mã xác nhận: CHUYEN + khoảng trắng + tên file/thư mục."),
       el("div", { class: "row" }, el("label", { for: "code-move" }, "Gõ mã "), moveCodeText, moveCode, moveBtn)),
     el("div", { class: "card" },
-      el("h3", {}, "3. Dọn thùng ToolPC (XÓA THẬT, không hoàn tác)"),
+      el("h3", {}, "3. Dọn thùng Tool PC (XÓA THẬT, không hoàn tác)"),
       el("div", { class: "row" }, el("label", { for: "code-empty" }, "Gõ mã XOA THUNG:"), emptyCode, emptyBtn)),
     jobs);
 }
@@ -1354,7 +1507,7 @@ function renderVideo(container) {
         const again = await refreshStatus();
         if (again && !again.installed) {
           jobs.append(el("div", { class: "note warn" },
-            "Đã cài nhưng app chưa thấy FFmpeg. Hãy đóng và mở lại ToolPC."));
+            "Đã cài nhưng app chưa thấy FFmpeg. Hãy đóng và mở lại Tool PC."));
         }
       }
     });
@@ -1649,7 +1802,7 @@ function renderVideo(container) {
     const box = el("div", { class: "row" });
     c.append(el("div", { class: "card" },
       el("h3", {}, "Trang web công cụ cắt / ghép video"),
-      el("p", {}, "Nếu cần làm nhiều hơn, bạn có thể dùng các phần mềm miễn phí này. ToolPC chỉ mở trang web, " +
+      el("p", {}, "Nếu cần làm nhiều hơn, bạn có thể dùng các phần mềm miễn phí này. Tool PC chỉ mở trang web, " +
         "không tự tải hay cài gì."),
       box, msg));
     invoke("trang_thai_video").then((s) => {
@@ -1766,7 +1919,7 @@ function renderDoctor(container) {
   invoke("thong_tin_bac_si").then((info) => {
     if (!model.value) model.value = app.doctorModel || info.defaultModel;
     fill(adminNote, el("p", { class: "hint" }, "Cần quyền Administrator để đọc: " + info.needsAdmin.join("; ") +
-      ". ToolPC luôn chạy với quyền này; nếu thiếu, kết quả sẽ ghi rõ."));
+      ". Tool PC luôn chạy với quyền này; nếu thiếu, kết quả sẽ ghi rõ."));
   }).catch((e) => fill(adminNote, el("div", { class: "note bad" }, errorText(e))));
   // Tên model chỉ nhớ trong lần mở app này.
   model.addEventListener("change", () => { app.doctorModel = model.value.trim(); });
@@ -1914,7 +2067,8 @@ function renderDoctor(container) {
         "tắt máy bất thường, ổ đĩa, CPU/RAM, driver, app khởi động, dịch vụ. Dữ liệu riêng tư được che trước khi hiện."),
       el("p", { class: "hint" }, "Phần nào không đọc được sẽ ghi rõ lý do, KHÔNG có nghĩa là bình thường. Chưa có nút sửa."),
       adminNote,
-      el("div", { class: "row" }, scanBtn),
+      el("div", { class: "row" }, scanBtn,
+        el("button", { type: "button", onClick: () => showPage("printer") }, "Máy in lỗi? Mở màn Máy in")),
       jobs),
     el("div", { class: "card" },
       el("h3", {}, "AI giải thích (không bắt buộc)"),
@@ -2493,7 +2647,7 @@ function renderPdf(container) {
 
     c.append(el("div", { class: "card" },
       el("h3", {}, "Chuyển Word ↔ PDF"),
-      el("div", { class: "note warn" }, "Cần cài Microsoft Word trên máy. ToolPC mở Word chạy ẩn để chuyển."),
+      el("div", { class: "note warn" }, "Cần cài Microsoft Word trên máy. Tool PC mở Word chạy ẩn để chuyển."),
       el("p", {}, "Luôn tạo file MỚI, không sửa file gốc. Mỗi lần một file."),
       el("div", { class: "row" }, toPdf, toWord),
       el("div", { class: "row" }, pathText),
