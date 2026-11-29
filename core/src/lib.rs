@@ -10,6 +10,7 @@ pub mod ocr;
 pub mod sha256;
 pub mod system;
 pub mod uninstall;
+pub mod update;
 pub mod video;
 pub mod word;
 

@@ -82,6 +82,9 @@
     "allow-so-tay-hien-lai",
     "allow-so-tay-da-hieu-qua",
     "allow-so-tay-xuat",
-    "allow-so-tay-nhap"
+    "allow-so-tay-nhap",
+    "allow-kiem-tra-cap-nhat",
+    "allow-xem-truoc-cap-nhat",
+    "allow-mo-lai-sau-cap-nhat"
   ]
 }

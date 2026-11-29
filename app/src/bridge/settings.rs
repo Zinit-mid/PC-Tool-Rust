@@ -16,6 +16,8 @@ pub struct SettingsView {
     pub warning: Option<String>,
     pub data_dir: String,
     pub log_dir: String,
+    /// Phiên bản PCTool đang chạy.
+    pub version: String,
 }
 
 /// Một thay đổi người dùng làm. JSON: `{"ten": "safeMode", "giaTri": true}`.
@@ -47,6 +49,7 @@ pub fn view(s: &SettingsService) -> SettingsView {
         warning: s.warning().map(str::to_string),
         data_dir: paths::data_dir().display().to_string(),
         log_dir: paths::log_dir().display().to_string(),
+        version: pctool_core::update::current_version().to_string(),
     }
 }
 

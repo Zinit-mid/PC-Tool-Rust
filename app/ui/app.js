@@ -310,7 +310,80 @@ function renderSettings(container) {
       el("div", { class: "row" }, el("label", { for: "set-days" }, "Giữ nhật ký (ngày, 7 đến 365): "), days),
       el("div", { class: "row" }, el("span", { class: "hint" }, "Thư mục dữ liệu:"), el("span", { class: "mono" }, s.dataDir)),
       el("div", { class: "row" }, el("span", { class: "hint" }, "Thư mục nhật ký:"), el("span", { class: "mono" }, s.logDir))),
+    renderUpdateCard(),
   );
+}
+
+// ---------- Tự cập nhật ----------
+
+/** Thẻ "Phiên bản & cập nhật" ở trang Cài đặt. */
+function renderUpdateCard() {
+  const box = el("div", {});
+  const btn = el("button", { type: "button" }, "Kiểm tra cập nhật");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    fill(box);
+    const done = await runRead("kiem_tra_cap_nhat", {}, box, "Kiểm tra cập nhật");
+    if (done && done.data && done.data.available) showUpdate(done.data);
+    btn.disabled = false;
+  });
+  return el("div", { class: "card" },
+    el("h3", {}, "Phiên bản & cập nhật"),
+    el("div", { class: "row" }, el("span", {}, "Đang dùng PCTool " + (app.settings.version || "?") + "."), btn),
+    el("p", { class: "hint" }, "Chỉ tải bản mới từ GitHub của PCTool, bắt buộc khớp mã SHA256. " +
+      "Cập nhật đi qua hộp xác nhận như mọi thao tác khác; bản cũ được giữ tới lần mở app sau."),
+    box);
+}
+
+/** Dải báo có bản mới ở đầu app. */
+function showUpdate(v) {
+  const banner = document.getElementById("update-banner");
+  const jobs = el("div", {});
+  const later = el("button", { type: "button", onClick: () => { banner.hidden = true; } }, "Để sau");
+  const go = el("button", { type: "button", class: "primary" }, "Cập nhật");
+  const busy = (b) => { go.disabled = later.disabled = b; };
+  go.addEventListener("click", async () => {
+    const done = await previewAndRun("xem_truoc_cap_nhat", {}, jobs, busy);
+    if (done && done.outcome === "succeeded") {
+      go.hidden = true;
+      later.hidden = true;
+      const now = await showModal("Đã cập nhật", [el("p", {}, "Đã cập nhật lên bản " + v.version + ". Bấm Mở lại để chạy bản mới.")],
+        "Mở lại ngay", "Để sau");
+      if (!now) {
+        jobs.append(el("div", { class: "note ok" }, "Bản mới sẽ chạy khi bạn tắt rồi mở lại PCTool."));
+        return;
+      }
+      try {
+        await invoke("mo_lai_sau_cap_nhat");
+      } catch (e) {
+        jobs.append(el("div", { class: "note bad" }, errorText(e)));
+      }
+    }
+  });
+  fill(banner,
+    el("div", { class: "row" },
+      el("strong", {}, "Có bản PCTool mới " + v.version),
+      el("span", {}, "(đang dùng " + v.current + ", tải về khoảng " + v.sizeMb + " MB)"),
+      v.blocked ? null : go, later),
+    v.blocked ? el("div", { class: "hint" }, "Chưa tự cập nhật được: " + v.blocked) : null,
+    v.notes ? el("details", {}, el("summary", {}, "Có gì mới"), el("pre", { class: "sample" }, v.notes)) : null,
+    jobs);
+  banner.hidden = false;
+}
+
+/** Lúc mở app: hỏi GitHub im lặng (không có mạng thì thôi), có bản mới thì hiện dải báo. */
+async function checkUpdateQuietly() {
+  if (!app.settings || app.settings.version === "0.1.0") return;
+  try {
+    const jobId = await invoke("kiem_tra_cap_nhat");
+    app.jobListeners.set(jobId, (ev) => {
+      if (ev.loai === "tienDo") return;
+      app.jobListeners.delete(jobId);
+      if (ev.outcome === "succeeded" && ev.data && ev.data.available) showUpdate(ev.data);
+    });
+  } catch (e) {
+    // Không kiểm tra được thì thôi, không làm phiền.
+  }
 }
 
 // ---------- Dùng chung cho các trang ----------
@@ -2301,6 +2374,7 @@ async function start() {
   });
 
   showPage(null);
+  checkUpdateQuietly();
 }
 
 // Dùng cho các màn hình ở bước sau.
