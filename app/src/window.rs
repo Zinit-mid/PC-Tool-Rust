@@ -29,6 +29,7 @@ use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoSt
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, overview,
+    printer,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -51,6 +52,8 @@ struct Services {
     word: Arc<dyn WordServices>,
     doctor: Arc<dyn DoctorServices>,
     update: Arc<dyn UpdateServices>,
+    /// PowerShell cho màn Máy in.
+    printer: Arc<dyn ScriptRunner>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -182,6 +185,41 @@ fn mo_cai_dat_tamper() -> Result<(), String> {
 #[tauri::command]
 fn xem_truoc_bat_defender(state: State<'_, AppState>, services: State<'_, Services>) -> FixPreview {
     defender::preview_enable(&state, Arc::clone(&services.defender))
+}
+
+// ---------------------------------------------------------------- Máy in
+
+/// Nút "Quét máy in" (chỉ đọc). Kết quả đến qua sự kiện "viec".
+#[tauri::command]
+fn quet_may_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    printer::start_scan(&state, sink(&app), Arc::clone(&services.printer))
+}
+
+/// Danh sách lỗi máy in hay gặp (chữ hướng dẫn, chỉ đọc).
+#[tauri::command]
+fn loi_may_in_hay_gap() -> &'static [pctool_core::printer::CommonError] {
+    printer::common_errors()
+}
+
+/// Nút sửa máy in: giao diện chỉ gửi loại nút + số thứ tự máy in trong kết quả quét.
+#[tauri::command]
+fn xem_truoc_sua_may_in(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    loai: String,
+    so: Option<usize>,
+) -> Result<FixPreview, String> {
+    printer::preview_fix(&state, Arc::clone(&services.printer), &loai, so)
+}
+
+/// Nút "Mở trang Máy in" / "Mở Trình quản lý thiết bị" (đích cố định).
+#[tauri::command]
+fn mo_cua_so_may_in(loai: String) -> Result<(), String> {
+    printer::open(&loai)
 }
 
 // ---------------------------------------------------------------- Dọn dẹp
@@ -1006,7 +1044,7 @@ fn mo_lai_sau_cap_nhat(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     let exe = app_update::restart_target(&state)?;
     std::process::Command::new(&exe).spawn().map_err(|e| {
         format!(
-            "Không mở lại được ToolPC ({e}). Hãy tự mở {}.",
+            "Không mở lại được Tool PC ({e}). Hãy tự mở {}.",
             exe.display()
         )
     })?;
@@ -1019,7 +1057,7 @@ fn mo_lai_sau_cap_nhat(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 /// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
 fn show_startup_error() {
     const SCRIPT: &str = "Add-Type -AssemblyName PresentationFramework\n\
-[void][System.Windows.MessageBox]::Show('ToolPC không mở được cửa sổ. Lý do thường gặp: máy thiếu Microsoft Edge WebView2 Runtime. Hãy cài WebView2 Runtime từ trang của Microsoft rồi mở lại ToolPC. Chi tiết lỗi nằm trong nhật ký ở C:\\ProgramData\\PCTool\\logs.', 'ToolPC', 'OK', 'Error')";
+[void][System.Windows.MessageBox]::Show('Tool PC không mở được cửa sổ. Lý do thường gặp: máy thiếu Microsoft Edge WebView2 Runtime. Hãy cài WebView2 Runtime từ trang của Microsoft rồi mở lại Tool PC. Chi tiết lỗi nằm trong nhật ký ở C:\\ProgramData\\PCTool\\logs.', 'Tool PC', 'OK', 'Error')";
     let _ = PowerShellRunner::new(Duration::from_secs(600)).run(SCRIPT, &CancelToken::new());
 }
 
@@ -1043,6 +1081,7 @@ pub fn run() {
             word: Arc::new(RealWord),
             doctor: Arc::new(RealDoctor::new()),
             update: Arc::new(RealUpdate),
+            printer: Arc::new(PowerShellRunner::new(Duration::from_secs(180))),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -1052,7 +1091,7 @@ pub fn run() {
                 let _ = handle.emit("nhat-ky", line);
             });
             logger::info(&format!(
-                "Mở ToolPC {} (giao diện Tauri).",
+                "Mở Tool PC {} (giao diện Tauri).",
                 app_update::version_text()
             ));
             app_update::cleanup_on_start(&RealUpdate);
@@ -1081,6 +1120,10 @@ pub fn run() {
             xem_truoc_tat_defender,
             xem_truoc_bat_defender,
             mo_cai_dat_tamper,
+            quet_may_in,
+            loi_may_in_hay_gap,
+            xem_truoc_sua_may_in,
+            mo_cua_so_may_in,
             quet_rac,
             xem_truoc_don_rac,
             chon_thu_muc,
@@ -1160,7 +1203,7 @@ pub fn run() {
 
     if let Err(e) = result {
         // Thường gặp nhất: máy thiếu WebView2. Không có cửa sổ để báo nên ghi vào nhật ký.
-        logger::error(&format!("Không mở được cửa sổ ToolPC: {e}"));
+        logger::error(&format!("Không mở được cửa sổ Tool PC: {e}"));
         if !self_test {
             show_startup_error();
         }

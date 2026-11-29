@@ -85,7 +85,7 @@ impl FixExecutor {
             if fix.requires_restore_point() && options.create_restore_point {
                 let rp = self
                     .restore_points
-                    .create(&format!("ToolPC: {title}"), cancel)?;
+                    .create(&format!("Tool PC: {title}"), cancel)?;
                 match rp.status {
                     RestorePointStatus::Created => say("Đã tạo điểm khôi phục Windows.", progress),
                     RestorePointStatus::Skipped => {

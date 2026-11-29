@@ -1057,6 +1057,220 @@
       "hanh_dong": [
         "open_startup_apps"
       ]
+    },
+    {
+      "ma": "may-in-spooler-dung",
+      "ten": "Dịch vụ in (Print Spooler) không chạy",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "print spooler",
+        "spooler service is not running",
+        "Spooler"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Không in được, Windows báo dịch vụ Print Spooler không chạy, danh sách máy in trống hoặc không mở được.",
+      "nguyen_nhan": [
+        "Dịch vụ Print Spooler bị dừng hoặc bị đặt Disabled",
+        "Lệnh in hỏng trong hàng đợi làm dịch vụ tự tắt",
+        "Driver máy in lỗi"
+      ],
+      "cach_kiem_tra": [
+        "Màn Máy in của Tool PC: dòng Print Spooler",
+        "Mở services.msc xem Print Spooler"
+      ],
+      "cac_buoc_sua": [
+        "Màn Máy in > Khởi động lại dịch vụ in",
+        "Dịch vụ lại tự tắt: Dọn hàng đợi in kẹt rồi khởi động lại dịch vụ",
+        "Vẫn lỗi: gỡ driver máy in mới cài gần đây, cài lại bản chính hãng"
+      ],
+      "rui_ro": "Khởi động lại dịch vụ làm gián đoạn lệnh in đang chạy.",
+      "hoan_tac": "Không cần hoàn tác; kiểu khởi động có thể đổi lại trong services.msc.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/hardware/printer/fix-print-spooler-service-not-running-errors-in-windows"
+      ],
+      "cap_nhat": "2026-11-29",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "may-in-lenh-kep",
+      "ten": "Lệnh in bị kẹt trong hàng đợi",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "print job stuck",
+        "stuck in queue",
+        "Error - Printing",
+        "print queue"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Bấm in nhưng không ra giấy; hàng đợi in có lệnh báo Error, không xóa được.",
+      "nguyen_nhan": [
+        "Lệnh in hỏng chặn các lệnh sau",
+        "Máy in mất kết nối lúc đang in",
+        "Spooler bị treo"
+      ],
+      "cach_kiem_tra": [
+        "Màn Máy in của Tool PC: cột Lệnh chờ và dòng 'lệnh in đang kẹt'"
+      ],
+      "cac_buoc_sua": [
+        "Màn Máy in > Dọn hàng đợi in kẹt (lệnh kẹt chuyển vào thùng Tool PC)",
+        "In lại tài liệu",
+        "Tắt bật lại máy in nếu vẫn kẹt"
+      ],
+      "rui_ro": "Các lệnh in đang chờ bị hủy, phải in lại.",
+      "hoan_tac": "File lệnh in nằm trong thùng Tool PC nhưng không tự in lại được.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/hardware/printer/fix-print-job-stuck-in-queue-errors-in-windows"
+      ],
+      "cap_nhat": "2026-11-29",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "may-in-offline",
+      "ten": "Máy in báo Offline (ngoại tuyến)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "printer offline",
+        "Use Printer Offline"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Máy in hiện Offline, lệnh in nằm chờ không in.",
+      "nguyen_nhan": [
+        "Máy in tắt, mất mạng hoặc rút cáp",
+        "Bật nhầm chế độ Use Printer Offline",
+        "IP máy in đã đổi (máy in mạng)",
+        "Cổng WSD mất kết nối"
+      ],
+      "cach_kiem_tra": [
+        "Màn Máy in của Tool PC: cột Trạng thái và Kết nối"
+      ],
+      "cac_buoc_sua": [
+        "Bật máy in, kiểm tra cáp / mạng",
+        "Màn Máy in > Bỏ chế độ Offline nếu có",
+        "Máy in mạng: in trang cấu hình xem IP, sửa lại cổng hoặc thêm lại máy in bằng IP"
+      ],
+      "rui_ro": "Thấp.",
+      "hoan_tac": "Bật lại chế độ Offline trong hàng đợi in nếu cần.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/hardware/printer/troubleshooting-offline-printer-problems-in-windows"
+      ],
+      "cap_nhat": "2026-11-29",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "may-in-driver",
+      "ten": "Driver máy in lỗi hoặc không khả dụng",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "driver is unavailable",
+        "printer driver",
+        "Generic / Text Only"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Windows báo driver không khả dụng, in ra chữ lỗi, hoặc máy in dùng driver Generic.",
+      "nguyen_nhan": [
+        "Driver hỏng sau cập nhật Windows",
+        "Driver không đúng model",
+        "Driver bị gỡ mất"
+      ],
+      "cach_kiem_tra": [
+        "Màn Máy in của Tool PC: cột Driver và lỗi driver",
+        "Trình quản lý thiết bị: thiết bị có dấu chấm than"
+      ],
+      "cac_buoc_sua": [
+        "Xóa máy in rồi Thêm thiết bị để Windows tự tìm driver",
+        "Không được: tải driver đúng model từ trang hãng cho Windows 10/11 64-bit và cài",
+        "Quét lại bằng màn Máy in"
+      ],
+      "rui_ro": "Cài driver sai model có thể làm in lỗi.",
+      "hoan_tac": "Gỡ driver mới, cài lại driver cũ của hãng; có điểm khôi phục nếu đã tạo.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/hardware/printer/fix-printer-driver-compatibility-issues-in-windows"
+      ],
+      "cap_nhat": "2026-11-29",
+      "trang_thai": "co_nguon",
+      "hanh_dong": [
+        "open_device_manager"
+      ]
+    },
+    {
+      "ma": "may-in-khong-tim-thay",
+      "ten": "Windows không tìm thấy hoặc không nhận máy in",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "printer not found",
+        "printer not recognized",
+        "No printers"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thêm máy in không thấy máy, hoặc máy in đã cài biến mất.",
+      "nguyen_nhan": [
+        "Máy in chưa bật / chưa nối mạng hoặc USB",
+        "Máy tính và máy in khác mạng",
+        "Chưa cài driver"
+      ],
+      "cach_kiem_tra": [
+        "Màn Máy in của Tool PC: dòng 'Không có máy in' hoặc lỗi kết nối"
+      ],
+      "cac_buoc_sua": [
+        "Bật máy in, nối cáp hoặc cùng Wi-Fi",
+        "Mở trang Máy in của Windows, bấm Thêm thiết bị",
+        "Thêm bằng địa chỉ IP nếu là máy in mạng",
+        "Cài bộ driver của hãng"
+      ],
+      "rui_ro": "Thấp.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/windows/hardware/printer/fix-printer-not-found-and-printer-not-recognized-errors-in-windows"
+      ],
+      "cap_nhat": "2026-11-29",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
+    },
+    {
+      "ma": "may-in-0x0000011b",
+      "ten": "Không kết nối được máy in chia sẻ (0x0000011b, 0x00000709, 0x00000bcb)",
+      "nguon": "",
+      "ma_loi": [],
+      "tu_khoa": [
+        "0x0000011b",
+        "0x00000709",
+        "0x00000bcb",
+        "0x0000007c"
+      ],
+      "ap_dung": "Windows 10, Windows 11",
+      "trieu_chung": "Thêm hoặc in qua máy in chia sẻ trên máy khác thì Windows báo một trong các mã lỗi trên.",
+      "nguyen_nhan": [
+        "Bản vá bảo mật PrintNightmare siết kết nối và cài driver qua máy in chia sẻ",
+        "Một trong hai máy chưa cập nhật Windows",
+        "Thiếu driver trên máy của bạn"
+      ],
+      "cach_kiem_tra": [
+        "Xem máy in có đi qua \\\\tên-máy\\tên-máy-in không (máy in chia sẻ)"
+      ],
+      "cac_buoc_sua": [
+        "Cập nhật Windows ở cả hai máy rồi khởi động lại",
+        "Cài sẵn driver của hãng trên máy của bạn trước khi thêm máy in chia sẻ",
+        "Máy in có cổng mạng: thêm trực tiếp bằng địa chỉ IP thay vì qua máy chia sẻ",
+        "KHÔNG sửa registry để tắt bản vá (RpcAuthnLevelPrivacyEnabled, RestrictDriverInstallationToAdministrators)"
+      ],
+      "rui_ro": "Cách sửa registry trên mạng mở lại lỗ hổng bảo mật; Tool PC không làm và không khuyên làm.",
+      "hoan_tac": "Không cần.",
+      "tham_khao": [
+        "https://support.microsoft.com/en-us/topic/kb5005010-restricting-installation-of-new-printer-drivers-after-applying-the-july-6-2021-updates-31b91c02-05bc-4ada-a7ea-183b129578a7"
+      ],
+      "cap_nhat": "2026-11-29",
+      "trang_thai": "co_nguon",
+      "hanh_dong": []
     }
   ]
 }

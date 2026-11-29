@@ -320,7 +320,7 @@ mod tests {
 
         // Thêm trùng mã: từ chối, không ghi đè.
         let mut dup = form("loi-thu");
-        dup.title = "Khác".into();
+        dup.title = "Khác lạ".into();
         let c = save(&nb, &dup, true, "2026-11-29");
         assert!(!c.ok);
         assert_eq!(find(&c.view, "loi-thu").unwrap().form.title, "Lỗi thử");
@@ -328,10 +328,10 @@ mod tests {
         // Sửa.
         let c = save(&nb, &dup, false, "2026-11-30");
         assert!(c.ok, "{}", c.message);
-        assert_eq!(find(&c.view, "loi-thu").unwrap().form.title, "Khác");
+        assert_eq!(find(&c.view, "loi-thu").unwrap().form.title, "Khác lạ");
 
         // Tìm.
-        assert_eq!(list(&nb, "KHÁC").unwrap().entries.len(), 1);
+        assert_eq!(list(&nb, "KHÁC LẠ").unwrap().entries.len(), 1);
         assert!(list(&nb, &"x".repeat(300)).is_err());
 
         // Dữ liệu sai: lõi từ chối.

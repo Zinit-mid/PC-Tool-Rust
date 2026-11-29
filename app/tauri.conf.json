@@ -1,5 +1,5 @@
 {
-  "productName": "PCTool",
+  "productName": "Tool PC",
   "version": "0.1.0",
   "identifier": "io.github.zinit-mid.pctool",
   "build": {
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "ToolPC - Dọn dẹp & sửa lỗi PC",
+        "title": "Tool PC - Dọn dẹp & sửa lỗi PC",
         "width": 1180,
         "height": 760,
         "minWidth": 860,
