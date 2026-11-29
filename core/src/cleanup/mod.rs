@@ -13,12 +13,14 @@ pub mod junk;
 mod junk_fix;
 pub mod organize;
 pub mod stubborn;
+pub mod trash;
 
-pub use duplicates::{DuplicateGroup, DuplicateMoveFix, FileEntry};
+pub use duplicates::{DuplicateGroup, DuplicateMoveFix, DuplicateTrashFix, FileEntry, KeepRule};
 pub use junk::{CleanupItem, CleanupResult, JunkKind, RecycleBin, ScanSize, WindowsRecycleBin};
 pub use junk_fix::{CleanupCheck, CleanupFix};
 pub use organize::{FileCategory, MoveItem, OrganizeFix};
 pub use stubborn::{EmptyTrashFix, GrantFullAccessFix, StubbornDirs, StubbornMoveToTrashFix};
+pub use trash::{Trasher, WindowsTrash};
 
 /// Tiền tố thư mục/file do PCTool tạo; bị bỏ qua khi quét để không tự quét lại chính mình.
 pub const FOLDER_PREFIX: &str = "_PCTool_";

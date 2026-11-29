@@ -46,8 +46,6 @@ function errorText(e) {
 
 const app = {
   settings: null,
-  /** Ô "Chạy thử" của phiên này (mặc định theo Cài đặt). */
-  dryRun: true,
   /** Mã việc → hàm nhận sự kiện. */
   jobListeners: new Map(),
   /** Trang đang mở (null: Trang chủ). */
@@ -130,23 +128,20 @@ function showMessage(title, text) {
  * nếu người dùng bấm Thôi.
  */
 async function runFix(preview, container) {
-  const dryRun = app.dryRun;
   const body = [
-    el("p", {}, "PC Tool sẽ làm những việc sau:"),
+    el("p", {}, "ToolPC sẽ làm những việc sau:"),
     el("ul", {}, preview.actions.map((a) => el("li", {}, a))),
   ];
   if (preview.safeMode) {
     body.push(el("div", { class: "note warn" },
       "Chế độ an toàn đang bật nên việc này sẽ bị khóa, máy không thay đổi gì."));
   }
-  if (dryRun) {
-    body.push(el("div", { class: "note ok" },
-      "Đang bật Chạy thử: chỉ ghi vào nhật ký những việc sẽ làm, máy không thay đổi gì."));
-  } else {
+  if (!preview.safeMode) {
     if (preview.restorePoint) body.push(el("p", {}, "Trước khi làm sẽ tạo điểm khôi phục Windows."));
     if (!preview.undoable) body.push(el("p", { class: "hint" }, "Lưu ý: việc này không hoàn tác được."));
+    body.push(el("p", { class: "strong" }, "Bấm Đồng ý là làm thật, máy sẽ thay đổi ngay."));
   }
-  const agreed = await showModal(preview.title, body, dryRun ? "Chạy thử" : "Đồng ý");
+  const agreed = await showModal(preview.title, body, "Đồng ý");
   if (!agreed) {
     invoke("bo_sua", { ma: preview.token }).catch(() => {});
     return null;
@@ -154,7 +149,7 @@ async function runFix(preview, container) {
 
   let jobId;
   try {
-    jobId = await invoke("xac_nhan_sua", { ma: preview.token, chayThu: dryRun });
+    jobId = await invoke("xac_nhan_sua", { ma: preview.token, chayThu: false });
   } catch (e) {
     await showMessage("Chưa chạy được", errorText(e));
     return null;
@@ -220,7 +215,7 @@ const PAGES = {
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", render: renderVideo },
   pdf: { name: "PDF: đọc chữ & Word", desc: "Đọc chữ (OCR) từ ảnh/PDF, chuyển Word ↔ PDF.", render: renderPdf },
-  settings: { name: "Cài đặt", desc: "Chạy thử mặc định, Chế độ an toàn, Defender, nhật ký.", render: renderSettings },
+  settings: { name: "Cài đặt", desc: "Chế độ an toàn, Defender, nhật ký, cập nhật.", render: renderSettings },
 };
 
 function showPage(id) {
@@ -279,12 +274,6 @@ function renderSettings(container) {
     app.settingsError = null;
   }
 
-  const dryDefault = el("input", { type: "checkbox", id: "set-dry", checked: s.dryRunDefault,
-    onChange: guard(async (e) => {
-      const v = await changeSetting("dryRunDefault", e.target.checked);
-      app.dryRun = v.dryRunDefault;
-      document.getElementById("dry-run").checked = app.dryRun;
-    }) });
   const safe = el("input", { type: "checkbox", id: "set-safe", checked: s.safeMode,
     onChange: guard((e) => toggleSafeMode(e.target.checked)) });
   const minutes = el("select", { id: "set-minutes", onChange: guard((e) =>
@@ -298,9 +287,8 @@ function renderSettings(container) {
     s.warning ? el("div", { class: "note warn" }, s.warning) : null,
     el("div", { class: "card" },
       el("h3", {}, "An toàn"),
-      el("div", { class: "row" }, el("label", { for: "set-dry" }, dryDefault, " Bật sẵn ô \"Chạy thử\" mỗi lần mở app")),
       el("div", { class: "row" }, el("label", { for: "set-safe" }, safe, " Chế độ an toàn (khóa mọi thao tác thay đổi máy)")),
-      el("p", { class: "hint" }, "Hộp xác nhận trước khi sửa luôn bật, không tắt được.")),
+      el("p", { class: "hint" }, "Hộp xác nhận trước khi sửa luôn bật, không tắt được. Muốn chỉ xem, không sửa gì: bật Chế độ an toàn.")),
     el("div", { class: "card" },
       el("h3", {}, "Windows Defender"),
       el("div", { class: "row" }, el("label", { for: "set-minutes" }, "Thời gian tắt tạm mặc định: "), minutes),
@@ -329,8 +317,8 @@ function renderUpdateCard() {
   });
   return el("div", { class: "card" },
     el("h3", {}, "Phiên bản & cập nhật"),
-    el("div", { class: "row" }, el("span", {}, "Đang dùng PCTool " + (app.settings.version || "?") + "."), btn),
-    el("p", { class: "hint" }, "Chỉ tải bản mới từ GitHub của PCTool, bắt buộc khớp mã SHA256. " +
+    el("div", { class: "row" }, el("span", {}, "Đang dùng ToolPC " + (app.settings.version || "?") + "."), btn),
+    el("p", { class: "hint" }, "Chỉ tải bản mới từ GitHub của ToolPC, bắt buộc khớp mã SHA256. " +
       "Cập nhật đi qua hộp xác nhận như mọi thao tác khác; bản cũ được giữ tới lần mở app sau."),
     box);
 }
@@ -350,7 +338,7 @@ function showUpdate(v) {
       const now = await showModal("Đã cập nhật", [el("p", {}, "Đã cập nhật lên bản " + v.version + ". Bấm Mở lại để chạy bản mới.")],
         "Mở lại ngay", "Để sau");
       if (!now) {
-        jobs.append(el("div", { class: "note ok" }, "Bản mới sẽ chạy khi bạn tắt rồi mở lại PCTool."));
+        jobs.append(el("div", { class: "note ok" }, "Bản mới sẽ chạy khi bạn tắt rồi mở lại ToolPC."));
         return;
       }
       try {
@@ -362,7 +350,7 @@ function showUpdate(v) {
   });
   fill(banner,
     el("div", { class: "row" },
-      el("strong", {}, "Có bản PCTool mới " + v.version),
+      el("strong", {}, "Có bản ToolPC mới " + v.version),
       el("span", {}, "(đang dùng " + v.current + ", tải về khoảng " + v.sizeMb + " MB)"),
       v.blocked ? null : go, later),
     v.blocked ? el("div", { class: "hint" }, "Chưa tự cập nhật được: " + v.blocked) : null,
@@ -525,11 +513,11 @@ function renderDefender(container) {
       el("p", {}, "Tắt tạm Defender để cài phần mềm bị chặn nhầm. App luôn hẹn giờ để Windows tự bật lại, " +
         "kể cả khi bạn tắt app hoặc khởi động lại máy."),
       el("p", { class: "hint" }, "Nếu Tamper Protection đang bật, Windows không cho app nào tắt Defender. " +
-        "PC Tool chỉ báo lại, không tìm cách vượt qua.")),
+        "ToolPC chỉ báo lại, không tìm cách vượt qua.")),
     el("div", { class: "card" }, el("h3", {}, "Trạng thái hiện tại"), statusBox),
     el("div", { class: "card" },
       el("div", { class: "row" }, el("label", { for: "def-minutes" }, "Tắt trong:"), minutes, offBtn, onBtn, checkBtn),
-      el("p", { class: "hint" }, "Làm theo ô \"Chạy thử\" và \"Chế độ an toàn\" ở thanh trên.")),
+      el("p", { class: "hint" }, "Chế độ an toàn ở thanh trên khóa việc này.")),
     jobs);
 
   checkStatus();
@@ -572,9 +560,9 @@ async function previewAndRun(cmd, args, jobs, busy) {
   }
 }
 
-function dryRunHint() {
-  return el("p", { class: "hint" }, "Làm theo ô \"Chạy thử\" và \"Chế độ an toàn\" ở thanh trên. " +
-    "Lần đầu nên bật Chạy thử và thử với thư mục không quan trọng.");
+function confirmHint() {
+  return el("p", { class: "hint" }, "Mọi việc đều hỏi xác nhận trước; bấm Đồng ý là làm thật. " +
+    "Chế độ an toàn ở thanh trên khóa mọi thao tác thay đổi máy.");
 }
 
 /** Nút "Chọn thư mục..." / "Chọn file...": hộp chọn của Windows, đường dẫn hiện ở `label`. */
@@ -664,7 +652,7 @@ function renderJunk(container) {
       el("p", {}, "Bấm Quét để xem dung lượng từng mục, tick mục cần dọn rồi bấm Dọn. " +
         "Chỉ xóa file tạm/cache, không đụng dữ liệu cá nhân."),
       el("div", { class: "row" }, scanBtn, cleanBtn),
-      dryRunHint()),
+      confirmHint()),
     jobs, result);
 }
 
@@ -676,7 +664,12 @@ function renderSmartFolder(container) {
   let dupToken = null;
   let planToken = null;
   const scanBtn = el("button", { type: "button", class: "primary" }, "Quét file trùng");
-  const moveBtn = el("button", { type: "button" }, "Chuyển file trùng");
+  const moveBtn = el("button", { type: "button" }, "Chuyển vào thư mục riêng");
+  const trashBtn = el("button", { type: "button", class: "danger" }, "Xóa file trùng (vào Thùng rác)");
+  const keepSel = el("select", { id: "dup-keep", "aria-label": "Giữ bản nào" },
+    el("option", { value: "old" }, "Giữ bản cũ nhất"),
+    el("option", { value: "new" }, "Giữ bản mới nhất (sửa gần nhất)"));
+  let lastDup = null;
   const planBtn = el("button", { type: "button" }, "Xem gợi ý sắp xếp");
   const sortBtn = el("button", { type: "button" }, "Sắp xếp theo loại");
   let running = false;
@@ -686,6 +679,8 @@ function renderSmartFolder(container) {
     scanBtn.disabled = b || !path;
     planBtn.disabled = b || !path;
     moveBtn.disabled = b || dupToken === null;
+    trashBtn.disabled = b || dupToken === null;
+    keepSel.disabled = b;
     sortBtn.disabled = b || planToken === null;
   };
   const pick = pickButton("Chọn thư mục...", "chon_thu_muc", (p) => {
@@ -718,6 +713,15 @@ function renderSmartFolder(container) {
       return;
     }
     dupToken = d.token;
+    lastDup = d;
+    drawDuplicates();
+  }
+
+  function drawDuplicates() {
+    const d = lastDup;
+    if (!d) return;
+    result.replaceChildren();
+    const newest = keepSel.value === "new";
     const shown = d.groups.length < d.totalGroups
       ? el("p", { class: "hint" }, "Chỉ hiện " + d.groups.length + " nhóm đầu, nhưng sẽ chuyển đủ " + d.totalGroups + " nhóm.")
       : null;
@@ -725,12 +729,16 @@ function renderSmartFolder(container) {
       el("h3", {}, d.totalGroups + " nhóm trùng, " + d.totalExtras + " file thừa, phí " + d.wastedText),
       shown,
       el("table", { class: "findings" },
-        el("thead", {}, el("tr", {}, el("th", {}, "Giữ lại (bản cũ nhất)"), el("th", {}, "File thừa sẽ chuyển đi"),
+        el("thead", {}, el("tr", {}, el("th", {}, newest ? "Giữ lại (bản mới nhất)" : "Giữ lại (bản cũ nhất)"),
+          el("th", {}, "File thừa (chuyển đi / vào Thùng rác)"),
           el("th", {}, "Mỗi file"), el("th", {}, "Phí"))),
-        el("tbody", {}, d.groups.map((g) => el("tr", {},
-          el("td", { class: "mono" }, g.keep),
-          el("td", { class: "mono" }, g.extras.map((x) => el("div", {}, x))),
-          el("td", { class: "num" }, g.sizeText), el("td", { class: "num" }, g.wastedText)))))));
+        el("tbody", {}, d.groups.map((g) => {
+          const k = newest ? g.newest : 0;
+          return el("tr", {},
+            el("td", { class: "mono" }, g.files[k]),
+            el("td", { class: "mono" }, g.files.filter((_, i) => i !== k).map((x) => el("div", {}, x))),
+            el("td", { class: "num" }, g.sizeText), el("td", { class: "num" }, g.wastedText));
+        })))));
   }
 
   function showPlan(d) {
@@ -751,12 +759,13 @@ function renderSmartFolder(container) {
           el("td", { class: "mono" }, r.file), el("td", {}, r.folder), el("td", { class: "num" }, r.sizeText)))))));
   }
 
-  async function change(cmd, token) {
-    const done = await previewAndRun(cmd, { maQuet: token }, jobs, busy);
+  async function change(cmd, token, extra) {
+    const done = await previewAndRun(cmd, { maQuet: token, ...(extra || {}) }, jobs, busy);
     if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
       // Thư mục đã đổi: kết quả quét cũ không còn đúng.
       dupToken = null;
       planToken = null;
+      lastDup = null;
       result.replaceChildren();
       busy(false);
     }
@@ -764,20 +773,27 @@ function renderSmartFolder(container) {
 
   scanBtn.addEventListener("click", () => read("quet_file_trung", "Tìm file trùng", showDuplicates));
   planBtn.addEventListener("click", () => read("goi_y_sap_xep", "Xem gợi ý sắp xếp", showPlan));
-  moveBtn.addEventListener("click", () => change("xem_truoc_chuyen_trung", dupToken));
+  const keepArg = () => ({ giuMoiNhat: keepSel.value === "new" });
+  moveBtn.addEventListener("click", () => change("xem_truoc_chuyen_trung", dupToken, keepArg()));
+  trashBtn.addEventListener("click", () => change("xem_truoc_xoa_trung", dupToken, keepArg()));
+  keepSel.addEventListener("change", drawDuplicates);
   sortBtn.addEventListener("click", () => change("xem_truoc_sap_xep", planToken));
   busy(false);
 
   container.append(
     el("div", { class: "card" },
       el("h3", {}, "Dọn thư mục thông minh"),
-      el("p", {}, "Chọn một thư mục (ví dụ Downloads hoặc Desktop). PC Tool tìm file trùng nội dung và gợi ý " +
-        "sắp xếp theo loại. App KHÔNG xóa file nào: file trùng được chuyển sang một thư mục riêng bắt đầu " +
-        "bằng _PCTool_ và có file vi-tri-cu.csv để bạn kéo lại."),
+      el("p", {}, "Chọn một thư mục (ví dụ Downloads hoặc Desktop). ToolPC tìm file trùng nội dung và gợi ý " +
+        "sắp xếp theo loại. Mỗi nhóm giữ lại một bản (cũ nhất hoặc mới nhất, bạn chọn), các bản thừa thì:"),
+      el("ul", {},
+        el("li", {}, "Chuyển vào thư mục riêng: sang thư mục bắt đầu bằng _PCTool_, có file vi-tri-cu.csv để bạn kéo lại."),
+        el("li", {}, "Xóa file trùng: vào Thùng rác của Windows, lấy lại được bằng Khôi phục. " +
+          "Chỉ dùng được cho ổ cứng trong máy (ổ USB / ổ mạng không có Thùng rác).")),
       el("div", { class: "row" }, pick, pathText),
-      el("div", { class: "row" }, scanBtn, moveBtn),
+      el("div", { class: "row" }, scanBtn, keepSel),
+      el("div", { class: "row" }, moveBtn, trashBtn),
       el("div", { class: "row" }, planBtn, sortBtn),
-      dryRunHint()),
+      confirmHint()),
     jobs, result);
 }
 
@@ -833,20 +849,20 @@ function renderStubborn(container) {
     el("div", { class: "card" },
       el("h3", {}, "File cứng đầu / Cấp lại quyền"),
       el("p", {}, "Dùng khi một thư mục/file không mở, không xóa được vì thiếu quyền (thường là dữ liệu từ ổ " +
-        "Windows cũ). PC Tool KHÔNG xóa thẳng: file được CHUYỂN vào thùng riêng của PC Tool, bạn xem lại rồi " +
+        "Windows cũ). ToolPC KHÔNG xóa thẳng: file được CHUYỂN vào thùng riêng của ToolPC, bạn xem lại rồi " +
         "mới dọn thùng. Không đụng thư mục hệ thống."),
       el("div", { class: "note warn" }, "Chưa thử trên máy thật; hãy thử với thư mục không quan trọng."),
       el("div", { class: "row" }, pickDir, pickFile, pathText),
-      dryRunHint()),
+      confirmHint()),
     el("div", { class: "card" },
       el("h3", {}, "1. Cấp lại toàn quyền (lưu quyền cũ trước)"),
       el("div", { class: "row" }, el("label", { for: "code-grant" }, "Gõ mã CAP QUYEN:"), grantCode, grantBtn)),
     el("div", { class: "card" },
-      el("h3", {}, "2. Chuyển vào thùng PC Tool (thay cho xóa)"),
+      el("h3", {}, "2. Chuyển vào thùng ToolPC (thay cho xóa)"),
       el("p", { class: "hint" }, "Mã xác nhận: CHUYEN + khoảng trắng + tên file/thư mục."),
       el("div", { class: "row" }, el("label", { for: "code-move" }, "Gõ mã "), moveCodeText, moveCode, moveBtn)),
     el("div", { class: "card" },
-      el("h3", {}, "3. Dọn thùng PC Tool (XÓA THẬT, không hoàn tác)"),
+      el("h3", {}, "3. Dọn thùng ToolPC (XÓA THẬT, không hoàn tác)"),
       el("div", { class: "row" }, el("label", { for: "code-empty" }, "Gõ mã XOA THUNG:"), emptyCode, emptyBtn)),
     jobs);
 }
@@ -1036,7 +1052,7 @@ function renderInstaller(container) {
       el("div", { class: "row" }, installBtn, allBtn,
         el("label", { for: "inst-profile" }, "Bộ app:"), profile, applyBtn),
       el("div", { class: "row" }, addBtn, exportBtn, importBtn, restoreBtn, desktopBtn),
-      dryRunHint()),
+      confirmHint()),
     notes, msg, jobs, listBox);
 
   busy(true);
@@ -1222,7 +1238,7 @@ function renderUninstall(container) {
       el("div", { class: "row" }, uninstallBtn),
       el("div", { class: "row" }, selText),
       el("div", { class: "row" }, activityBtn, stopBtn, leftoverBtn, moveBtn),
-      dryRunHint()),
+      confirmHint()),
     jobs, info, extra, tableBox);
 }
 
@@ -1251,7 +1267,7 @@ function renderVideo(container) {
         const again = await refreshStatus();
         if (again && !again.installed) {
           jobs.append(el("div", { class: "note warn" },
-            "Đã cài nhưng app chưa thấy FFmpeg. Hãy đóng và mở lại PC Tool."));
+            "Đã cài nhưng app chưa thấy FFmpeg. Hãy đóng và mở lại ToolPC."));
         }
       }
     });
@@ -1270,6 +1286,43 @@ function renderVideo(container) {
   container.prepend(statusBox);
   container.append(jobs);
 
+  // Nút "Chọn nơi lưu..." dùng chung cho Cắt và Ghép. Không chọn = lưu cạnh file gốc như cũ.
+  // Rust kiểm tra lại lúc xem trước: đuôi đúng, không ghi đè, không lưu vào thư mục hệ thống.
+  function savePlace(suggest) {
+    let place = null;
+    const text = el("span", { class: "mono" }, "Mặc định: lưu cạnh file gốc.");
+    const pickBtn = el("button", { type: "button" }, "Chọn nơi lưu...");
+    const resetBtn = el("button", { type: "button", hidden: true }, "Lưu cạnh file gốc");
+    pickBtn.addEventListener("click", async () => {
+      let p;
+      try {
+        p = await invoke("chon_noi_luu_video", { tenGoiY: suggest() });
+      } catch (e) {
+        await showMessage("Không mở được hộp lưu", errorText(e));
+        return;
+      }
+      if (!p) return;
+      place = p;
+      text.textContent = "Lưu vào: " + p;
+      resetBtn.hidden = false;
+    });
+    resetBtn.addEventListener("click", () => {
+      place = null;
+      text.textContent = "Mặc định: lưu cạnh file gốc.";
+      resetBtn.hidden = true;
+    });
+    return {
+      row: el("div", {},
+        el("div", { class: "row" }, pickBtn, resetBtn, text),
+        el("p", { class: "hint" }, "Đuôi file tự theo kiểu xuất (.mp4 khi mã hóa lại, giữ đuôi gốc khi làm nhanh). " +
+          "Tên đã có thì thêm (2), không ghi đè. Không lưu được vào thư mục Windows / Program Files.")),
+      value: () => place,
+      disable: (b) => { pickBtn.disabled = b; resetBtn.disabled = b; },
+    };
+  }
+
+  const baseName = (p) => (p || "").split(/[\\/]/).pop().replace(/\.[^.]*$/, "");
+
   function renderCut(c) {
     const local = el("div", {});
     const pathText = el("span", { class: "mono" }, "Chưa chọn file.");
@@ -1281,9 +1334,11 @@ function renderVideo(container) {
     const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục chứa file kết quả");
     let path = null;
     let running = false;
+    const save = savePlace(() => baseName(path) + "-cat.mp4");
     const busy = (b) => {
       running = b;
       pick.disabled = b;
+      save.disable(b);
       cutBtn.disabled = b || !path || !installed;
     };
     const pick = el("button", { type: "button" }, "Chọn file...");
@@ -1315,7 +1370,8 @@ function renderVideo(container) {
     cutBtn.addEventListener("click", async () => {
       openBtn.hidden = true;
       const done = await previewAndRun("xem_truoc_cat",
-        { duongDan: path, batDau: start.value, ketThuc: end.value, catNhanh: fast.checked }, local, busy);
+        { duongDan: path, batDau: start.value, ketThuc: end.value, catNhanh: fast.checked, noiLuu: save.value() },
+        local, busy);
       if (done && done.outcome === "succeeded") openBtn.hidden = false;
     });
     openBtn.addEventListener("click", () => {
@@ -1334,9 +1390,10 @@ function renderVideo(container) {
       el("p", { class: "hint" }, "Gõ số giây (90) hoặc phút:giây (1:30) hoặc giờ:phút:giây (01:02:03, 00:01:30.5)."),
       el("div", { class: "row" }, el("label", { for: "cut-fast" }, fast, " Cắt nhanh (không mã hóa lại)")),
       el("p", { class: "hint" }, "Cắt nhanh: rất nhanh, giữ nguyên chất lượng, nhưng điểm cắt có thể lệch vài giây. " +
-        "Không chọn: cắt đúng điểm nhưng lâu hơn. File mới nằm cạnh file gốc, file gốc giữ nguyên."),
+        "Không chọn: cắt đúng điểm nhưng lâu hơn. File gốc luôn giữ nguyên."),
+      save.row,
       el("div", { class: "row" }, cutBtn, openBtn),
-      dryRunHint()), local);
+      confirmHint()), local);
   }
 
   function renderMerge(c) {
@@ -1372,8 +1429,10 @@ function renderVideo(container) {
     const mergeBtn = el("button", { type: "button", class: "primary" }, "Ghép");
     const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục chứa file kết quả");
 
+    const mergeSave = savePlace(() => (files.length ? baseName(files[0]).replace(/\.[^.]*$/, "") : "video") + "-ghep.mp4");
     const busy = (b) => {
       running = b;
+      mergeSave.disable(b);
       [addBtn, byName, byDate].forEach((x) => { x.disabled = b; });
       removeBtn.disabled = upBtn.disabled = downBtn.disabled = b || selected < 0;
       checkBtn.disabled = b || files.length < 2 || !installed;
@@ -1474,7 +1533,7 @@ function renderVideo(container) {
     });
     mergeBtn.addEventListener("click", async () => {
       openBtn.hidden = true;
-      const done = await previewAndRun("xem_truoc_ghep", { maQuet: token }, local, busy);
+      const done = await previewAndRun("xem_truoc_ghep", { maQuet: token, noiLuu: mergeSave.value() }, local, busy);
       if (done && done.outcome === "succeeded") openBtn.hidden = false;
     });
     openBtn.addEventListener("click", () => {
@@ -1486,15 +1545,16 @@ function renderVideo(container) {
     c.append(el("div", { class: "card" },
       el("h3", {}, "Ghép nhiều video thành một"),
       el("p", {}, "Thêm video theo đúng thứ tự muốn ghép (bấm vào một dòng để chọn, rồi Lên / Xuống). " +
-        "Bấm Kiểm tra trước, rồi mới Ghép. File mới nằm cạnh file đầu tiên."),
+        "Bấm Kiểm tra trước, rồi mới Ghép. Mặc định file mới nằm cạnh file đầu tiên."),
       el("div", { class: "row" }, addBtn, removeBtn, upBtn, downBtn, byName, byDate),
       listBox,
       el("div", { class: "row" }, el("label", { for: "merge-fast" }, fast, " Ghép nhanh (không mã hóa lại)")),
       el("p", { class: "hint" }, "Ghép nhanh chỉ dùng được khi mọi file cùng thông số (cùng máy quay, cùng cài đặt). " +
         "Không chọn: mã hóa lại theo 3 ô dưới, lâu hơn nhưng ghép được mọi loại file."),
       encodeRow,
+      mergeSave.row,
       el("div", { class: "row" }, checkBtn, mergeBtn, openBtn),
-      dryRunHint()), checkBox, local);
+      confirmHint()), checkBox, local);
   }
 
   function renderVideoPages(c) {
@@ -1502,7 +1562,7 @@ function renderVideo(container) {
     const box = el("div", { class: "row" });
     c.append(el("div", { class: "card" },
       el("h3", {}, "Trang web công cụ cắt / ghép video"),
-      el("p", {}, "Nếu cần làm nhiều hơn, bạn có thể dùng các phần mềm miễn phí này. PC Tool chỉ mở trang web, " +
+      el("p", {}, "Nếu cần làm nhiều hơn, bạn có thể dùng các phần mềm miễn phí này. ToolPC chỉ mở trang web, " +
         "không tự tải hay cài gì."),
       box, msg));
     invoke("trang_thai_video").then((s) => {
@@ -1594,7 +1654,7 @@ function renderDoctor(container) {
   invoke("thong_tin_bac_si").then((info) => {
     if (!model.value) model.value = app.doctorModel || info.defaultModel;
     fill(adminNote, el("p", { class: "hint" }, "Cần quyền Administrator để đọc: " + info.needsAdmin.join("; ") +
-      ". PC Tool luôn chạy với quyền này; nếu thiếu, kết quả sẽ ghi rõ."));
+      ". ToolPC luôn chạy với quyền này; nếu thiếu, kết quả sẽ ghi rõ."));
   }).catch((e) => fill(adminNote, el("div", { class: "note bad" }, errorText(e))));
   // Tên model chỉ nhớ trong lần mở app này.
   model.addEventListener("change", () => { app.doctorModel = model.value.trim(); });
@@ -2302,14 +2362,14 @@ function renderPdf(container) {
 
     c.append(el("div", { class: "card" },
       el("h3", {}, "Chuyển Word ↔ PDF"),
-      el("div", { class: "note warn" }, "Cần cài Microsoft Word trên máy. PC Tool mở Word chạy ẩn để chuyển."),
+      el("div", { class: "note warn" }, "Cần cài Microsoft Word trên máy. ToolPC mở Word chạy ẩn để chuyển."),
       el("p", {}, "Luôn tạo file MỚI, không sửa file gốc. Mỗi lần một file."),
       el("div", { class: "row" }, toPdf, toWord),
       el("div", { class: "row" }, pathText),
       el("div", { class: "row" }, el("span", {}, "Lưu vào:"), outText, outBtn, sameBtn),
       el("p", { class: "hint" }, "Không lưu được vào thư mục Windows, Program Files hay đường dẫn mạng."),
       el("div", { class: "row" }, convertBtn),
-      dryRunHint()), precheckBox, local, resultBox);
+      confirmHint()), precheckBox, local, resultBox);
   }
 
   refreshStatus();
@@ -2355,11 +2415,6 @@ async function start() {
 
   const view = await invoke("lay_cai_dat");
   applySettings(view);
-  app.dryRun = view.dryRunDefault;
-
-  const dry = document.getElementById("dry-run");
-  dry.checked = app.dryRun;
-  dry.addEventListener("change", () => { app.dryRun = dry.checked; });
 
   const safe = document.getElementById("safe-mode");
   safe.addEventListener("change", () => {

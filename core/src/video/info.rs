@@ -296,6 +296,33 @@ pub fn unique_path(dir: &Path, base_name: &str, ext: &str) -> PathBuf {
     p
 }
 
+/// Nơi lưu người dùng chọn ở hộp "Lưu file" (nút Chọn nơi lưu...). Luôn trả về một file MỚI:
+/// đuôi bị ép thành `ext` (ví dụ `.mp4`), tên đã có thì thêm "(2)", "(3)"..., không bao giờ ghi đè.
+/// Từ chối thư mục hệ thống (Windows, Program Files), đường dẫn mạng, thư mục không tồn tại.
+pub fn chosen_output(chosen: &Path, ext: &str) -> Result<PathBuf, String> {
+    chosen_output_with(chosen, ext, &crate::word::input::system_dirs())
+}
+
+pub(crate) fn chosen_output_with(
+    chosen: &Path,
+    ext: &str,
+    forbidden: &[PathBuf],
+) -> Result<PathBuf, String> {
+    if chosen.as_os_str().is_empty() || chosen.to_string_lossy().trim().is_empty() {
+        return Err("Chưa chọn nơi lưu.".into());
+    }
+    let full = full_path(chosen).ok_or("Nơi lưu không hợp lệ.")?;
+    let dir = full.parent().ok_or("Nơi lưu không hợp lệ.")?;
+    if let Some(e) = crate::word::input::check_output_dir_with(Some(dir), forbidden) {
+        return Err(e);
+    }
+    let base = stem(&full);
+    if base.trim().is_empty() {
+        return Err("Chưa đặt tên file.".into());
+    }
+    Ok(unique_path(dir, &base, ext))
+}
+
 /// Tên file không có đuôi.
 pub(crate) fn stem(p: &Path) -> String {
     p.file_stem()
@@ -503,6 +530,28 @@ mod tests {
         );
         let upper = d.file("PHIM.MKV", 1, b'x');
         assert_eq!(check_video(Some(&upper)), None);
+    }
+
+    #[test]
+    fn chosen_output_forces_extension_and_never_overwrites() {
+        let d = TestDir::new("video-chosen");
+        let got = chosen_output_with(&d.join("ket qua.avi"), ".mp4", &[]).unwrap();
+        assert_eq!(got, d.join("ket qua.mp4"));
+        d.file("ket qua.mp4", 1, b'x');
+        let got = chosen_output_with(&d.join("ket qua.mp4"), ".mp4", &[]).unwrap();
+        assert_eq!(got, d.join("ket qua (2).mp4"));
+        let got = chosen_output_with(&d.join("khong-duoi"), ".mkv", &[]).unwrap();
+        assert_eq!(got, d.join("khong-duoi.mkv"));
+    }
+
+    #[test]
+    fn chosen_output_rejects_bad_places() {
+        let d = TestDir::new("video-chosen-bad");
+        assert!(chosen_output_with(Path::new(""), ".mp4", &[]).is_err());
+        assert!(chosen_output_with(&d.join("khong-co").join("a.mp4"), ".mp4", &[]).is_err());
+        let sys = vec![d.path.clone()];
+        let e = chosen_output_with(&d.join("a.mp4"), ".mp4", &sys).unwrap_err();
+        assert!(e.contains("hệ thống"), "{e}");
     }
 
     #[test]

@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use pctool_core::cleanup::{
-    self, CleanupFix, CleanupItem, DuplicateGroup, DuplicateMoveFix, MoveItem, OrganizeFix,
-    RecycleBin, ScanSize, duplicates, folder_guard, junk, organize, stubborn,
+    self, CleanupFix, CleanupItem, DuplicateGroup, DuplicateMoveFix, DuplicateTrashFix, KeepRule,
+    MoveItem, OrganizeFix, RecycleBin, ScanSize, Trasher, duplicates, folder_guard, junk, organize,
+    stubborn,
 };
 use pctool_core::framework::{CancelToken, Error, Fix};
 use serde::Serialize;
@@ -172,6 +173,10 @@ pub fn preview_junk_clean(
 pub struct DuplicateRow {
     /// Bản giữ lại (bản cũ nhất).
     pub keep: String,
+    /// Mọi file trong nhóm (bản cũ nhất đứng đầu).
+    pub files: Vec<String>,
+    /// Vị trí bản mới nhất trong `files` (giữ khi chọn "Giữ bản mới nhất").
+    pub newest: usize,
     pub extras: Vec<String>,
     pub size_text: String,
     pub wasted_text: String,
@@ -198,6 +203,12 @@ fn duplicate_view(token: u64, root: &str, groups: &[DuplicateGroup]) -> Duplicat
             .take(MAX_ROWS_SHOWN)
             .map(|g| DuplicateRow {
                 keep: g.keep().path.display().to_string(),
+                files: g
+                    .files
+                    .iter()
+                    .map(|f| f.path.display().to_string())
+                    .collect(),
+                newest: duplicates::newest_index(g),
                 extras: g
                     .extras()
                     .iter()
@@ -236,12 +247,38 @@ pub fn start_duplicate_scan(
         })
 }
 
-/// Nút "Chuyển file trùng": dùng đúng các nhóm của lần quét `token`.
-pub fn preview_duplicate_move(state: &AppState, token: u64) -> Result<FixPreview, String> {
+fn keep_rule(keep_newest: bool) -> KeepRule {
+    if keep_newest {
+        KeepRule::Newest
+    } else {
+        KeepRule::Oldest
+    }
+}
+
+/// Nút "Chuyển vào thư mục riêng": dùng đúng các nhóm của lần quét `token`.
+pub fn preview_duplicate_move(
+    state: &AppState,
+    token: u64,
+    keep_newest: bool,
+) -> Result<FixPreview, String> {
     let Some(ScanData::Duplicates { root, groups }) = state.scans.get(token) else {
         return Err(SCAN_EXPIRED.into());
     };
-    let fix = DuplicateMoveFix::new(&root, groups, None)?;
+    let fix = DuplicateMoveFix::new(&root, groups, None)?.keeping(keep_rule(keep_newest));
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+/// Nút "Xóa file trùng (vào Thùng rác)": các bản thừa vào Thùng rác của Windows.
+pub fn preview_duplicate_trash(
+    state: &AppState,
+    token: u64,
+    keep_newest: bool,
+    trash: Arc<dyn Trasher>,
+) -> Result<FixPreview, String> {
+    let Some(ScanData::Duplicates { root, groups }) = state.scans.get(token) else {
+        return Err(SCAN_EXPIRED.into());
+    };
+    let fix = DuplicateTrashFix::new(&root, groups, keep_rule(keep_newest), trash)?;
     Ok(fixes::preview(state, Box::new(fix)))
 }
 
@@ -563,7 +600,7 @@ mod tests {
         let t = st.scans.reserve();
         st.scans.put(t, ScanData::Junk(Vec::new()));
         assert_eq!(
-            preview_duplicate_move(&st, t),
+            preview_duplicate_move(&st, t, false),
             Err(SCAN_EXPIRED.to_string())
         );
         assert_eq!(preview_organize(&st, t), Err(SCAN_EXPIRED.to_string()));
@@ -636,12 +673,12 @@ mod tests {
         assert_eq!(d["totalExtras"], 1);
         let token = d["token"].as_u64().unwrap();
 
-        let p = preview_duplicate_move(&st, token).unwrap();
+        let p = preview_duplicate_move(&st, token, false).unwrap();
         let id = fixes::confirm(&st, sink.clone(), p.token, true).unwrap();
         assert_eq!(outcome(&sink, id).0, "simulated");
         assert!(root.join("a.bin").exists() && root.join("b.bin").exists());
 
-        let p = preview_duplicate_move(&st, token).unwrap();
+        let p = preview_duplicate_move(&st, token, false).unwrap();
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         let (o, msg) = outcome(&sink, id);
         assert_eq!(o, "succeeded", "{msg}");
@@ -657,6 +694,57 @@ mod tests {
                     .starts_with(cleanup::FOLDER_PREFIX)
             });
         assert!(moved, "file thừa nằm trong thư mục _PCTool_");
+    }
+
+    /// Thùng rác giả: ghi lại file nào bị đưa vào, rồi xóa nó.
+    #[cfg(windows)]
+    struct FakeTrash(std::sync::Mutex<Vec<std::path::PathBuf>>);
+    #[cfg(windows)]
+    impl Trasher for FakeTrash {
+        fn to_recycle_bin(&self, path: &Path) -> Result<(), String> {
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+            self.0.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        }
+    }
+
+    /// Quét trùng → "Xóa file trùng, giữ bản mới nhất" (vào Thùng rác giả).
+    #[cfg(windows)]
+    #[test]
+    fn duplicates_trash_keeps_newest_on_windows() {
+        let dir = TempDir::new("dup-trash");
+        let root = dir.0.join("tai-ve");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), vec![7u8; 4096]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(root.join("b.bin"), vec![7u8; 4096]).unwrap();
+        let st = state(&dir);
+        let sink = RecordingSink::new();
+        let id = start_duplicate_scan(&st, sink.clone(), &root.display().to_string()).unwrap();
+        let d = done_data(&sink, id);
+        let g = &d["groups"][0];
+        let newest = g["files"][g["newest"].as_u64().unwrap() as usize]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(newest.ends_with("b.bin"), "{newest}");
+        let token = d["token"].as_u64().unwrap();
+        let trash = Arc::new(FakeTrash(std::sync::Mutex::new(Vec::new())));
+
+        assert!(preview_duplicate_trash(&st, token + 99, true, trash.clone()).is_err());
+        let p = preview_duplicate_trash(&st, token, true, trash.clone()).unwrap();
+        assert!(p.actions[0].contains("mới nhất"));
+        st.settings.set_safe_mode(true);
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        assert_eq!(outcome(&sink, id).0, "blocked");
+        st.settings.set_safe_mode(false);
+        let p = preview_duplicate_trash(&st, token, true, trash.clone()).unwrap();
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        let (o, msg) = outcome(&sink, id);
+        assert_eq!(o, "succeeded", "{msg}");
+        assert!(root.join("b.bin").exists(), "giữ bản mới nhất");
+        assert!(!root.join("a.bin").exists());
+        assert_eq!(trash.0.lock().unwrap().len(), 1);
     }
 
     /// Luồng thật trên Windows: gợi ý sắp xếp → sắp xếp.

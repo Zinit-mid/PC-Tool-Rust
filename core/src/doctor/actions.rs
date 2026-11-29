@@ -52,7 +52,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     },
     ActionInfo {
         code: "open_cleanup",
-        title: "Mở Dọn dẹp của PCTool",
+        title: "Mở Dọn dẹp của ToolPC",
         what: "Chuyển sang trang Dọn dẹp có sẵn (dọn có hỏi xác nhận như bình thường).",
         risk: "Tự trang này không thay đổi gì.",
         undo: "Không cần.",

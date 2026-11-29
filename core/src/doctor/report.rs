@@ -31,7 +31,7 @@ pub fn to_text(scan: &DoctorScan, ai: Option<&AiOutcome>) -> String {
         s.push_str(t);
         s.push_str("\r\n");
     };
-    line("BÁO CÁO BÁC SĨ MÁY TÍNH (PCTool)");
+    line("BÁO CÁO BÁC SĨ MÁY TÍNH (ToolPC)");
     line(&format!("Thời điểm quét: {}", utc(Some(scan.scanned_at))));
     line(
         "Dữ liệu chỉ xử lý trên máy này. Tên người dùng, tên máy, IP, mã máy, mật khẩu, khóa đã được che tự động; nên xem lại trước khi gửi người khác.",

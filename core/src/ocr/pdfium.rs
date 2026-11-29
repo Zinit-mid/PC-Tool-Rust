@@ -103,7 +103,7 @@ pub fn load_verified() -> Result<&'static Pdfium, String> {
     match library_status() {
         LibraryStatus::Ready(p) => bind(&p),
         LibraryStatus::WrongHash(p) => Err(format!(
-            "File {} không đúng bản PCTool cần (sai mã SHA256) nên không dùng. Bấm \"Tải thư viện đọc PDF\" để tải lại.",
+            "File {} không đúng bản ToolPC cần (sai mã SHA256) nên không dùng. Bấm \"Tải thư viện đọc PDF\" để tải lại.",
             p.display()
         )),
         LibraryStatus::Missing => Err(
@@ -122,7 +122,7 @@ pub(crate) fn load_for_tests(lib: &Path) -> Result<&'static Pdfium, String> {
 fn open_error(e: PdfiumError) -> String {
     match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
-            "File PDF có mật khẩu. PCTool không mở file có mật khẩu; hãy bỏ mật khẩu bằng phần mềm của bạn rồi thử lại."
+            "File PDF có mật khẩu. ToolPC không mở file có mật khẩu; hãy bỏ mật khẩu bằng phần mềm của bạn rồi thử lại."
                 .into()
         }
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
