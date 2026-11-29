@@ -8,8 +8,9 @@ use pctool_core::cleanup::{
     EmptyTrashFix, GrantFullAccessFix, RecycleBin, StubbornMoveToTrashFix, WindowsRecycleBin, junk,
 };
 use pctool_core::defender::{DefenderControl, DefenderService, local_utc_offset_secs};
-use pctool_core::framework::{RestorePointService, SettingsService, logger};
+use pctool_core::framework::{CancelToken, RestorePointService, SettingsService, logger};
 use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
+use pctool_core::system::{PowerShellRunner, ScriptRunner};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -21,6 +22,7 @@ use crate::bridge::notebook::{self, EntryForm, NotebookView};
 use crate::bridge::ocr::{self, OcrServices, OcrStatus, RealOcr};
 use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
 use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
+use crate::bridge::update::{self as app_update, RealUpdate, UpdateServices};
 use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoStatus};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
@@ -46,6 +48,7 @@ struct Services {
     ocr: Arc<dyn OcrServices>,
     word: Arc<dyn WordServices>,
     doctor: Arc<dyn DoctorServices>,
+    update: Arc<dyn UpdateServices>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -897,6 +900,49 @@ async fn so_tay_nhap(
     notebook::import_from(&services.doctor.notebook_store(), &path).map(Some)
 }
 
+// ---------------------------------------------------------------- Tự cập nhật
+
+/// Nút "Kiểm tra cập nhật" (và lần kiểm tra im lặng lúc mở app). Chỉ đọc.
+#[tauri::command]
+fn kiem_tra_cap_nhat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    app_update::start_check(&state, sink(&app), Arc::clone(&services.update))
+}
+
+#[tauri::command]
+fn xem_truoc_cap_nhat(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<FixPreview, String> {
+    app_update::preview_install(&state, services.update.as_ref())
+}
+
+/// Sau khi cập nhật xong: mở bản mới (kiểm lại SHA256 trước) rồi đóng bản này.
+#[tauri::command]
+fn mo_lai_sau_cap_nhat(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let exe = app_update::restart_target(&state)?;
+    std::process::Command::new(&exe).spawn().map_err(|e| {
+        format!(
+            "Không mở lại được PCTool ({e}). Hãy tự mở {}.",
+            exe.display()
+        )
+    })?;
+    logger::info("Đã mở bản mới, đóng bản cũ.");
+    app.exit(0);
+    Ok(())
+}
+
+/// Không mở được cửa sổ (thường do thiếu WebView2): hiện hộp báo của Windows.
+/// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
+fn show_startup_error() {
+    const SCRIPT: &str = "Add-Type -AssemblyName PresentationFramework\n\
+[void][System.Windows.MessageBox]::Show('PCTool không mở được cửa sổ. Lý do thường gặp: máy thiếu Microsoft Edge WebView2 Runtime. Hãy cài WebView2 Runtime từ trang của Microsoft rồi mở lại PCTool. Chi tiết lỗi nằm trong nhật ký ở C:\\ProgramData\\PCTool\\logs.', 'PCTool', 'OK', 'Error')";
+    let _ = PowerShellRunner::new(Duration::from_secs(600)).run(SCRIPT, &CancelToken::new());
+}
+
 pub fn run() {
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
@@ -916,6 +962,7 @@ pub fn run() {
             ocr: Arc::new(RealOcr),
             word: Arc::new(RealWord),
             doctor: Arc::new(RealDoctor::new()),
+            update: Arc::new(RealUpdate),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -924,7 +971,11 @@ pub fn run() {
                 log_buffer.push(line);
                 let _ = handle.emit("nhat-ky", line);
             });
-            logger::info("Mở PC Tool (giao diện Tauri).");
+            logger::info(&format!(
+                "Mở PC Tool {} (giao diện Tauri).",
+                app_update::version_text()
+            ));
+            app_update::cleanup_on_start(&RealUpdate);
             if self_test {
                 logger::info("Chạy tự kiểm (--tu-kiem).");
                 std::thread::spawn(|| {
@@ -1015,12 +1066,18 @@ pub fn run() {
             so_tay_da_hieu_qua,
             so_tay_xuat,
             so_tay_nhap,
+            kiem_tra_cap_nhat,
+            xem_truoc_cap_nhat,
+            mo_lai_sau_cap_nhat,
         ])
         .run(tauri::generate_context!());
 
     if let Err(e) = result {
         // Thường gặp nhất: máy thiếu WebView2. Không có cửa sổ để báo nên ghi vào nhật ký.
         logger::error(&format!("Không mở được cửa sổ PC Tool: {e}"));
+        if !self_test {
+            show_startup_error();
+        }
         std::process::exit(1);
     }
 }

@@ -257,3 +257,7 @@ details.nb-entry summary { cursor: pointer; }
 .nb-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; font-size: 12px; background: #eef2f7; color: var(--muted); }
 .nb-tag.status-sourced { background: #e7f0fd; color: #1e4f9c; }
 .nb-tag.worked { background: var(--ok-bg); color: #166534; }
+
+/* Dải báo có bản mới */
+.update-banner { padding: 8px 16px; background: #e7f0fd; border-bottom: 1px solid #9fb8e3; }
+.update-banner .row { margin: 0; }

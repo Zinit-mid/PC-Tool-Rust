@@ -80,4 +80,7 @@ pub const COMMANDS: &[&str] = &[
     "so_tay_da_hieu_qua",
     "so_tay_xuat",
     "so_tay_nhap",
+    "kiem_tra_cap_nhat",
+    "xem_truoc_cap_nhat",
+    "mo_lai_sau_cap_nhat",
 ];

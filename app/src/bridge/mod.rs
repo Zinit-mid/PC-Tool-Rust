@@ -16,6 +16,7 @@ pub mod overview;
 pub mod scans;
 pub mod settings;
 pub mod uninstall;
+pub mod update;
 pub mod video;
 pub mod word;
 
@@ -42,6 +43,8 @@ pub struct AppState {
     pub last_output: Arc<Mutex<Option<PathBuf>>>,
     /// Kết quả chi tiết của lần chuyển Word <-> PDF gần nhất.
     pub word_result: Arc<Mutex<Option<word::WordResultView>>>,
+    /// Bản mới tìm thấy lần kiểm tra gần nhất (giao diện không gửi link / mã SHA256).
+    pub update: Arc<Mutex<Option<update::PendingUpdate>>>,
 }
 
 impl AppState {
@@ -55,6 +58,7 @@ impl AppState {
             scans: Arc::new(scans::ScanStore::new()),
             last_output: Arc::new(Mutex::new(None)),
             word_result: Arc::new(Mutex::new(None)),
+            update: Arc::new(Mutex::new(None)),
         }
     }
 }

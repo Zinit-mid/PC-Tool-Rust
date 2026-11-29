@@ -11,6 +11,9 @@ permissions:
 jobs:
   build-test:
     runs-on: windows-latest
+    env:
+      # Phiên bản tăng dần theo số lần chạy: 0.1.<N>. App so số này để tự cập nhật.
+      PCTOOL_VERSION: 0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - name: Cài Rust stable
@@ -72,3 +75,37 @@ jobs:
           PCTOOL_REQUIRE_PDFIUM: "1"
           PCTOOL_REQUIRE_TESSERACT: "1"
         run: cargo test --workspace --locked
+
+  # Chỉ khi push lên main (build, test, tự kiểm đều đạt): tạo Release cho tự cập nhật.
+  # Chỉ job này có quyền ghi.
+  release:
+    needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Lấy file exe vừa build
+        uses: actions/download-artifact@v4
+        with:
+          name: pctool-exe
+      - name: Tạo file mô tả (SHA256, kích thước) và Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          VER: 0.1.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # App chỉ nhận link của đúng repo này (core/src/update/mod.rs: OWNER/REPO).
+          repo="Zinit-mid/PC-Tool-Rust"
+          if [ "${GITHUB_REPOSITORY,,}" != "${repo,,}" ]; then echo "Sai repo: $GITHUB_REPOSITORY"; exit 1; fi
+          head -c 2 pctool.exe | grep -q MZ || { echo "pctool.exe không phải file exe"; exit 1; }
+          sha=$(sha256sum pctool.exe | cut -d' ' -f1)
+          size=$(stat -c%s pctool.exe)
+          printf '%s\n' "$COMMIT_MSG" > notes.txt
+          jq -n --arg v "$VER" --arg url "https://github.com/$repo/releases/download/v$VER/pctool.exe" \
+            --argjson size "$size" --arg sha "$sha" --rawfile notes notes.txt \
+            '{version: $v, url: $url, size: $size, sha256: $sha, notes: $notes}' > pctool-update.json
+          cat pctool-update.json
+          gh release create "v$VER" pctool.exe pctool-update.json -R "$repo" \
+            --title "PCTool $VER" --notes-file notes.txt --target "$GITHUB_SHA"
