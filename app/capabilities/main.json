@@ -53,6 +53,19 @@
     "allow-xep-video",
     "allow-kiem-tra-ghep",
     "allow-xem-truoc-ghep",
-    "allow-mo-thu-muc-ket-qua"
+    "allow-mo-thu-muc-ket-qua",
+    "allow-trang-thai-doc-chu",
+    "allow-xem-truoc-cai-tesseract",
+    "allow-xem-truoc-tai-du-lieu-ocr",
+    "allow-xem-truoc-tai-pdfium",
+    "allow-chon-file-doc-chu",
+    "allow-doc-chu",
+    "allow-doc-lai-trang",
+    "allow-xem-truoc-luu-chu",
+    "allow-chon-file-word",
+    "allow-xem-truoc-pdf",
+    "allow-xem-truoc-chuyen-word",
+    "allow-ket-qua-chuyen-word",
+    "allow-mo-file-ket-qua"
   ]
 }

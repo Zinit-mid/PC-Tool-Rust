@@ -1,6 +1,6 @@
 # Yêu cầu giao diện: Đọc chữ từ ảnh / PDF
 
-Phần lõi nằm ở `core/src/ocr`. Chưa có giao diện Rust (bước 5), file này ghi lại những gì giao diện phải có.
+Phần lõi nằm ở `core/src/ocr`. Giao diện: bước 5.6 (`app/src/bridge/ocr.rs`, trang "PDF: đọc chữ & Word"). CHƯA làm: hiện ảnh trang bên cạnh chữ.
 
 ## Chuẩn bị (hiện ở đầu trang)
 - Dòng trạng thái: Tesseract đã cài chưa; dữ liệu tiếng Việt / tiếng Anh có chưa; thư viện đọc PDF (pdfium.dll) có chưa, hoặc có nhưng **sai mã** (`pdfium::library_status()`).

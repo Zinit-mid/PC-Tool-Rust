@@ -16,9 +16,11 @@ use tauri_plugin_dialog::DialogExt;
 use crate::bridge::installer::{
     self, CatalogView, ChangeView, InstallerServices, NewApp, RealInstaller,
 };
+use crate::bridge::ocr::{self, OcrServices, OcrStatus, RealOcr};
 use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
 use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
 use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoStatus};
+use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log,
 };
@@ -39,6 +41,8 @@ struct Services {
     installer: Arc<dyn InstallerServices>,
     uninstall: Arc<dyn UninstallServices>,
     video: Arc<dyn VideoServices>,
+    ocr: Arc<dyn OcrServices>,
+    word: Arc<dyn WordServices>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -556,6 +560,155 @@ fn mo_thu_muc_ket_qua(state: State<'_, AppState>) -> Result<(), String> {
     log::open_in_explorer(&video::last_output_folder(&state)?)
 }
 
+// ---------------------------------------------------------------- Đọc chữ (OCR)
+
+#[tauri::command]
+fn trang_thai_doc_chu(services: State<'_, Services>) -> OcrStatus {
+    ocr::status(services.ocr.as_ref())
+}
+
+#[tauri::command]
+fn xem_truoc_cai_tesseract(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<FixPreview, String> {
+    ocr::preview_install_tesseract(&state, services.ocr.as_ref())
+}
+
+#[tauri::command]
+fn xem_truoc_tai_du_lieu_ocr(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<FixPreview, String> {
+    ocr::preview_download_data(&state, services.ocr.as_ref())
+}
+
+#[tauri::command]
+fn xem_truoc_tai_pdfium(state: State<'_, AppState>, services: State<'_, Services>) -> FixPreview {
+    ocr::preview_download_pdfium(&state, services.ocr.as_ref())
+}
+
+/// Hộp chọn ảnh / PDF để đọc chữ.
+#[tauri::command]
+async fn chon_file_doc_chu(app: AppHandle) -> Result<Option<String>, String> {
+    let exts: Vec<&str> = pctool_core::ocr::input::INPUT_EXTENSIONS
+        .iter()
+        .map(|e| e.trim_start_matches('.'))
+        .collect();
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn ảnh hoặc PDF")
+        .add_filter("Ảnh hoặc PDF", &exts)
+        .blocking_pick_file();
+    path_text(picked)
+}
+
+#[tauri::command]
+fn doc_chu(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+    kieu: usize,
+) -> Result<u64, String> {
+    ocr::start_read(
+        &state,
+        sink(&app),
+        Arc::clone(&services.ocr),
+        &duong_dan,
+        kieu,
+    )
+}
+
+#[tauri::command]
+fn doc_lai_trang(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+    cac_trang: Vec<usize>,
+    kieu: usize,
+    bo_cuc: usize,
+) -> Result<u64, String> {
+    ocr::start_reocr(
+        &state,
+        sink(&app),
+        Arc::clone(&services.ocr),
+        ma_quet,
+        &cac_trang,
+        kieu,
+        bo_cuc,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_luu_chu(state: State<'_, AppState>, ma_quet: u64) -> Result<FixPreview, String> {
+    ocr::preview_save(&state, ma_quet)
+}
+
+// ---------------------------------------------------------------- Word <-> PDF
+
+/// Hộp chọn file Word (`wordToPdf`) hoặc PDF (`pdfToWord`).
+#[tauri::command]
+async fn chon_file_word(app: AppHandle, huong: String) -> Result<Option<String>, String> {
+    let dir = word::direction(&huong)?;
+    let exts: Vec<&str> = dir
+        .input_extensions()
+        .iter()
+        .map(|e| e.trim_start_matches('.'))
+        .collect();
+    let label = match dir {
+        pctool_core::word::Direction::WordToPdf => "File Word",
+        pctool_core::word::Direction::PdfToWord => "File PDF",
+    };
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(dir.title())
+        .add_filter(label, &exts)
+        .blocking_pick_file();
+    path_text(picked)
+}
+
+#[tauri::command]
+fn xem_truoc_pdf(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+) -> Result<u64, String> {
+    word::start_precheck(&state, sink(&app), Arc::clone(&services.word), &duong_dan)
+}
+
+#[tauri::command]
+fn xem_truoc_chuyen_word(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    huong: String,
+    duong_dan: String,
+    thu_muc: String,
+) -> Result<FixPreview, String> {
+    word::preview_convert(
+        &state,
+        Arc::clone(&services.word),
+        &huong,
+        &duong_dan,
+        &thu_muc,
+    )
+}
+
+#[tauri::command]
+fn ket_qua_chuyen_word(state: State<'_, AppState>) -> Option<WordResultView> {
+    word::last_result(&state)
+}
+
+/// Mở file kết quả gần nhất bằng chương trình mặc định (Rust nhớ đường dẫn).
+#[tauri::command]
+fn mo_file_ket_qua(state: State<'_, AppState>) -> Result<(), String> {
+    log::open_in_explorer(&word::last_output_file(&state)?)
+}
+
 pub fn run() {
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
@@ -572,6 +725,8 @@ pub fn run() {
             installer: Arc::new(RealInstaller::new()),
             uninstall: Arc::new(RealUninstall),
             video: Arc::new(RealVideo),
+            ocr: Arc::new(RealOcr),
+            word: Arc::new(RealWord),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -642,6 +797,19 @@ pub fn run() {
             kiem_tra_ghep,
             xem_truoc_ghep,
             mo_thu_muc_ket_qua,
+            trang_thai_doc_chu,
+            xem_truoc_cai_tesseract,
+            xem_truoc_tai_du_lieu_ocr,
+            xem_truoc_tai_pdfium,
+            chon_file_doc_chu,
+            doc_chu,
+            doc_lai_trang,
+            xem_truoc_luu_chu,
+            chon_file_word,
+            xem_truoc_pdf,
+            xem_truoc_chuyen_word,
+            ket_qua_chuyen_word,
+            mo_file_ket_qua,
         ])
         .run(tauri::generate_context!());
 
