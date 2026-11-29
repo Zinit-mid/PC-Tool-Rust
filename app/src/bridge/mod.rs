@@ -10,6 +10,7 @@ pub mod hardware;
 pub mod installer;
 pub mod jobs;
 pub mod log;
+pub mod notebook;
 pub mod ocr;
 pub mod overview;
 pub mod scans;

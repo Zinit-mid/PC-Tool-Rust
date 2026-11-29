@@ -223,7 +223,7 @@ mod tests {
     use pctool_core::defender::{DefenderOpResult, DefenderStatus, DefenderTimerState};
     use pctool_core::doctor::DoctorScanner;
     use pctool_core::doctor::ai::{AiError, ChatRequest, LlmClient, OllamaStatus};
-    use pctool_core::doctor::notebook::NotebookState;
+    use pctool_core::doctor::notebook::Notebook;
     use pctool_core::framework::Fix;
     use pctool_core::hardware::{HardwareReport, VolumeInfo};
     use pctool_core::ocr::{OcrReport, ReadOptions};
@@ -350,7 +350,7 @@ mod tests {
         fn llm(&self, _: &str) -> Result<Box<dyn LlmClient>, String> {
             Ok(Box::new(NoOllama))
         }
-        fn notebook(&self) -> NotebookState {
+        fn notebook_store(&self) -> Notebook {
             unreachable!()
         }
         fn report_dir(&self) -> PathBuf {

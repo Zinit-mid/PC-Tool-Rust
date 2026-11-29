@@ -248,3 +248,12 @@ li.section-notRun { color: var(--muted); }
 .diagnosis.sev-warning { border-left-color: #d97706; }
 .diagnosis h4 { margin: 4px 0; }
 .diagnosis .tag { color: var(--muted); font-size: 13px; margin: 2px 0; }
+
+/* Sổ tay lỗi */
+.nb-field { display: grid; gap: 2px; margin: 6px 0; }
+.nb-field input[type=text], .nb-field select { width: 100%; }
+details.nb-entry { border-bottom: 1px solid #e3e8ef; padding: 6px 0; }
+details.nb-entry summary { cursor: pointer; }
+.nb-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; font-size: 12px; background: #eef2f7; color: var(--muted); }
+.nb-tag.status-sourced { background: #e7f0fd; color: #1e4f9c; }
+.nb-tag.worked { background: var(--ok-bg); color: #166534; }

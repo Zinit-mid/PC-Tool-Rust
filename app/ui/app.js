@@ -204,7 +204,7 @@ function watchJob(jobId, container, title) {
 // ---------- Các trang ----------
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["doctor", "hardware", "defender"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["doctor", "notebook", "hardware", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Khác", items: ["settings"] },
@@ -212,6 +212,7 @@ const GROUPS = [
 
 const PAGES = {
   doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), AI giải thích lỗi, xuất báo cáo.", render: renderDoctor },
+  notebook: { name: "Sổ tay lỗi", desc: "Lỗi đã biết và cách sửa (chữ để đọc), AI dùng khi giải thích.", render: renderNotebook },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
@@ -1514,6 +1515,7 @@ function renderDoctor(container) {
     scanBtn.disabled = b;
     checkBtn.disabled = vramBtn.disabled = b;
     aiBtn.disabled = copyBtn.disabled = saveBtn.disabled = b || token === null;
+    scanBox.querySelectorAll(".draft-btn").forEach((x) => { x.disabled = b; });
   };
 
   invoke("thong_tin_bac_si").then((info) => {
@@ -1530,7 +1532,9 @@ function renderDoctor(container) {
         (e.count > 1 ? " (" + e.count + " lần)" : "")),
       el("div", { class: "hint" }, "Phần: " + e.area + ". Nguồn: " + e.source + ", mã " + e.code +
         ". Lần đầu: " + fmtTime(e.firstSeen) + ". Gần nhất: " + fmtTime(e.lastSeen) + "."),
-      e.sample ? el("pre", { class: "sample" }, e.sample) : null));
+      e.sample ? el("pre", { class: "sample" }, e.sample) : null,
+      el("div", { class: "row" }, el("button", { type: "button", class: "small draft-btn", disabled: running,
+        onClick: () => draftEntry(e) }, "AI soạn nháp mục sổ tay"))));
     fill(scanBox,
       d.cancelled ? el("div", { class: "note warn" }, "Đã bấm Dừng giữa chừng: kết quả chưa đầy đủ.") : null,
       d.isAdmin === false ? el("div", { class: "note warn" }, "App không có quyền Administrator: một số mục sẽ thiếu.") : null,
@@ -1567,6 +1571,20 @@ function renderDoctor(container) {
         g.appNotes.length ? el("div", { class: "hint" }, "App đã sửa câu trả lời: " + g.appNotes.join(" ")) : null)),
       a.warnings.length ? el("div", { class: "hint" }, el("strong", {}, "Ghi chú của app: "),
         el("ul", {}, a.warnings.map((w) => el("li", {}, w)))) : null));
+  }
+
+  /** AI soạn nháp cho một bằng chứng; bản nháp hiện trong form, bấm Lưu mới ghi vào sổ. */
+  async function draftEntry(e) {
+    busy(true);
+    fill(jobs);
+    const done = await runRead("ai_soan_nhap", { maQuet: token, maBangChung: e.id, model: model.value }, jobs,
+      "AI soạn nháp cho " + e.id);
+    busy(false);
+    if (done && done.data) {
+      fill(jobs);
+      const r = await editEntry(done.data, true, "Bản nháp do AI soạn (" + e.id + ")");
+      if (r) fill(jobs, el("div", { class: "note ok" }, r.message + " Xem ở trang Sổ tay lỗi."));
+    }
   }
 
   scanBtn.addEventListener("click", async () => {
@@ -1653,6 +1671,240 @@ function renderDoctor(container) {
       el("div", { class: "row" }, copyBtn, saveBtn, openBtn),
       reportMsg, reportBox),
     jobs, scanBox, aiBox);
+}
+
+// ---------- Trang Sổ tay lỗi ----------
+
+const NB_FIELDS = [
+  ["id", "Mã mục (chữ thường không dấu, số, . _ -)", "text", 64],
+  ["title", "Tên lỗi", "text", 200],
+  ["source", "Nguồn lỗi (ví dụ Microsoft-Windows-Kernel-Power)", "text", 4000],
+  ["codes", "Mã lỗi (mỗi dòng một mã)", "list"],
+  ["keywords", "Từ khóa để tìm (mỗi dòng một từ)", "list"],
+  ["appliesTo", "Áp dụng cho (Windows / phần cứng)", "text", 4000],
+  ["symptoms", "Triệu chứng", "area"],
+  ["causes", "Nguyên nhân (mỗi dòng một ý)", "list"],
+  ["checks", "Cách kiểm tra (mỗi dòng một bước)", "list"],
+  ["fixSteps", "Các bước sửa (mỗi dòng một bước)", "list"],
+  ["risks", "Rủi ro", "area"],
+  ["undo", "Cách hoàn tác", "area"],
+  ["references", "Link tham khảo (chỉ https, mỗi dòng một link)", "list"],
+];
+
+/**
+ * Form Thêm / Sửa mục sổ tay (cũng dùng cho bản nháp AI). Bấm Lưu mới ghi; lõi kiểm tra lại.
+ * Lưu lỗi thì mở lại form với chữ đang gõ. Trả kết quả lưu, hoặc null nếu bấm Thôi.
+ */
+async function editEntry(form, isNew, title) {
+  let current = Object.assign({}, form);
+  let error = null;
+  for (;;) {
+    const inputs = {};
+    const rows = NB_FIELDS.map(([key, label, kind, max]) => {
+      const id = "nb-f-" + key;
+      const value = current[key];
+      const input = kind === "text"
+        ? el("input", { type: "text", id, maxlength: max, autocomplete: "off", spellcheck: "false" })
+        : el("textarea", { id, rows: kind === "list" ? 3 : 2, class: "report" });
+      input.value = Array.isArray(value) ? value.join("\n") : (value || "");
+      if (key === "id" && !isNew) input.readOnly = true;
+      inputs[key] = input;
+      return el("div", { class: "nb-field" }, el("label", { for: id }, label), input);
+    });
+    const status = el("select", { id: "nb-f-status" },
+      el("option", { value: "draft" }, "Nháp"),
+      el("option", { value: "sourced" }, "Có nguồn tham khảo (cần ít nhất một link)"));
+    status.value = current.status === "sourced" ? "sourced" : "draft";
+    const ok = await showModal(title, [
+      error ? el("div", { class: "note bad" }, error) : null,
+      el("p", { class: "hint" }, "Sổ tay chỉ là chữ để đọc, app không chạy lệnh nào trong sổ. " +
+        "Cần ít nhất một mã lỗi hoặc một từ khóa. Có mã lỗi thì phải ghi nguồn lỗi."),
+      ...rows,
+      el("div", { class: "nb-field" }, el("label", { for: "nb-f-status" }, "Trạng thái"), status),
+      el("p", { class: "hint" }, "\"Đã hiệu quả trên máy này\" đặt bằng nút riêng ở danh sách, sau khi quét lại thấy lỗi đã hết."),
+    ].filter(Boolean), "Lưu");
+    if (!ok) return null;
+    current = { status: status.value };
+    for (const [key, , kind] of NB_FIELDS) {
+      const v = inputs[key].value;
+      current[key] = kind === "list" ? v.split("\n").map((x) => x.trim()).filter(Boolean) : v;
+    }
+    try {
+      const r = await invoke("so_tay_luu", { muc: current, moi: isNew });
+      if (r.ok) return r;
+      error = r.message;
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+}
+
+function renderNotebook(container) {
+  const msg = el("div", {});
+  const notes = el("div", {});
+  const listBox = el("div", {});
+  const search = el("input", { type: "search", id: "nb-search", maxlength: 200, autocomplete: "off",
+    placeholder: "Tên, mã lỗi, nguồn, từ khóa..." });
+  const addBtn = el("button", { type: "button", class: "primary" }, "Thêm mục...");
+  const importBtn = el("button", { type: "button" }, "Nhập...");
+  const exportBtn = el("button", { type: "button" }, "Xuất...");
+  const restoreBtn = el("button", { type: "button" }, "Hiện lại mục gốc đã ẩn");
+  const all = [addBtn, importBtn, exportBtn, restoreBtn];
+  let view = null;
+  /** Mục đang mở xem (giữ qua các lần vẽ lại). */
+  const opened = new Set();
+  const ORIGIN = { base: "Sổ gốc", user: "Của bạn", override: "Gốc đã sửa" };
+
+  const busy = (b) => {
+    all.forEach((x) => { x.disabled = b; });
+    listBox.querySelectorAll("button").forEach((x) => { x.disabled = b || (view && view.readOnly); });
+    if (!b && view) {
+      restoreBtn.disabled = view.hiddenCount === 0 || view.readOnly;
+      addBtn.disabled = importBtn.disabled = view.readOnly;
+    }
+  };
+  const say = (kind, text) => fill(msg, el("div", { class: "note " + kind }, text));
+
+  function lines(label, items) {
+    if (!items || items.length === 0) return null;
+    return el("div", {}, el("strong", {}, label + ":"), el("ul", {}, items.map((x) => el("li", {}, x))));
+  }
+  function text(label, value) {
+    return value ? el("p", {}, el("strong", {}, label + ": "), value) : null;
+  }
+
+  function show(v) {
+    view = v;
+    fill(notes,
+      v.readOnly ? el("div", { class: "note warn" }, "Sổ do bản app mới hơn tạo nên đang chỉ đọc. Hãy cập nhật app.") : null,
+      ...v.warnings.map((w) => el("div", { class: "note warn" }, w)));
+    restoreBtn.textContent = v.hiddenCount ? "Hiện lại mục gốc đã ẩn (" + v.hiddenCount + ")" : "Hiện lại mục gốc đã ẩn";
+    const q = search.value.trim();
+    fill(listBox, el("div", { class: "card" },
+      el("h3", {}, q ? "Kết quả tìm (" + v.entries.length + "/" + v.total + ")" : "Các mục (" + v.total + ")"),
+      v.entries.length === 0 ? el("p", { class: "hint" }, q ? "Không có mục nào khớp." : "Sổ đang trống.") : null,
+      v.entries.map((e) => el("details", { class: "nb-entry" + (e.worked ? " worked" : ""), open: opened.has(e.form.id),
+        onToggle: (ev) => { if (ev.target.open) opened.add(e.form.id); else opened.delete(e.form.id); } },
+        el("summary", {}, el("strong", {}, e.form.title), " ",
+          el("span", { class: "nb-tag" }, ORIGIN[e.origin] || e.origin),
+          el("span", { class: "nb-tag status-" + e.form.status + (e.worked ? " worked" : "") }, e.statusLabel),
+          el("span", { class: "hint" }, " " + e.form.source + (e.form.codes.length ? " / " + e.form.codes.join(", ") : ""))),
+        el("p", { class: "hint" }, "Mã mục: " + e.form.id + (e.updated ? ". Cập nhật: " + e.updated : "") + "."),
+        text("Áp dụng cho", e.form.appliesTo),
+        text("Triệu chứng", e.form.symptoms),
+        lines("Nguyên nhân", e.form.causes),
+        lines("Cách kiểm tra", e.form.checks),
+        lines("Các bước sửa (bạn tự làm, app không chạy)", e.form.fixSteps),
+        text("Rủi ro", e.form.risks),
+        text("Hoàn tác", e.form.undo),
+        lines("Từ khóa", e.form.keywords),
+        lines("Link tham khảo", e.form.references),
+        e.actions.length ? el("p", { class: "hint" }, "Mã hành động gợi ý (chưa có nút sửa): " + e.actions.join(", ")) : null,
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "small", onClick: () => editItem(e) }, "Sửa"),
+          el("button", { type: "button", class: "small", onClick: () => removeItem(e) }, e.origin === "base" ? "Ẩn" : "Xóa"),
+          e.worked ? null : el("button", { type: "button", class: "small", onClick: () => markWorked(e) },
+            "Đánh dấu \"Đã hiệu quả trên máy này\""))))));
+    busy(false);
+  }
+
+  async function load() {
+    try {
+      show(await invoke("so_tay_danh_sach", { tim: search.value }));
+    } catch (e) {
+      say("bad", errorText(e));
+    }
+  }
+
+  async function change(fn) {
+    busy(true);
+    fill(msg);
+    try {
+      const r = await fn();
+      if (r) {
+        show(r.view);
+        say(r.ok ? "ok" : "bad", r.message);
+        if (search.value.trim()) await load();
+      }
+    } catch (e) {
+      say("bad", errorText(e));
+    } finally {
+      busy(false);
+    }
+  }
+
+  async function editItem(e) {
+    const r = await editEntry(e.form, false, "Sửa mục: " + e.form.title);
+    if (r) await change(async () => r);
+  }
+
+  async function removeItem(e) {
+    const base = e.origin === "base";
+    const body = [el("p", {}, (base ? "Ẩn" : "Xóa") + " mục \"" + e.form.title + "\"?")];
+    if (base) body.push(el("p", { class: "hint" }, "Mục của sổ gốc chỉ bị ẩn, bấm \"Hiện lại mục gốc đã ẩn\" để lấy lại."));
+    if (e.origin === "override") body.push(el("p", { class: "hint" }, "Bản bạn sửa bị xóa, app dùng lại bản gốc."));
+    if (await showModal("Xác nhận", body, base ? "Ẩn" : "Xóa")) await change(() => invoke("so_tay_xoa", { ma: e.form.id }));
+  }
+
+  async function markWorked(e) {
+    const box = (id, label) => el("div", { class: "row" },
+      el("input", { type: "checkbox", id }), el("label", { for: id }, label));
+    const ok = await showModal("Đã hiệu quả trên máy này", [
+      el("p", {}, "Chỉ đánh dấu khi bạn chắc chắn. Phải tick đủ 3 ô:"),
+      box("nb-w1", "Tôi đã sửa theo mục \"" + e.form.title + "\"."),
+      box("nb-w2", "Tôi đã quét lại bằng Bác sĩ máy tính và lỗi không còn."),
+      box("nb-w3", "Tôi xác nhận ghi trạng thái này."),
+      e.form.references.length ? null : el("div", { class: "note warn" }, "Mục chưa có link tham khảo nên chưa ghi được trạng thái này. Hãy Sửa và thêm link trước."),
+    ].filter(Boolean), "Ghi");
+    if (!ok) return;
+    const v = (id) => document.getElementById(id).checked;
+    const args = { ma: e.form.id, daSua: v("nb-w1"), quetLaiSach: v("nb-w2"), xacNhan: v("nb-w3") };
+    await change(() => invoke("so_tay_da_hieu_qua", args));
+  }
+
+  addBtn.addEventListener("click", async () => {
+    const r = await editEntry({ status: "draft" }, true, "Thêm mục sổ tay");
+    if (r) await change(async () => r);
+  });
+  importBtn.addEventListener("click", async () => {
+    const ok = await showModal("Nhập sổ tay", [
+      el("p", {}, "Chọn file sổ tay (.json, tối đa 1.000.000 byte, 500 mục)."),
+      el("p", { class: "hint" }, "Mục nhập vào đều thành \"Nháp\" và bị bỏ mã hành động. Mục trùng mã với mục đang có thì bỏ qua."),
+    ], "Chọn file...");
+    if (ok) await change(() => invoke("so_tay_nhap"));
+  });
+  exportBtn.addEventListener("click", async () => {
+    busy(true);
+    fill(msg);
+    try {
+      const t = await invoke("so_tay_xuat");
+      if (t) say("ok", t);
+    } catch (e) {
+      say("bad", errorText(e));
+    } finally {
+      busy(false);
+    }
+  });
+  restoreBtn.addEventListener("click", () => change(() => invoke("so_tay_hien_lai")));
+  let timer = null;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(load, 250);
+  });
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Sổ tay lỗi"),
+      el("p", {}, "Danh sách lỗi đã biết và cách xử lý. Bác sĩ máy tính dùng sổ này khi nhờ AI giải thích. " +
+        "Sổ chỉ là chữ để đọc: app không chạy lệnh nào trong sổ, các bước sửa bạn tự làm."),
+      el("p", { class: "hint" }, "Sổ gốc đi kèm app không bị sửa: sửa một mục gốc sẽ tạo bản của bạn, xóa mục gốc chỉ ẩn nó. " +
+        "Mỗi lần ghi, app giữ 3 bản sao lưu (.bak)."),
+      el("div", { class: "row" }, el("label", { for: "nb-search" }, "Tìm:"), search),
+      el("div", { class: "row" }, addBtn, importBtn, exportBtn, restoreBtn)),
+    notes, msg, listBox);
+
+  busy(true);
+  load();
 }
 
 // ---------- Trang PDF: Đọc chữ + Word <-> PDF ----------
