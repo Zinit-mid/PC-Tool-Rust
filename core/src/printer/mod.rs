@@ -7,6 +7,7 @@
 //! - Không sửa registry, không tắt bản vá bảo mật (ví dụ cách "sửa" lỗi 0x0000011b trên mạng).
 //! - Tên máy in đưa vào PowerShell dạng Base64, không ghép vào câu lệnh.
 
+pub mod driver;
 mod fixes;
 pub mod guides;
 mod report;
@@ -14,6 +15,10 @@ mod report;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub use driver::{
+    BackupRecord, BackupStore, ChangeDriverFix, InstallInfFix, ReinstallFix, RemovePrinterFix,
+    VENDORS, Vendor,
+};
 pub use fixes::{
     ClearQueueFix, MAX_PRINTER_NAME, PrinterSettingFix, RestartSpoolerFix, check_printer_name,
 };
@@ -184,3 +189,6 @@ impl Check for PrinterCheck {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod driver_tests;

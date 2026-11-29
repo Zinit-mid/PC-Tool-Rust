@@ -646,6 +646,14 @@ function renderPrinter(container) {
           b.addEventListener("click", () => fix("setDefault", i));
           btns.push(b);
         }
+        if (!p.isVirtual) {
+          const b = el("button", { type: "button", class: "small" }, "Gỡ máy in + driver");
+          b.addEventListener("click", async () => {
+            const done = await previewAndRun("xem_truoc_go_may_in", { so: i }, jobs, busy);
+            if (done) { await loadBackups(); await scan(true); }
+          });
+          btns.push(b);
+        }
         extra.push(...btns);
         return el("tr", {},
           el("td", {}, p.name + (p.isDefault ? " (mặc định)" : "")),
@@ -673,6 +681,7 @@ function renderPrinter(container) {
     extra = [];
     textBox.value = done.data.text;
     copyBtn.disabled = false;
+    fillChangeDriver(r);
     fill(result,
       el("div", { class: "card" }, el("h3", {}, "Kết quả và cách sửa"),
         el("p", { class: "hint" }, "Dịch vụ in (Print Spooler): " + r.spoolerText),
@@ -693,6 +702,98 @@ function renderPrinter(container) {
     }
   }
 
+  // ----- Driver: cài / cài lại / đổi -----
+  const backupBox = el("div", {});
+  const changeBox = el("div", {}, el("p", { class: "hint" }, "Bấm Quét máy in trước để chọn máy in và driver."));
+  const vendorBox = el("div", { class: "row" });
+
+  async function loadBackups() {
+    try {
+      const list = await invoke("ds_sao_luu_driver");
+      if (!list.length) {
+        fill(backupBox, el("p", { class: "hint" }, "Chưa có bản sao lưu nào (bản sao lưu được tạo khi bạn bấm Gỡ máy in + driver)."));
+        return;
+      }
+      fill(backupBox, list.map((b) => {
+        const btn = el("button", { type: "button", class: "small" }, "Cài lại");
+        btn.addEventListener("click", async () => {
+          const done = await previewAndRun("xem_truoc_cai_lai_driver", { ma: b.id }, jobs, busy);
+          if (done) await scan(true);
+        });
+        extra.push(btn);
+        const when = b.id.length >= 12
+          ? b.id.slice(6, 8) + "/" + b.id.slice(4, 6) + "/" + b.id.slice(0, 4) + " " + b.id.slice(8, 10) + ":" + b.id.slice(10, 12)
+          : b.id;
+        return el("div", { class: "row" }, btn,
+          el("span", {}, b.printer + (b.shared ? " (máy in chia sẻ)" : " - driver " + b.driver) + " - gỡ lúc " + when));
+      }));
+    } catch (e) {
+      fill(backupBox, el("div", { class: "note bad" }, errorText(e)));
+    }
+  }
+
+  function fillChangeDriver(r) {
+    const real = r.printers.map((p, i) => ({ p, i })).filter((x) => !x.p.isVirtual);
+    if (!real.length || !r.drivers.length) {
+      fill(changeBox, el("p", { class: "hint" }, "Không có máy in thật hoặc chưa đọc được danh sách driver."));
+      return;
+    }
+    const pSel = el("select", { "aria-label": "Máy in" }, real.map((x) => el("option", { value: x.i }, x.p.name + " (đang dùng: " + (x.p.driver || "không có") + ")")));
+    const dSel = el("select", { "aria-label": "Driver" }, r.drivers.map((d, i) => el("option", { value: i }, d)));
+    const btn = el("button", { type: "button" }, "Đổi driver");
+    btn.addEventListener("click", () => fix2("xem_truoc_doi_driver", { so: Number(pSel.value), soDriver: Number(dSel.value) }));
+    extra.push(btn);
+    fill(changeBox, el("div", { class: "row" }, el("span", {}, "Máy in:"), pSel), el("div", { class: "row" }, el("span", {}, "Driver mới:"), dSel, btn));
+  }
+
+  async function fix2(cmd, args) {
+    const done = await previewAndRun(cmd, args, jobs, busy);
+    if (done) await scan(true);
+  }
+
+  const infBtn = el("button", { type: "button" }, "Chọn file .inf và cài...");
+  infBtn.addEventListener("click", async () => {
+    let path;
+    try {
+      path = await invoke("chon_file_driver");
+    } catch (e) {
+      await showMessage("Không mở được hộp chọn", errorText(e));
+      return;
+    }
+    if (path) await fix2("xem_truoc_cai_driver", { duongDan: path });
+  });
+  fixed.push(infBtn);
+
+  async function loadVendors() {
+    try {
+      const list = await invoke("ds_hang_may_in");
+      fill(vendorBox, list.map((v, i) => el("button", {
+        type: "button", class: "small",
+        onClick: async () => {
+          try { await invoke("mo_trang_hang", { so: i }); } catch (e) { await showMessage("Không mở được trang", errorText(e)); }
+        },
+      }, v.name)));
+    } catch (e) {
+      fill(vendorBox, el("div", { class: "note bad" }, errorText(e)));
+    }
+  }
+
+  const driverCard = el("div", { class: "card" },
+    el("h3", {}, "Driver máy in: cài, cài lại, đổi"),
+    el("h4", {}, "1. Cài driver (theo thứ tự an toàn)"),
+    el("ol", {},
+      el("li", {}, "Khuyên dùng: ",
+        el("button", { type: "button", class: "small", onClick: () => openWin("printers") }, "Mở trang Máy in"),
+        " rồi bấm \"Thêm thiết bị\". Windows tự lấy driver có chữ ký từ Windows Update."),
+      el("li", {}, "Đã tải driver của hãng và giải nén (có file .inf): ", infBtn,
+        el("div", { class: "hint" }, "Windows tự từ chối driver không có chữ ký số; Tool PC không tắt kiểm tra này. File .exe của hãng thì bạn tự chạy.")),
+      el("li", {}, "Chưa có driver: mở trang tải chính hãng (Tool PC chỉ mở trang, không tự tải file):", vendorBox)),
+    el("h4", {}, "2. Đổi driver cho máy in"),
+    changeBox,
+    el("h4", {}, "3. Cài lại từ bản sao lưu"),
+    el("p", { class: "hint" }, "Nút \"Gỡ máy in + driver\" (trong bảng máy in) luôn sao lưu driver trước, không sao lưu được thì không gỡ. Driver có sẵn của Microsoft và driver còn máy in khác dùng thì không gỡ."),
+    backupBox);
+
   scanBtn.addEventListener("click", () => scan(false));
   spoolerBtn.addEventListener("click", () => fix("restartSpooler"));
   queueBtn.addEventListener("click", () => fix("clearQueue"));
@@ -711,10 +812,12 @@ function renderPrinter(container) {
       confirmHint(),
       el("p", { class: "hint" }, "Dọn hàng đợi: các lệnh in kẹt được chuyển vào thùng Tool PC (không xóa thẳng), tài liệu cần in lại. " +
         "Tool PC không sửa registry và không tắt bản vá bảo mật của Windows.")),
-    jobs, result,
+    jobs, result, driverCard,
     el("div", { class: "card" }, el("h3", {}, "Lỗi hay gặp (Windows báo mã lỗi khi in)"), commonBox));
 
   loadCommon();
+  loadBackups();
+  loadVendors();
 }
 
 // ---------- Trang Dọn dẹp ----------
