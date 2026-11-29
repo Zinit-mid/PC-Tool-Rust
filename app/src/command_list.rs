@@ -64,4 +64,12 @@ pub const COMMANDS: &[&str] = &[
     "xem_truoc_chuyen_word",
     "ket_qua_chuyen_word",
     "mo_file_ket_qua",
+    "tong_quan",
+    "thong_tin_bac_si",
+    "quet_bac_si",
+    "kiem_tra_ollama",
+    "giai_thich_ai",
+    "xa_vram",
+    "van_ban_bao_cao",
+    "xem_truoc_luu_bao_cao",
 ];

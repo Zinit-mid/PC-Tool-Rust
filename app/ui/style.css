@@ -224,3 +224,27 @@ table.ocr-pages tr.page-low { background: var(--warn-bg); }
 table.ocr-pages tr.page-bad { background: var(--bad-bg); }
 table.ocr-pages tr.selected { background: #dbe8fd; }
 .strong { font-weight: 700; }
+
+/* Tổng quan */
+.overview .row h3 { margin: 0; flex: 1; }
+ul.overview-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+button.overview-row { width: 100%; display: flex; gap: 10px; text-align: left; background: none; border: 1px solid transparent; border-left: 4px solid #c9d1db; padding: 4px 8px; cursor: pointer; }
+button.overview-row:hover { background: #f3f7fd; }
+.overview-label { min-width: 170px; font-weight: 600; }
+button.overview-row.lv-ok { border-left-color: var(--ok-border); }
+button.overview-row.lv-warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+button.overview-row.lv-info { border-left-color: #9fb3c8; }
+
+/* Bác sĩ máy tính */
+details.evidence { border-bottom: 1px solid #e3e8ef; padding: 4px 0; }
+details.evidence summary { cursor: pointer; }
+details.evidence.sev-critical summary { color: #b91c1c; }
+details.evidence.sev-warning summary { color: #a16207; }
+pre.sample { white-space: pre-wrap; word-break: break-word; background: #fbfcfe; border: 1px solid #e3e8ef; padding: 6px; font-size: 12px; }
+li.section-partial, li.section-unreadable { color: #a16207; }
+li.section-notRun { color: var(--muted); }
+.diagnosis { border-left: 4px solid #c9d1db; padding: 4px 10px; margin: 8px 0; }
+.diagnosis.sev-critical { border-left-color: #b91c1c; }
+.diagnosis.sev-warning { border-left-color: #d97706; }
+.diagnosis h4 { margin: 4px 0; }
+.diagnosis .tag { color: var(--muted); font-size: 13px; margin: 2px 0; }

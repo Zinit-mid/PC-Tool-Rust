@@ -66,6 +66,14 @@
     "allow-xem-truoc-pdf",
     "allow-xem-truoc-chuyen-word",
     "allow-ket-qua-chuyen-word",
-    "allow-mo-file-ket-qua"
+    "allow-mo-file-ket-qua",
+    "allow-tong-quan",
+    "allow-thong-tin-bac-si",
+    "allow-quet-bac-si",
+    "allow-kiem-tra-ollama",
+    "allow-giai-thich-ai",
+    "allow-xa-vram",
+    "allow-van-ban-bao-cao",
+    "allow-xem-truoc-luu-bao-cao"
   ]
 }
