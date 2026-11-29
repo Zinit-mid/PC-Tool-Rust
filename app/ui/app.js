@@ -1675,6 +1675,8 @@ function renderDoctor(container) {
   const copyBtn = el("button", { type: "button" }, "Sao chép báo cáo");
   const saveBtn = el("button", { type: "button" }, "Xuất báo cáo");
   const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục");
+  /** Trạng thái Ollama / AI: ngay dưới các nút của thẻ AI để thấy liền khi bấm. */
+  const aiStatus = el("div", { "aria-live": "polite" });
   const reportText = el("textarea", { class: "report", rows: 10, readonly: true });
   const reportBox = el("details", {}, el("summary", {}, "Xem báo cáo"), reportText);
   const adminNote = el("div", {});
@@ -1772,25 +1774,36 @@ function renderDoctor(container) {
     busy(false);
   });
 
+  const OLLAMA_HINT = "Cách sửa: mở ứng dụng Ollama (biểu tượng con lạc đà ở góc phải thanh tác vụ) " +
+    "hoặc chạy lệnh \"ollama serve\", rồi bấm Kiểm tra Ollama lại. Chưa cài thì tải ở trang ollama.com.";
+
   checkBtn.addEventListener("click", async () => {
     busy(true);
-    fill(jobs);
-    const done = await runRead("kiem_tra_ollama", { model: model.value }, jobs, "Kiểm tra Ollama");
-    if (done && done.data) {
-      fill(jobs, el("div", { class: "note " + (done.data.hasModel ? "ok" : "warn") },
-        "Ollama đang chạy (phiên bản " + done.data.version + "). " + (done.data.hasModel
-          ? "Đã có model " + done.data.model + "."
-          : "Chưa có model " + done.data.model + ". Hãy tải model trong Ollama (ollama pull) rồi thử lại.")));
+    fill(aiStatus);
+    const done = await runRead("kiem_tra_ollama", { model: model.value }, aiStatus, "Đang kiểm tra kết nối Ollama...");
+    if (done && done.outcome === "succeeded" && done.data) {
+      const d = done.data;
+      fill(aiStatus, el("div", { class: "note " + (d.hasModel ? "ok" : "warn") },
+        el("strong", {}, "Kết nối Ollama thành công"), " (phiên bản " + d.version + "). ",
+        d.hasModel
+          ? "Đã có model " + d.model + ", bấm Nhờ AI giải thích được."
+          : "Nhưng CHƯA có model " + d.model + ": hãy tải bằng lệnh \"ollama pull " + d.model + "\" rồi kiểm tra lại."));
+    } else if (done && done.outcome === "failed") {
+      fill(aiStatus, el("div", { class: "note bad" },
+        el("strong", {}, "Lỗi: chưa kết nối được Ollama. "), done.message,
+        el("div", { class: "hint" }, OLLAMA_HINT)));
+    } else if (done) {
+      fill(aiStatus, el("div", { class: "note warn" }, done.message));
     }
     busy(false);
   });
 
   aiBtn.addEventListener("click", async () => {
     busy(true);
-    fill(jobs); fill(aiBox);
-    const done = await runRead("giai_thich_ai", { maQuet: token, model: model.value }, jobs, "AI giải thích");
+    fill(aiStatus); fill(aiBox);
+    const done = await runRead("giai_thich_ai", { maQuet: token, model: model.value }, aiStatus, "AI giải thích");
     if (done && done.data) {
-      fill(jobs);
+      fill(aiStatus);
       drawAi(done.data);
     }
     busy(false);
@@ -1798,8 +1811,8 @@ function renderDoctor(container) {
 
   vramBtn.addEventListener("click", async () => {
     busy(true);
-    fill(jobs);
-    await runRead("xa_vram", { model: model.value }, jobs, "Xả VRAM");
+    fill(aiStatus);
+    await runRead("xa_vram", { model: model.value }, aiStatus, "Xả VRAM");
     busy(false);
   });
 
@@ -1829,19 +1842,21 @@ function renderDoctor(container) {
         "tắt máy bất thường, ổ đĩa, CPU/RAM, driver, app khởi động, dịch vụ. Dữ liệu riêng tư được che trước khi hiện."),
       el("p", { class: "hint" }, "Phần nào không đọc được sẽ ghi rõ lý do, KHÔNG có nghĩa là bình thường. Chưa có nút sửa."),
       adminNote,
-      el("div", { class: "row" }, scanBtn)),
+      el("div", { class: "row" }, scanBtn),
+      jobs),
     el("div", { class: "card" },
       el("h3", {}, "AI giải thích (không bắt buộc)"),
       el("p", {}, "Dùng Ollama chạy ngay trên máy này (127.0.0.1), không gửi dữ liệu ra mạng. " +
         "Chưa có Ollama thì kết quả quét vẫn đầy đủ."),
       el("div", { class: "row" }, el("label", { for: "doctor-model" }, "Model:"), model, checkBtn, aiBtn, vramBtn),
+      aiStatus,
       el("p", { class: "hint" }, "Tên model chỉ nhớ trong lần mở app này. Xả VRAM: bảo Ollama nhả bộ nhớ card màn hình.")),
     el("div", { class: "card" },
       el("h3", {}, "Báo cáo"),
       el("p", { class: "hint" }, "Báo cáo đã che tên người dùng, tên máy, IP, mã máy, mật khẩu; nên đọc lại trước khi gửi người khác."),
       el("div", { class: "row" }, copyBtn, saveBtn, openBtn),
       reportMsg, reportBox),
-    jobs, scanBox, aiBox);
+    scanBox, aiBox);
 }
 
 // ---------- Trang Sổ tay lỗi ----------
