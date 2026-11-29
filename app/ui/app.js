@@ -203,8 +203,8 @@ const GROUPS = [
 
 const PAGES = {
   doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), giải thích lỗi, Sổ tay lỗi.", step: "5.7" },
-  hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", step: "5.2" },
-  defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", step: "5.2" },
+  hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
+  defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", step: "5.3" },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", step: "5.4" },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", step: "5.4" },
@@ -301,6 +301,155 @@ function renderSettings(container) {
       el("div", { class: "row" }, el("span", { class: "hint" }, "Thư mục dữ liệu:"), el("span", { class: "mono" }, s.dataDir)),
       el("div", { class: "row" }, el("span", { class: "hint" }, "Thư mục nhật ký:"), el("span", { class: "mono" }, s.logDir))),
   );
+}
+
+// ---------- Dùng chung cho các trang ----------
+
+/** Bảng vấn đề: Mức / Vấn đề / Nguyên nhân, lời khuyên. */
+function findingsTable(findings, emptyText) {
+  if (!findings || findings.length === 0) return el("div", { class: "note ok" }, emptyText);
+  return el("table", { class: "findings" },
+    el("thead", {}, el("tr", {}, el("th", {}, "Mức"), el("th", {}, "Vấn đề"), el("th", {}, "Nguyên nhân / lời khuyên"))),
+    el("tbody", {}, findings.map((f) => el("tr", { class: "sev-" + f.severity },
+      el("td", {}, f.severityLabel), el("td", {}, f.title), el("td", {}, f.cause)))));
+}
+
+/** Chạy một việc chỉ đọc (lệnh trả về mã việc) và đợi kết quả. Trả về sự kiện "xong". */
+async function runRead(cmd, args, container, title) {
+  let jobId;
+  try {
+    jobId = await invoke(cmd, args);
+  } catch (e) {
+    container.append(el("div", { class: "note bad" }, errorText(e)));
+    return null;
+  }
+  return watchJob(jobId, container, title);
+}
+
+/** Sao chép chữ. Không được thì bôi đen sẵn trong `textarea` để người dùng bấm Ctrl+C. */
+async function copyText(text, textarea, msgBox) {
+  msgBox.replaceChildren();
+  try {
+    await navigator.clipboard.writeText(text);
+    msgBox.append(el("div", { class: "note ok" }, "Đã sao chép báo cáo."));
+  } catch (e) {
+    textarea.focus();
+    textarea.select();
+    msgBox.append(el("div", { class: "note warn" },
+      "Không tự sao chép được. Chữ đã được bôi đen, hãy bấm Ctrl+C."));
+  }
+}
+
+// ---------- Trang Phần cứng (chỉ đọc) ----------
+
+function renderHardware(container) {
+  const jobs = el("div", {});
+  const result = el("div", {});
+  const readBtn = el("button", { type: "button", class: "primary" }, "Đọc thông số");
+  const copyBtn = el("button", { type: "button", disabled: true }, "Sao chép báo cáo");
+  const copyMsg = el("div", {});
+  let text = "";
+  const textBox = el("textarea", { class: "report mono", readonly: true, rows: 14, "aria-label": "Thông số máy" });
+
+  readBtn.addEventListener("click", async () => {
+    readBtn.disabled = true;
+    copyBtn.disabled = true;
+    jobs.replaceChildren();
+    result.replaceChildren();
+    copyMsg.replaceChildren();
+    const done = await runRead("doc_phan_cung", {}, jobs, "Đọc thông số máy");
+    readBtn.disabled = false;
+    if (!done || !done.data) return;
+    jobs.replaceChildren();
+    text = done.data.text;
+    textBox.value = text;
+    copyBtn.disabled = false;
+    result.append(
+      el("div", { class: "card" }, el("h3", {}, "Thông số máy"), textBox),
+      el("div", { class: "card" }, el("h3", {}, "Sức khỏe"),
+        findingsTable(done.data.findings, "Không thấy vấn đề trong những gì đọc được.")));
+  });
+  copyBtn.addEventListener("click", () => copyText(text, textBox, copyMsg));
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Thông số và sức khỏe phần cứng"),
+      el("p", {}, "Bấm Đọc thông số để xem CPU, RAM, ổ cứng, card đồ họa, pin và tình trạng sức khỏe. " +
+        "Mục này chỉ đọc thông tin, không thay đổi gì trên máy (dùng được cả khi bật Chế độ an toàn)."),
+      el("div", { class: "row" }, readBtn, copyBtn),
+      copyMsg),
+    jobs, result);
+}
+
+// ---------- Trang Windows Defender ----------
+
+function onOff(v, on, off) {
+  if (v === true) return on;
+  if (v === false) return off;
+  return "không đọc được";
+}
+
+function renderDefender(container) {
+  const statusBox = el("div", {});
+  const jobs = el("div", {});
+  const minutes = el("select", { id: "def-minutes" },
+    [15, 30, 60].map((m) => el("option", { value: m, selected: m === app.settings.defenderOffMinutes }, m + " phút")));
+  const checkBtn = el("button", { type: "button" }, "Kiểm tra trạng thái");
+  const offBtn = el("button", { type: "button", class: "primary" }, "Tắt tạm Defender");
+  const onBtn = el("button", { type: "button" }, "Bật lại ngay");
+  const buttons = [checkBtn, offBtn, onBtn];
+  const busy = (b) => buttons.forEach((x) => { x.disabled = b; });
+
+  async function checkStatus() {
+    busy(true);
+    statusBox.replaceChildren();
+    const done = await runRead("kiem_tra_defender", {}, statusBox, "Kiểm tra trạng thái");
+    busy(false);
+    if (!done || !done.data) return;
+    const d = done.data;
+    statusBox.replaceChildren(
+      el("div", { class: "row" }, el("span", { class: "hint" }, "Bảo vệ thời gian thực:"),
+        el("strong", {}, onOff(d.realTime, "ĐANG BẬT", "ĐANG TẮT"))),
+      el("div", { class: "row" }, el("span", { class: "hint" }, "Tamper Protection:"),
+        el("strong", {}, onOff(d.tamperProtected, "bật", "tắt"))),
+      d.serviceEnabled === false
+        ? el("div", { class: "row" }, el("span", { class: "hint" }, "Defender không hoạt động trên máy này."))
+        : null,
+      d.findings.length ? findingsTable(d.findings, "") : null);
+  }
+
+  async function change(cmd, args) {
+    busy(true);
+    jobs.replaceChildren();
+    try {
+      const preview = await invoke(cmd, args);
+      const done = await runFix(preview, jobs);
+      if (done) await checkStatus();
+    } catch (e) {
+      jobs.append(el("div", { class: "note bad" }, errorText(e)));
+    } finally {
+      busy(false);
+    }
+  }
+
+  checkBtn.addEventListener("click", checkStatus);
+  offBtn.addEventListener("click", () => change("xem_truoc_tat_defender", { phut: Number(minutes.value) }));
+  onBtn.addEventListener("click", () => change("xem_truoc_bat_defender", {}));
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Windows Defender"),
+      el("p", {}, "Tắt tạm Defender để cài phần mềm bị chặn nhầm. App luôn hẹn giờ để Windows tự bật lại, " +
+        "kể cả khi bạn tắt app hoặc khởi động lại máy."),
+      el("p", { class: "hint" }, "Nếu Tamper Protection đang bật, Windows không cho app nào tắt Defender. " +
+        "PC Tool chỉ báo lại, không tìm cách vượt qua.")),
+    el("div", { class: "card" }, el("h3", {}, "Trạng thái hiện tại"), statusBox),
+    el("div", { class: "card" },
+      el("div", { class: "row" }, el("label", { for: "def-minutes" }, "Tắt trong:"), minutes, offBtn, onBtn, checkBtn),
+      el("p", { class: "hint" }, "Làm theo ô \"Chạy thử\" và \"Chế độ an toàn\" ở thanh trên.")),
+    jobs);
+
+  checkStatus();
 }
 
 async function toggleSafeMode(on) {

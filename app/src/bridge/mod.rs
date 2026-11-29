@@ -1,6 +1,9 @@
 //! Cầu nối giữa giao diện và lõi. Rust thuần, không cần cửa sổ, test được.
 
+pub mod defender;
+pub mod findings;
 pub mod fixes;
+pub mod hardware;
 pub mod jobs;
 pub mod log;
 pub mod settings;

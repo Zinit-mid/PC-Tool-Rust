@@ -1,0 +1,142 @@
+//! Màn hình Phần cứng: CHỈ ĐỌC (dùng được cả khi bật Chế độ an toàn).
+
+use std::sync::Arc;
+
+use pctool_core::framework::{CancelToken, Error};
+use pctool_core::hardware::{HardwareReader, analyze};
+use serde::Serialize;
+
+use super::AppState;
+use super::findings::{FindingView, read_output, views};
+use super::jobs::{EventSink, JobKind};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareView {
+    /// Báo cáo chữ (hiển thị và để sao chép).
+    pub text: String,
+    pub findings: Vec<FindingView>,
+}
+
+pub fn read(
+    reader: &dyn HardwareReader,
+    now: i64,
+    cancel: &CancelToken,
+) -> Result<HardwareView, Error> {
+    let report = reader.read(cancel)?;
+    Ok(HardwareView {
+        text: report.to_text(),
+        findings: views(&analyze(&report, now)),
+    })
+}
+
+/// Nút "Đọc thông số": chạy nền, kết quả nằm trong `data` của sự kiện "xong".
+pub fn start_read(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    reader: Arc<dyn HardwareReader>,
+    now: fn() -> i64,
+) -> Result<u64, String> {
+    state
+        .jobs
+        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+            progress("Đang đọc thông số máy...");
+            read_output(read(reader.as_ref(), now(), cancel), "Đã đọc thông số máy.")
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::JobEvent;
+    use crate::bridge::test_support::{FakeRestorePoints, RecordingSink, TempDir};
+    use pctool_core::framework::SettingsService;
+    use pctool_core::hardware::{CpuInfo, HardwareReport, VolumeInfo};
+
+    const GB: i64 = 1 << 30;
+
+    struct FakeReader(Result<HardwareReport, Error>);
+
+    impl HardwareReader for FakeReader {
+        fn read(&self, cancel: &CancelToken) -> Result<HardwareReport, Error> {
+            cancel.check()?;
+            self.0.clone()
+        }
+    }
+
+    fn report() -> HardwareReport {
+        HardwareReport {
+            cpus: vec![CpuInfo {
+                name: "CPU Thử 9000".into(),
+                cores: 8,
+                logical_processors: 16,
+                max_mhz: 3600,
+            }],
+            total_ram_bytes: 16 * GB,
+            volumes: vec![VolumeInfo::new("C:", "", 100 * GB, 4 * GB)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn read_gives_text_and_findings() {
+        let v = read(
+            &FakeReader(Ok(report())),
+            1_700_000_000,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(v.text.contains("CPU Thử 9000"), "{}", v.text);
+        assert!(
+            v.findings.iter().any(|f| f.severity == "critical"),
+            "ổ C còn 4% phải báo nghiêm trọng: {:?}",
+            v.findings
+        );
+    }
+
+    #[test]
+    fn background_read_sends_data_or_error() {
+        let dir = TempDir::new("hw-read");
+        let st = AppState::new(
+            Arc::new(SettingsService::open(dir.0.join("s.json"))),
+            Arc::new(FakeRestorePoints::default()),
+        );
+        // Chế độ an toàn không chặn việc chỉ đọc.
+        st.settings.set_safe_mode(true);
+        let sink = RecordingSink::new();
+        let id = start_read(&st, sink.clone(), Arc::new(FakeReader(Ok(report()))), || 0).unwrap();
+        match sink.wait_done(id).last() {
+            Some(JobEvent::Done {
+                outcome,
+                data: Some(d),
+                ..
+            }) => {
+                assert_eq!(*outcome, "succeeded");
+                assert!(d["text"].as_str().unwrap().contains("CPU"));
+                assert!(d["findings"].is_array());
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let id = start_read(
+            &st,
+            sink.clone(),
+            Arc::new(FakeReader(Err(Error::other("Không chạy được PowerShell")))),
+            || 0,
+        )
+        .unwrap();
+        match sink.wait_done(id).last() {
+            Some(JobEvent::Done {
+                outcome,
+                message,
+                data,
+                ..
+            }) => {
+                assert_eq!(*outcome, "failed");
+                assert_eq!(message, "Không chạy được PowerShell");
+                assert!(data.is_none());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
