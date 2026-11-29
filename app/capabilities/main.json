@@ -12,6 +12,10 @@
     "allow-mo-thu-muc-nhat-ky",
     "allow-xac-nhan-sua",
     "allow-bo-sua",
-    "allow-dung-viec"
+    "allow-dung-viec",
+    "allow-doc-phan-cung",
+    "allow-kiem-tra-defender",
+    "allow-xem-truoc-tat-defender",
+    "allow-xem-truoc-bat-defender"
   ]
 }

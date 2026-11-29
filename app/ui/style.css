@@ -182,3 +182,11 @@ input[type="number"], select {
 .modal-box h2 { margin: 0 0 10px; font-size: 17px; color: var(--navy); }
 .modal-box ul { margin: 6px 0; padding-left: 22px; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+.report { width: 100%; resize: vertical; padding: 6px; border: 1px solid #c9d1db; border-radius: 4px; background: #fbfcfe; }
+table.findings { width: 100%; border-collapse: collapse; }
+table.findings th, table.findings td { padding: 6px 8px; border-bottom: 1px solid #e3e9f2; text-align: left; vertical-align: top; }
+table.findings th { color: var(--muted); font-weight: 600; }
+table.findings tr.sev-critical td:first-child { color: #b91c1c; font-weight: 600; }
+table.findings tr.sev-warning td:first-child { color: #a16207; font-weight: 600; }
+table.findings tr.sev-info td:first-child { color: var(--muted); }
