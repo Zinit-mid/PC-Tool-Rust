@@ -31,6 +31,11 @@ function el(tag, props, ...children) {
   return node;
 }
 
+/** Như replaceChildren nhưng bỏ qua null / false (phần tử không hiện). */
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 function errorText(e) {
   if (typeof e === "string") return e;
   if (e && e.message) return e.message;
@@ -206,8 +211,8 @@ const PAGES = {
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
-  installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", step: "5.4" },
-  uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", step: "5.4" },
+  installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
+  uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", step: "5.5" },
   pdf: { name: "PDF: đọc chữ & Word", desc: "Đọc chữ (OCR) từ ảnh/PDF, chuyển Word ↔ PDF.", step: "5.6" },
   settings: { name: "Cài đặt", desc: "Chạy thử mặc định, Chế độ an toàn, Defender, nhật ký.", render: renderSettings },
@@ -766,6 +771,381 @@ function renderStubborn(container) {
       el("h3", {}, "3. Dọn thùng PC Tool (XÓA THẬT, không hoàn tác)"),
       el("div", { class: "row" }, el("label", { for: "code-empty" }, "Gõ mã XOA THUNG:"), emptyCode, emptyBtn)),
     jobs);
+}
+
+// ---------- Trang Cài nhanh ứng dụng ----------
+
+function renderInstaller(container) {
+  const notes = el("div", {});
+  const jobs = el("div", {});
+  const listBox = el("div", {});
+  const msg = el("div", {});
+  /** Mã các mục đang tick (giữ qua các lần vẽ lại). */
+  const checked = new Set();
+  let view = null;
+  let first = true;
+
+  const installBtn = el("button", { type: "button", class: "primary" }, "Cài các mục đã chọn");
+  const allBtn = el("button", { type: "button" }, "Chọn tất cả");
+  const addBtn = el("button", { type: "button" }, "Thêm ứng dụng...");
+  const exportBtn = el("button", { type: "button" }, "Xuất danh sách");
+  const importBtn = el("button", { type: "button" }, "Nhập danh sách");
+  const restoreBtn = el("button", { type: "button" }, "Hiện lại mục mặc định");
+  const desktopBtn = el("button", { type: "button" }, "Mở thư mục Desktop");
+  const profile = el("select", { id: "inst-profile", "aria-label": "Bộ app" });
+  const applyBtn = el("button", { type: "button" }, "Áp dụng bộ app");
+  const all = [installBtn, allBtn, addBtn, exportBtn, importBtn, restoreBtn, applyBtn];
+  const busy = (b) => {
+    all.forEach((x) => { x.disabled = b; });
+    if (!b && view) {
+      restoreBtn.disabled = view.hiddenCount === 0 || view.readOnly;
+      addBtn.disabled = importBtn.disabled = view.readOnly;
+    }
+  };
+
+  function updateInstallText() {
+    installBtn.textContent = checked.size ? "Cài các mục đã chọn (" + checked.size + ")" : "Cài các mục đã chọn";
+  }
+
+  function show(v) {
+    view = v;
+    const ids = new Set(v.items.map((i) => i.id));
+    if (first) {
+      v.items.filter((i) => i.selected).forEach((i) => checked.add(i.id));
+      first = false;
+    }
+    for (const id of [...checked]) if (!ids.has(id)) checked.delete(id);
+
+    fill(notes,
+      v.readOnly ? el("div", { class: "note warn" }, "Danh sách đang ở chế độ chỉ đọc nên không thêm / xóa được.") : null,
+      ...v.warnings.map((w) => el("div", { class: "note warn" }, w)));
+    if (profile.options.length === 0) {
+      profile.append(el("option", { value: "" }, "Chọn bộ app..."),
+        ...v.profiles.map((p, i) => el("option", { value: i }, p.name)));
+    }
+    restoreBtn.textContent = v.hiddenCount ? "Hiện lại mục mặc định (" + v.hiddenCount + ")" : "Hiện lại mục mặc định";
+
+    const groups = new Map();
+    for (const item of v.items) {
+      if (!groups.has(item.group)) groups.set(item.group, []);
+      groups.get(item.group).push(item);
+    }
+    listBox.replaceChildren(...[...groups].map(([name, items]) => el("div", { class: "card" },
+      el("h3", {}, name),
+      ...items.map((item) => {
+        const box = el("input", { type: "checkbox", id: "app-" + item.id, checked: checked.has(item.id),
+          onChange: (e) => { if (e.target.checked) checked.add(item.id); else checked.delete(item.id); updateInstallText(); } });
+        return el("div", { class: "app-row" },
+          el("label", { for: "app-" + item.id }, box, " ", el("strong", {}, item.name)),
+          el("span", { class: "hint" }, item.kindLabel + ": "),
+          el("span", { class: "mono" }, item.detail),
+          el("button", { type: "button", class: "small", disabled: v.readOnly,
+            onClick: () => removeItem(item) }, item.builtIn ? "Ẩn" : "Xóa"));
+      }))));
+    updateInstallText();
+    busy(false);
+  }
+
+  function say(kind, text) {
+    msg.replaceChildren(el("div", { class: "note " + kind }, text));
+  }
+
+  async function change(fn) {
+    busy(true);
+    msg.replaceChildren();
+    try {
+      const r = await fn();
+      if (r) {
+        show(r.view);
+        say("ok", r.message);
+      }
+    } catch (e) {
+      say("bad", errorText(e));
+    } finally {
+      busy(false);
+    }
+  }
+
+  async function removeItem(item) {
+    const what = item.builtIn ? "ẩn" : "xóa";
+    const sure = await showModal("Xác nhận", [el("p", {}, "Bạn muốn " + what + " \"" + item.name + "\" khỏi danh sách?")],
+      item.builtIn ? "Ẩn" : "Xóa");
+    if (sure) await change(() => invoke("xoa_ung_dung", { ma: item.id }));
+  }
+
+  async function addItem() {
+    const name = el("input", { type: "text", id: "new-name", maxlength: 80, autocomplete: "off" });
+    const kind = el("select", { id: "new-kind" },
+      el("option", { value: "winget" }, "Cài bằng winget"),
+      el("option", { value: "webShortcut" }, "Lối tắt web ra Desktop"),
+      el("option", { value: "downloadPage" }, "Mở trang tải"));
+    const valueLabel = el("label", { for: "new-value" }, "ID winget:");
+    const value = el("input", { type: "text", id: "new-value", maxlength: 2048, autocomplete: "off", spellcheck: "false" });
+    const group = el("input", { type: "text", id: "new-group", maxlength: 40, autocomplete: "off" });
+    kind.addEventListener("change", () => {
+      valueLabel.textContent = kind.value === "winget" ? "ID winget:" : "Link (bắt đầu bằng https):";
+    });
+    const ok = await showModal("Thêm ứng dụng", [
+      el("div", { class: "row" }, el("label", { for: "new-name" }, "Tên:"), name),
+      el("div", { class: "row" }, el("label", { for: "new-kind" }, "Cách cài:"), kind),
+      el("div", { class: "row" }, valueLabel, value),
+      el("div", { class: "row" }, el("label", { for: "new-group" }, "Nhóm (không bắt buộc):"), group),
+      el("p", { class: "hint" }, "ID winget ví dụ: Google.Chrome (tìm tại winget.run hoặc bằng lệnh winget search)."),
+    ], "Lưu");
+    if (!ok) return;
+    await change(async () => {
+      const r = await invoke("them_ung_dung", { muc: { name: name.value, kind: kind.value, value: value.value,
+        group: group.value || null } });
+      for (const i of r.view.items) if (i.name === name.value.trim() && i.selected) checked.add(i.id);
+      return r;
+    });
+  }
+
+  async function exportList() {
+    busy(true);
+    msg.replaceChildren();
+    try {
+      const text = await invoke("xuat_danh_sach");
+      if (text) say("ok", text);
+    } catch (e) {
+      say("bad", errorText(e));
+    } finally {
+      busy(false);
+    }
+  }
+
+  async function importList() {
+    // Hỏi MỘT lần cho mọi mục trùng mã (bấm Esc = giữ mục đang có).
+    const replace = await showModal("Nhập danh sách app", [
+      el("p", {}, "Nếu trong file có app trùng mã với app đang có trong danh sách, bạn muốn làm gì?"),
+    ], "Thay bằng bản trong file", "Giữ mục đang có");
+    await change(() => invoke("nhap_danh_sach", { thay: replace }));
+  }
+
+  installBtn.addEventListener("click", async () => {
+    if (checked.size === 0) {
+      await showMessage("Chưa chọn ứng dụng", "Hãy tick ít nhất một ứng dụng rồi bấm Cài.");
+      return;
+    }
+    await previewAndRun("xem_truoc_cai", { cacMuc: [...checked] }, jobs, busy);
+  });
+  allBtn.addEventListener("click", () => {
+    const every = view && view.items.every((i) => checked.has(i.id));
+    if (every) checked.clear(); else view.items.forEach((i) => checked.add(i.id));
+    show(view);
+  });
+  applyBtn.addEventListener("click", () => {
+    if (profile.value === "" || !view) return;
+    const p = view.profiles[Number(profile.value)];
+    checked.clear();
+    for (const id of p.ids) if (view.items.some((i) => i.id === id)) checked.add(id);
+    show(view);
+    say("ok", "Đã tick sẵn bộ \"" + p.name + "\". Bấm Cài các mục đã chọn để cài.");
+  });
+  addBtn.addEventListener("click", addItem);
+  exportBtn.addEventListener("click", exportList);
+  importBtn.addEventListener("click", importList);
+  restoreBtn.addEventListener("click", () => change(() => invoke("hien_lai_mac_dinh")));
+  desktopBtn.addEventListener("click", () => {
+    invoke("mo_thu_muc_desktop").catch((e) => say("bad", errorText(e)));
+  });
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Cài nhanh ứng dụng"),
+      el("p", {}, "Tick các ứng dụng cần cài rồi bấm Cài. App dùng winget để cài im lặng. Bạn có thể tự thêm " +
+        "ứng dụng khác và mang danh sách sang máy khác bằng Xuất/Nhập."),
+      el("div", { class: "row" }, installBtn, allBtn,
+        el("label", { for: "inst-profile" }, "Bộ app:"), profile, applyBtn),
+      el("div", { class: "row" }, addBtn, exportBtn, importBtn, restoreBtn, desktopBtn),
+      dryRunHint()),
+    notes, msg, jobs, listBox);
+
+  busy(true);
+  invoke("danh_sach_cai_nhanh").then(show).catch((e) => say("bad", errorText(e)));
+}
+
+// ---------- Trang Gỡ ứng dụng ----------
+
+function renderUninstall(container) {
+  const jobs = el("div", {});
+  const info = el("div", {});
+  const tableBox = el("div", {}, el("p", { class: "hint" }, "Bấm \"Tải danh sách\" để bắt đầu."));
+  const extra = el("div", {});
+  let list = null;
+  const ticked = new Set();
+  let selected = null;
+  let activityToken = null;
+  let leftoverToken = null;
+
+  const loadBtn = el("button", { type: "button", class: "primary" }, "Tải danh sách");
+  const search = el("input", { type: "text", id: "un-search", placeholder: "Gõ tên để lọc", autocomplete: "off" });
+  const showAll = el("input", { type: "checkbox", id: "un-all" });
+  const tickAll = el("input", { type: "checkbox", id: "un-tick-all" });
+  const uninstallBtn = el("button", { type: "button" }, "Gỡ các mục đã tick");
+  const activityBtn = el("button", { type: "button" }, "Xem đang chạy");
+  const stopBtn = el("button", { type: "button" }, "Dừng chương trình");
+  const leftoverBtn = el("button", { type: "button" }, "Quét tàn dư");
+  const moveBtn = el("button", { type: "button" }, "Chuyển tàn dư");
+  const selText = el("span", { class: "hint" }, "Chưa chọn dòng nào (bấm vào một dòng).");
+  let running = false;
+
+  const busy = (b) => {
+    running = b;
+    const row = selected !== null && list ? list.rows[selected] : null;
+    const program = row && !row.isStore;
+    loadBtn.disabled = b;
+    uninstallBtn.disabled = b || ticked.size === 0;
+    activityBtn.disabled = b || !program;
+    leftoverBtn.disabled = b || !program;
+    stopBtn.disabled = b || activityToken === null;
+    moveBtn.disabled = b || leftoverToken === null;
+  };
+
+  function shownRows() {
+    const q = search.value.trim().toLocaleLowerCase();
+    return list.rows.filter((r) => (showAll.checked || r.allowed) &&
+      (q === "" || r.name.toLocaleLowerCase().includes(q)));
+  }
+
+  function draw() {
+    if (!list) return;
+    uninstallBtn.textContent = ticked.size ? "Gỡ các mục đã tick (" + ticked.size + ")" : "Gỡ các mục đã tick";
+    const rows = shownRows();
+    tableBox.replaceChildren(el("table", { class: "findings programs" },
+      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Tên"), el("th", {}, "Nhà phát hành"),
+        el("th", {}, "Ngày cài"), el("th", {}, "Dung lượng"), el("th", {}, "Phiên bản"), el("th", {}, "Loại"))),
+      el("tbody", {}, rows.map((r) => {
+        const box = el("input", { type: "checkbox", checked: ticked.has(r.index), disabled: !r.allowed,
+          "aria-label": r.name,
+          onChange: (e) => { if (e.target.checked) ticked.add(r.index); else ticked.delete(r.index); draw(); busy(running); },
+          onClick: (e) => e.stopPropagation() });
+        const cls = [r.allowed ? "" : "blocked", r.index === selected ? "selected" : ""].join(" ").trim();
+        return el("tr", { class: cls || null, title: r.allowed ? (r.warning || null) : r.reason,
+          onClick: () => select(r.index) },
+          el("td", {}, box),
+          el("td", {}, r.name, r.allowed ? null : el("div", { class: "hint" }, r.reason)),
+          el("td", {}, r.publisher), el("td", {}, r.date), el("td", { class: "num" }, r.size),
+          el("td", {}, r.version), el("td", {}, r.kind));
+      }))));
+  }
+
+  function select(index) {
+    selected = index;
+    activityToken = null;
+    leftoverToken = null;
+    extra.replaceChildren();
+    const r = list.rows[index];
+    selText.textContent = "Đang chọn: " + r.name + (r.isStore ? " (ứng dụng Store: chỉ gỡ được)" : "");
+    draw();
+    busy(running);
+  }
+
+  async function load() {
+    busy(true);
+    list = null;
+    ticked.clear();
+    selected = null;
+    activityToken = leftoverToken = null;
+    info.replaceChildren();
+    extra.replaceChildren();
+    jobs.replaceChildren();
+    selText.textContent = "Chưa chọn dòng nào (bấm vào một dòng).";
+    tableBox.replaceChildren();
+    const done = await runRead("tai_ds_go", {}, jobs, "Tải danh sách");
+    if (done && done.data) {
+      jobs.replaceChildren();
+      list = done.data;
+      fill(info,
+        el("p", { class: "hint" }, list.allowedCount + " mục gỡ được, " +
+          (list.rows.length - list.allowedCount) + " mục đã ẩn (hệ thống, thư viện, bản cập nhật...)."),
+        list.warning ? el("div", { class: "note warn" }, list.warning) : null);
+      draw();
+    }
+    busy(false);
+  }
+
+  async function readSelected(cmd, title, show) {
+    busy(true);
+    extra.replaceChildren();
+    const done = await runRead(cmd, { maDs: list.token, dong: selected }, extra, title);
+    if (done && done.data) {
+      extra.replaceChildren();
+      show(done.data);
+    }
+    busy(false);
+  }
+
+  function showActivity(a) {
+    if (a.processes.length === 0 && a.services.length === 0) {
+      extra.append(el("div", { class: "note ok" }, a.name + " không có tiến trình hay dịch vụ nào đang chạy."));
+      return;
+    }
+    activityToken = a.token;
+    extra.append(el("div", { class: "card" }, el("h3", {}, a.name + " đang chạy"),
+      a.processes.length ? el("p", {}, "Tiến trình: " + a.processes.join(", ")) : null,
+      a.services.length ? el("p", {}, "Dịch vụ: " + a.services.join(", ")) : null,
+      el("p", { class: "hint" }, "Bấm \"Dừng chương trình\" để đóng trước khi gỡ.")));
+  }
+
+  function showLeftovers(v) {
+    if (v.folders.length === 0) {
+      extra.append(el("div", { class: "note ok" }, "Không thấy thư mục nào còn sót của " + v.name + "."));
+      return;
+    }
+    leftoverToken = v.token;
+    extra.append(el("div", { class: "card" }, el("h3", {}, "Thư mục còn sót của " + v.name),
+      el("table", { class: "findings" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Thư mục"), el("th", {}, "Số file"), el("th", {}, "Dung lượng"))),
+        el("tbody", {}, v.folders.map((f) => el("tr", {},
+          el("td", { class: "mono" }, f.path), el("td", { class: "num" }, f.files), el("td", { class: "num" }, f.size))))),
+      el("p", { class: "hint" }, "\"Chuyển tàn dư\" chỉ chuyển vào nơi cách ly, không xóa, có file vi-tri-cu.csv để chuyển lại.")));
+  }
+
+  async function act(cmd, args, after) {
+    const done = await previewAndRun(cmd, args, jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") after();
+  }
+
+  loadBtn.addEventListener("click", load);
+  search.addEventListener("input", draw);
+  showAll.addEventListener("change", draw);
+  tickAll.addEventListener("change", () => {
+    if (!list) return;
+    for (const r of shownRows()) {
+      if (tickAll.checked && r.allowed) ticked.add(r.index); else ticked.delete(r.index);
+    }
+    draw();
+    busy(running);
+  });
+  uninstallBtn.addEventListener("click", async () => {
+    const done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: [...ticked] }, jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+      jobs.append(el("p", { class: "hint" }, "Bấm \"Tải danh sách\" để xem lại. Muốn dọn thư mục còn sót: chọn dòng rồi bấm \"Quét tàn dư\"."));
+    }
+  });
+  activityBtn.addEventListener("click", () => readSelected("xem_dang_chay", "Xem đang chạy", showActivity));
+  leftoverBtn.addEventListener("click", () => readSelected("quet_tan_du", "Quét tàn dư", showLeftovers));
+  stopBtn.addEventListener("click", () => act("xem_truoc_dung_chuong_trinh", { maQuet: activityToken },
+    () => { activityToken = null; busy(running); }));
+  moveBtn.addEventListener("click", () => act("xem_truoc_chuyen_tan_du", { maQuet: leftoverToken },
+    () => { leftoverToken = null; busy(running); }));
+  busy(false);
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Gỡ ứng dụng"),
+      el("p", {}, "Tick ô vuông bên cạnh tên rồi bấm \"Gỡ các mục đã tick\". Mỗi chương trình sẽ mở trình gỡ riêng " +
+        "của nó, bạn xác nhận trong cửa sổ đó. Danh sách chỉ hiện chương trình gỡ được (đã ẩn thành phần hệ thống, " +
+        "VC++, .NET, bản cập nhật...). Gỡ xong có thể quét và chuyển thư mục còn sót (không xóa hẳn)."),
+      el("div", { class: "row" }, loadBtn, search,
+        el("label", { for: "un-all" }, showAll, " Hiện cả mục không gỡ được"),
+        el("label", { for: "un-tick-all" }, tickAll, " Chọn hết")),
+      el("div", { class: "row" }, uninstallBtn),
+      el("div", { class: "row" }, selText),
+      el("div", { class: "row" }, activityBtn, stopBtn, leftoverBtn, moveBtn),
+      dryRunHint()),
+    jobs, info, extra, tableBox);
 }
 
 async function toggleSafeMode(on) {

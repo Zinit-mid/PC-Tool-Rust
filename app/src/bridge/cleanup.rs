@@ -4,84 +4,30 @@
 //! dọn rác đã chọn), không gửi danh sách file, nên không thể nhờ giao diện xóa/chuyển file khác.
 //! Mọi thao tác thay đổi máy là `Fix` của lõi, chỉ chạy qua hộp xác nhận + FixExecutor.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use pctool_core::cleanup::{
     self, CleanupFix, CleanupItem, DuplicateGroup, DuplicateMoveFix, MoveItem, OrganizeFix,
     RecycleBin, ScanSize, duplicates, folder_guard, junk, organize, stubborn,
 };
-use pctool_core::framework::{CancelToken, Error, Fix, FixOutcome, FixResult, logger};
+use pctool_core::framework::{CancelToken, Error, Fix};
 use serde::Serialize;
 
+use super::AppState;
+use super::batch::BatchFix;
 use super::findings::read_output;
 use super::fixes::{self, FixPreview};
 use super::jobs::{EventSink, JobKind};
-use super::{AppState, lock};
+use super::scans::{SCAN_EXPIRED, ScanData, ScannedItems};
 
-/// Giữ tối đa bấy nhiêu kết quả quét; quá thì bỏ cái cũ nhất.
-pub const MAX_SCANS: usize = 10;
 /// Giao diện hiện tối đa bấy nhiêu dòng (dữ liệu đầy đủ vẫn nằm trong Rust).
 pub const MAX_ROWS_SHOWN: usize = 300;
 /// Giới hạn dữ liệu nhận từ giao diện.
 pub const MAX_IDS: usize = 50;
 pub const MAX_TEXT: usize = 1024;
-
-pub const SCAN_EXPIRED: &str = "Kết quả quét đã cũ hoặc không còn. Hãy bấm quét lại.";
-
-/// Kết quả quét đang giữ.
-#[derive(Clone)]
-pub enum ScanData {
-    Junk(ScannedItems),
-    Duplicates {
-        root: String,
-        groups: Vec<DuplicateGroup>,
-    },
-    Organize {
-        root: String,
-        plan: Vec<MoveItem>,
-    },
-}
-
-#[derive(Default)]
-pub struct ScanStore {
-    next: AtomicU64,
-    map: Mutex<BTreeMap<u64, ScanData>>,
-}
-
-impl ScanStore {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Lấy mã quét mới (trước khi chạy việc quét).
-    pub fn reserve(&self) -> u64 {
-        self.next.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    pub fn put(&self, token: u64, data: ScanData) {
-        let mut map = lock(&self.map);
-        map.insert(token, data);
-        while map.len() > MAX_SCANS {
-            map.pop_first();
-        }
-    }
-
-    pub fn get(&self, token: u64) -> Option<ScanData> {
-        lock(&self.map).get(&token).cloned()
-    }
-
-    pub fn len(&self) -> usize {
-        lock(&self.map).len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
 
 fn check_text(s: &str, what: &str) -> Result<(), String> {
     if s.len() > MAX_TEXT {
@@ -114,9 +60,6 @@ pub struct JunkScanView {
     pub rows: Vec<JunkRow>,
     pub total_text: String,
 }
-
-/// Mỗi mục rác kèm dung lượng lúc quét.
-type ScannedItems = Vec<(CleanupItem, ScanSize)>;
 
 fn scan_junk(
     items: &[CleanupItem],
@@ -181,87 +124,6 @@ pub fn start_junk_scan(
         })
 }
 
-/// Nhiều mục dọn rác chạy thành MỘT việc: lần lượt từng mục, Dừng được giữa các mục.
-pub struct JunkBatchFix {
-    title: String,
-    items: Vec<CleanupFix>,
-}
-
-impl JunkBatchFix {
-    pub fn new(items: Vec<CleanupFix>) -> Self {
-        Self {
-            title: format!("Dọn rác: {} mục", items.len()),
-            items,
-        }
-    }
-}
-
-impl Fix for JunkBatchFix {
-    fn title(&self) -> &str {
-        &self.title
-    }
-
-    fn actions(&self) -> Vec<String> {
-        self.items
-            .iter()
-            .flat_map(|f| {
-                let name = f.item().name.clone();
-                f.actions().into_iter().map(move |a| format!("{name}: {a}"))
-            })
-            .collect()
-    }
-
-    fn requires_restore_point(&self) -> bool {
-        self.items.iter().any(|f| f.requires_restore_point())
-    }
-
-    fn is_undoable(&self) -> bool {
-        self.items.iter().all(|f| f.is_undoable())
-    }
-
-    fn execute(
-        &self,
-        progress: &mut dyn FnMut(&str),
-        cancel: &CancelToken,
-    ) -> Result<FixResult, Error> {
-        let n = self.items.len();
-        let mut done = Vec::new();
-        let mut failed = Vec::new();
-        for (i, f) in self.items.iter().enumerate() {
-            cancel.check()?;
-            let name = &f.item().name;
-            progress(&format!(
-                "Đang dọn mục {}/{n}: {name} ({}%)",
-                i + 1,
-                i * 100 / n.max(1)
-            ));
-            let r = f.execute(progress, cancel)?;
-            let line = format!("{name}: {}", r.message);
-            logger::info(&format!("Dọn rác, xong mục {}/{n}: {line}", i + 1));
-            if r.outcome == FixOutcome::Succeeded {
-                progress(&format!("Xong mục {}/{n}: {line}", i + 1));
-                done.push(line);
-            } else {
-                failed.push(line);
-            }
-        }
-        let mut msg = format!("Đã dọn {} mục. {}", done.len(), done.join("; "));
-        if !failed.is_empty() {
-            msg.push_str(&format!(" Không dọn được: {}", failed.join("; ")));
-            return Ok(FixResult::failed(msg));
-        }
-        Ok(FixResult::succeeded(msg))
-    }
-
-    fn verify(&self, cancel: &CancelToken) -> Result<bool, Error> {
-        let mut all = true;
-        for f in &self.items {
-            all &= f.verify(cancel)?;
-        }
-        Ok(all)
-    }
-}
-
 /// Nút "Dọn": giao diện gửi mã quét và mã các mục đã chọn.
 pub fn preview_junk_clean(
     state: &AppState,
@@ -292,7 +154,15 @@ pub fn preview_junk_clean(
     if fixes.is_empty() {
         return Err("Các mục đã chọn không có gì để dọn.".into());
     }
-    Ok(fixes::preview(state, Box::new(JunkBatchFix::new(fixes))))
+    let title = format!("Dọn rác: {} mục", fixes.len());
+    let items = fixes
+        .into_iter()
+        .map(|f| (f.item().name.clone(), Box::new(f) as Box<dyn Fix>))
+        .collect();
+    Ok(fixes::preview(
+        state,
+        Box::new(BatchFix::new(title, "dọn", items)),
+    ))
 }
 
 // ---------------------------------------------------------------- File trùng
@@ -475,10 +345,11 @@ pub fn preview_built<F: Fix + 'static>(
 mod tests {
     use super::*;
     use crate::bridge::JobEvent;
+    use crate::bridge::scans::{MAX_SCANS, ScanStore};
     use crate::bridge::test_support::{FakeRestorePoints, RecordingSink, TempDir};
     use pctool_core::cleanup::JunkKind;
     use pctool_core::framework::SettingsService;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Default)]
     struct FakeBin {
@@ -640,7 +511,14 @@ mod tests {
             .take(1)
             .map(|i| CleanupFix::new(i, ScanSize { bytes: 1, files: 1 }, bin.clone()))
             .collect();
-        let batch = JunkBatchFix::new(fixes);
+        let batch = BatchFix::new(
+            "Dọn rác".into(),
+            "dọn",
+            fixes
+                .into_iter()
+                .map(|f| (f.item().name.clone(), Box::new(f) as Box<dyn Fix>))
+                .collect(),
+        );
         let cancel = CancelToken::new();
         cancel.cancel();
         assert_eq!(

@@ -35,12 +35,24 @@ impl LogBuffer {
 pub fn open_log_dir() -> Result<(), String> {
     let dir = pctool_core::framework::paths::log_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục nhật ký: {e}"))?;
+    open_in_explorer(&dir)
+}
+
+/// Mở Desktop của bạn bằng Explorer (nút "Mở thư mục Desktop" ở màn Cài nhanh).
+pub fn open_desktop() -> Result<(), String> {
+    let dir = pctool_core::framework::paths::user_desktop()
+        .ok_or_else(|| "Không tìm thấy thư mục Desktop của bạn.".to_string())?;
+    open_in_explorer(&dir)
+}
+
+/// Chỉ dùng cho thư mục cố định của app / Windows, không nhận đường dẫn từ giao diện.
+fn open_in_explorer(dir: &std::path::Path) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("Chỉ mở được thư mục trên Windows.".to_string());
     }
     let explorer = pctool_core::system::process::windows_path("explorer.exe");
     std::process::Command::new(explorer)
-        .arg(&dir)
+        .arg(dir)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Không mở được Explorer: {e}"))

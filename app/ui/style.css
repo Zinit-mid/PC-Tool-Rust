@@ -198,3 +198,15 @@ table.findings tr.sev-info td:first-child { color: var(--muted); }
 .tabs .tab { border-radius: 5px 5px 0 0; border-bottom: none; background: transparent; }
 .tabs .tab.active { background: #fff; border-color: var(--card-border); font-weight: 600; }
 table.findings .num { text-align: right; white-space: nowrap; }
+
+/* Cài nhanh: một dòng mỗi ứng dụng. */
+.app-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; border-bottom: 1px solid #eef2f8; }
+.app-row label { min-width: 220px; }
+.app-row .mono { flex: 1; min-width: 0; color: var(--muted); }
+button.small { min-height: 24px; padding: 2px 8px; font-size: 12px; }
+/* Gỡ ứng dụng: dòng đang chọn, dòng không gỡ được. */
+table.programs tbody tr { cursor: pointer; }
+table.programs tbody tr:hover { background: #f3f7fd; }
+table.programs tr.selected { background: #dbe8fd; }
+table.programs tr.blocked td { color: var(--muted); }
+input[type="text"]#un-search { min-width: 220px; }

@@ -13,7 +13,11 @@ use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::bridge::installer::{
+    self, CatalogView, ChangeView, InstallerServices, NewApp, RealInstaller,
+};
 use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
+use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
 use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log,
 };
@@ -31,6 +35,8 @@ struct Services {
     hardware: Arc<dyn HardwareReader>,
     defender: Arc<dyn DefenderControl>,
     recycle_bin: Arc<dyn RecycleBin>,
+    installer: Arc<dyn InstallerServices>,
+    uninstall: Arc<dyn UninstallServices>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -276,6 +282,156 @@ fn xem_truoc_don_thung(state: State<'_, AppState>, ma: String) -> Result<FixPrev
     cleanup::preview_built(&state, "", &ma, |_, code| EmptyTrashFix::new(code))
 }
 
+// ---------------------------------------------------------------- Cài nhanh
+
+#[tauri::command]
+fn danh_sach_cai_nhanh(services: State<'_, Services>) -> CatalogView {
+    installer::view(services.installer.as_ref())
+}
+
+/// Nút "Cài các mục đã chọn": chỉ nhận mã mục.
+#[tauri::command]
+fn xem_truoc_cai(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    cac_muc: Vec<String>,
+) -> Result<FixPreview, String> {
+    installer::preview_install(&state, services.installer.as_ref(), &cac_muc)
+}
+
+#[tauri::command]
+fn them_ung_dung(services: State<'_, Services>, muc: NewApp) -> Result<ChangeView, String> {
+    installer::add_app(services.installer.as_ref(), muc)
+}
+
+#[tauri::command]
+fn xoa_ung_dung(services: State<'_, Services>, ma: String) -> Result<ChangeView, String> {
+    installer::remove_app(services.installer.as_ref(), &ma)
+}
+
+#[tauri::command]
+fn hien_lai_mac_dinh(services: State<'_, Services>) -> Result<ChangeView, String> {
+    installer::restore_defaults(services.installer.as_ref())
+}
+
+/// Nút "Xuất danh sách": hộp Lưu file của Windows, rồi ghi. `None` nếu bấm Hủy.
+#[tauri::command]
+async fn xuat_danh_sach(
+    app: AppHandle,
+    services: State<'_, Services>,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Xuất danh sách app")
+        .add_filter("Danh sách app", &["json"])
+        .set_file_name("pctool-apps-export.json")
+        .blocking_save_file();
+    let Some(path) = path_text(picked)? else {
+        return Ok(None);
+    };
+    installer::export_to(services.installer.as_ref(), &path, unix_now().max(0) as u64).map(Some)
+}
+
+/// Nút "Nhập danh sách": hộp Mở file, rồi nhập. `thay`: mục trùng mã thì thay (đã hỏi một lần).
+#[tauri::command]
+async fn nhap_danh_sach(
+    app: AppHandle,
+    services: State<'_, Services>,
+    thay: bool,
+) -> Result<Option<ChangeView>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Nhập danh sách app")
+        .add_filter("Danh sách app", &["json"])
+        .blocking_pick_file();
+    let Some(path) = path_text(picked)? else {
+        return Ok(None);
+    };
+    installer::import_from(services.installer.as_ref(), &path, thay).map(Some)
+}
+
+#[tauri::command]
+fn mo_thu_muc_desktop() -> Result<(), String> {
+    log::open_desktop()
+}
+
+// ---------------------------------------------------------------- Gỡ ứng dụng
+
+/// Nút "Tải danh sách" (chỉ đọc).
+#[tauri::command]
+fn tai_ds_go(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    uninstall::start_load(&state, sink(&app), Arc::clone(&services.uninstall))
+}
+
+/// Nút "Gỡ các mục đã tick": mã danh sách + số dòng.
+#[tauri::command]
+fn xem_truoc_go(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_ds: u64,
+    cac_dong: Vec<usize>,
+) -> Result<FixPreview, String> {
+    uninstall::preview_uninstall(&state, services.uninstall.as_ref(), ma_ds, &cac_dong)
+}
+
+#[tauri::command]
+fn xem_dang_chay(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_ds: u64,
+    dong: usize,
+) -> Result<u64, String> {
+    uninstall::start_activity(
+        &state,
+        sink(&app),
+        Arc::clone(&services.uninstall),
+        ma_ds,
+        dong,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_dung_chuong_trinh(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+) -> Result<FixPreview, String> {
+    uninstall::preview_stop(&state, services.uninstall.as_ref(), ma_quet)
+}
+
+#[tauri::command]
+fn quet_tan_du(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_ds: u64,
+    dong: usize,
+) -> Result<u64, String> {
+    uninstall::start_leftovers(
+        &state,
+        sink(&app),
+        Arc::clone(&services.uninstall),
+        ma_ds,
+        dong,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_chuyen_tan_du(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+) -> Result<FixPreview, String> {
+    uninstall::preview_move_leftovers(&state, services.uninstall.as_ref(), ma_quet)
+}
+
 pub fn run() {
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
@@ -289,6 +445,8 @@ pub fn run() {
             hardware: Arc::new(WmiHardwareReader::new()),
             defender: Arc::new(DefenderService::new()),
             recycle_bin: Arc::new(WindowsRecycleBin),
+            installer: Arc::new(RealInstaller::new()),
+            uninstall: Arc::new(RealUninstall),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -334,6 +492,20 @@ pub fn run() {
             xem_truoc_cap_quyen,
             xem_truoc_chuyen_vao_thung,
             xem_truoc_don_thung,
+            danh_sach_cai_nhanh,
+            xem_truoc_cai,
+            them_ung_dung,
+            xoa_ung_dung,
+            hien_lai_mac_dinh,
+            xuat_danh_sach,
+            nhap_danh_sach,
+            mo_thu_muc_desktop,
+            tai_ds_go,
+            xem_truoc_go,
+            xem_dang_chay,
+            xem_truoc_dung_chuong_trinh,
+            quet_tan_du,
+            xem_truoc_chuyen_tan_du,
         ])
         .run(tauri::generate_context!());
 
