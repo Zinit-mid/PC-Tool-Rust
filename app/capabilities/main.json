@@ -28,6 +28,20 @@
     "allow-ma-chuyen-vao-thung",
     "allow-xem-truoc-cap-quyen",
     "allow-xem-truoc-chuyen-vao-thung",
-    "allow-xem-truoc-don-thung"
+    "allow-xem-truoc-don-thung",
+    "allow-danh-sach-cai-nhanh",
+    "allow-xem-truoc-cai",
+    "allow-them-ung-dung",
+    "allow-xoa-ung-dung",
+    "allow-hien-lai-mac-dinh",
+    "allow-xuat-danh-sach",
+    "allow-nhap-danh-sach",
+    "allow-mo-thu-muc-desktop",
+    "allow-tai-ds-go",
+    "allow-xem-truoc-go",
+    "allow-xem-dang-chay",
+    "allow-xem-truoc-dung-chuong-trinh",
+    "allow-quet-tan-du",
+    "allow-xem-truoc-chuyen-tan-du"
   ]
 }
