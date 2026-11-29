@@ -6,17 +6,22 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use pctool_core::framework::Fix;
+use pctool_core::installer::icons::load_icons;
 use pctool_core::installer::{
     AppCatalog, AppEntry, AppKind, CatalogOpResult, CatalogState, ImportError, InstallAppFix,
     PROFILES, entry::make_id,
 };
+use pctool_core::system::ScriptRunner;
 use serde::{Deserialize, Serialize};
 
 use super::AppState;
 use super::batch::BatchFix;
+use super::findings::read_output;
 use super::fixes::{self, FixPreview};
+use super::jobs::{EventSink, JobKind};
 
 /// Cài tối đa bấy nhiêu mục một lần (bằng giới hạn file nhập).
 pub const MAX_INSTALL: usize = 500;
@@ -149,6 +154,33 @@ fn state_view(s: CatalogState) -> CatalogView {
 /// Mở màn hình: mục mặc định + gợi ý + mục bạn tự thêm.
 pub fn view(svc: &dyn InstallerServices) -> CatalogView {
     state_view(svc.catalog().load_all())
+}
+
+/// Đọc nền icon gốc của các app ĐÃ CÀI (chỉ đọc Registry + file icon). Lối tắt web thì bỏ qua.
+/// Kết quả: danh sách `AppIcon` (mã mục, tên chương trình trên máy, ảnh PNG nếu lấy được).
+pub fn start_icons(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    svc: &dyn InstallerServices,
+    scripts: Arc<dyn ScriptRunner>,
+) -> Result<u64, String> {
+    let apps: Vec<(String, String)> = svc
+        .catalog()
+        .load_all()
+        .items
+        .into_iter()
+        .filter(|e| e.kind != AppKind::WebShortcut)
+        .map(|e| (e.id, e.name))
+        .collect();
+    state
+        .jobs
+        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+            progress("Đang tìm icon của các app đã cài...");
+            read_output(
+                load_icons(scripts.as_ref(), &apps, cancel),
+                "Đã đọc icon các app đã cài.",
+            )
+        })
 }
 
 fn changed(svc: &dyn InstallerServices, r: CatalogOpResult) -> Result<ChangeView, String> {
@@ -353,6 +385,47 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn icons_run_in_background_and_skip_web_shortcuts() {
+        use pctool_core::framework::{CancelToken, Error};
+        use pctool_core::system::PowerShellOutput;
+        let dir = TempDir::new("inst-icons");
+        let st = state(&dir);
+        st.settings.set_safe_mode(true); // chỉ đọc: Chế độ an toàn không chặn
+        let svc = FakeInstaller::new(&dir);
+        let run = |script: &str, _c: &CancelToken| -> Result<PowerShellOutput, Error> {
+            let output = if script.contains("Uninstall") {
+                r#"[{"hive":"HKLM","key":"c","name":"Google Chrome","icon":""},
+                    {"hive":"HKLM","key":"f","name":"Facebook","icon":""}]"#
+            } else {
+                "[]"
+            };
+            Ok(PowerShellOutput {
+                exit_code: 0,
+                output: output.into(),
+                error: String::new(),
+                timed_out: false,
+            })
+        };
+        let sink = RecordingSink::new();
+        let id = start_icons(&st, sink.clone(), &svc, Arc::new(run)).unwrap();
+        match sink.wait_done(id).last() {
+            Some(JobEvent::Done {
+                outcome,
+                data: Some(d),
+                ..
+            }) => {
+                assert_eq!(*outcome, "succeeded");
+                let list = d.as_array().unwrap();
+                assert_eq!(list.len(), 1, "{d}");
+                assert_eq!(list[0]["id"], "chrome");
+                assert_eq!(list[0]["installedAs"], "Google Chrome");
+                assert!(list[0]["icon"].is_null());
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

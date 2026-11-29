@@ -144,6 +144,70 @@ pub fn convert_script(dir: Direction, paths: &ScriptPaths<'_>) -> String {
         .replace("@@PW@@", DUMMY_PASSWORD)
 }
 
+/// Tạo tài liệu MỚI trong Word từ một file chữ UTF-8 rồi lưu thành .docx / .pdf
+/// (nút "Lưu thành Word / PDF" ở thẻ Đọc chữ). Cùng cách đánh dấu / đóng Word như đoạn chuyển.
+const TEXT_TEMPLATE: &str = r#"
+$ErrorActionPreference = 'Stop'
+function D([string]$b) { [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($b)) }
+$txt = D '@@TXT@@'
+$out = D '@@OUT@@'
+$mark = D '@@MARK@@'
+$fmt = @@FMT@@
+$utf8 = New-Object Text.UTF8Encoding $false
+@@FIND@@
+$since = [DateTime]::UtcNow.AddSeconds(-2).Ticks
+$before = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+[IO.File]::WriteAllText($mark, ('BEFORE|' + $since + '|' + ($before -join ',') + "`n"), $utf8)
+$w = $null; $d = $null; $own = $null; $code = 0
+$oldAlerts = $null; $oldSec = $null
+try {
+  $w = New-Object -ComObject Word.Application
+  $own = Find-PcToolWord $before $since
+  if ($own) {
+    [IO.File]::AppendAllText($mark, ('OWN|' + $own.Id + '|' + $own.StartTime.ToUniversalTime().Ticks + "`n"), $utf8)
+    $w.Visible = $false
+  } else {
+    [IO.File]::AppendAllText($mark, "SHARED`n", $utf8)
+    $oldAlerts = $w.DisplayAlerts
+    $oldSec = $w.AutomationSecurity
+  }
+  $w.DisplayAlerts = 0
+  $w.AutomationSecurity = 3
+  $t = [IO.File]::ReadAllText($txt, $utf8)
+  $t = $t.Replace("`r`n", "`r").Replace("`n", "`r")
+  $d = $w.Documents.Add()
+  $d.Content.Text = $t
+  $d.SaveAs([ref]$out, [ref]$fmt)
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+  $code = 1
+} finally {
+  if ($d) { try { $d.Close([ref]0) } catch { } }
+  if ($w) {
+    if ($own) {
+      try { $w.Quit([ref]0) } catch { }
+    } else {
+      try { if ($oldAlerts -ne $null) { $w.DisplayAlerts = $oldAlerts } } catch { }
+      try { if ($oldSec -ne $null) { $w.AutomationSecurity = $oldSec } } catch { }
+    }
+    try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($w) } catch { }
+  }
+}
+if ($own) { 'PCTOOL_WORD=OWN' } elseif ($w) { 'PCTOOL_WORD=SHARED' }
+exit $code
+"#;
+
+/// Đoạn lệnh lưu chữ (file UTF-8 `text`) thành tài liệu `output` (mã định dạng Word `format`:
+/// 16 = .docx, 17 = .pdf). Đường dẫn đưa vào dạng Base64.
+pub fn text_script(text: &Path, output: &Path, marker: &Path, format: u32) -> String {
+    TEXT_TEMPLATE
+        .replace("@@FIND@@", FIND_OWN_WORD_FN)
+        .replace("@@TXT@@", &b64(text))
+        .replace("@@OUT@@", &b64(output))
+        .replace("@@MARK@@", &b64(marker))
+        .replace("@@FMT@@", &format.to_string())
+}
+
 /// Word nào là của PC Tool, đọc từ file đánh dấu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WordOwner {

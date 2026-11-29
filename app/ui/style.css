@@ -203,6 +203,12 @@ table.findings .num { text-align: right; white-space: nowrap; }
 .app-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; border-bottom: 1px solid #eef2f8; }
 .app-row label { min-width: 220px; }
 .app-row .mono { flex: 1; min-width: 0; color: var(--muted); }
+.app-row label { display: inline-flex; align-items: center; gap: 6px; }
+.app-icon { width: 24px; height: 24px; flex: none; }
+.app-letter { width: 24px; height: 24px; flex: none; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; }
+.app-tag { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #eef2f8; color: var(--muted); }
+.app-tag.ok { background: #e3f5e8; color: #1d6b35; }
 button.small { min-height: 24px; padding: 2px 8px; font-size: 12px; }
 /* Gỡ ứng dụng: dòng đang chọn, dòng không gỡ được. */
 table.programs tbody tr { cursor: pointer; }
