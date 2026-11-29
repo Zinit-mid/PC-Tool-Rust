@@ -50,8 +50,12 @@ body {
   border-bottom: 1px solid var(--navy);
 }
 .brand { font-size: 20px; font-weight: 700; }
-.switch { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.spacer { flex: 1; }
+.ticker { flex: 1; min-width: 160px; overflow: hidden; white-space: nowrap; }
+.ticker-track { display: inline-block; }
+.ticker-track.running { animation: ticker-run 60s linear infinite; }
+.ticker:hover .ticker-track { animation-play-state: paused; }
+.ticker-track span { display: inline-block; white-space: pre; }
+@keyframes ticker-run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .top-status { color: #dcebff; }
 
 .back-bar {
@@ -204,6 +208,7 @@ table.findings .num { text-align: right; white-space: nowrap; }
 .app-row label { min-width: 220px; }
 .app-row .mono { flex: 1; min-width: 0; color: var(--muted); }
 .app-row label { display: inline-flex; align-items: center; gap: 6px; }
+.un-name { display: flex; align-items: center; gap: 8px; }
 .app-icon { width: 24px; height: 24px; flex: none; }
 .app-letter { width: 24px; height: 24px; flex: none; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 600;
   display: inline-flex; align-items: center; justify-content: center; }

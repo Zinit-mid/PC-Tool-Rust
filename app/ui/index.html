@@ -8,15 +8,14 @@
 </head>
 <body>
   <div id="safe-banner" class="safe-banner" hidden>
-    Chế độ an toàn đang BẬT: mọi thao tác thay đổi máy đều bị khóa. Bạn vẫn quét và xem thông số được.
+    Chế độ an toàn đang BẬT: mọi thao tác thay đổi máy đều bị khóa (tắt ở trang Cài đặt). Bạn vẫn quét và xem thông số được.
   </div>
 
   <div id="update-banner" class="update-banner" hidden></div>
 
   <header class="top">
     <span class="brand">ToolPC</span>
-    <label class="switch"><input type="checkbox" id="safe-mode"> Chế độ an toàn (chỉ xem, không sửa)</label>
-    <span class="spacer"></span>
+    <div class="ticker" title="Cấu hình máy (rê chuột vào để dừng)"><div id="spec-track" class="ticker-track"></div></div>
     <span id="top-status" class="top-status"></span>
   </header>
 

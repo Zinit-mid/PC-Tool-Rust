@@ -173,6 +173,12 @@ fn xem_truoc_tat_defender(
     defender::preview_disable(&state, Arc::clone(&services.defender), phut)
 }
 
+/// Nút "Mở cài đặt Tamper Protection": chỉ MỞ trang của Windows Security để người dùng tự gạt.
+#[tauri::command]
+fn mo_cai_dat_tamper() -> Result<(), String> {
+    defender::open_tamper_settings()
+}
+
 #[tauri::command]
 fn xem_truoc_bat_defender(state: State<'_, AppState>, services: State<'_, Services>) -> FixPreview {
     defender::preview_enable(&state, Arc::clone(&services.defender))
@@ -410,6 +416,17 @@ fn tai_ds_go(
     services: State<'_, Services>,
 ) -> Result<u64, String> {
     uninstall::start_load(&state, sink(&app), Arc::clone(&services.uninstall))
+}
+
+/// Đọc nền icon gốc cho danh sách gỡ (chỉ đọc).
+#[tauri::command]
+fn doc_icon_ds_go(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_ds: u64,
+) -> Result<u64, String> {
+    uninstall::start_icons(&state, sink(&app), Arc::clone(&services.uninstall), ma_ds)
 }
 
 /// Nút "Gỡ các mục đã tick": mã danh sách + số dòng.
@@ -1063,6 +1080,7 @@ pub fn run() {
             kiem_tra_defender,
             xem_truoc_tat_defender,
             xem_truoc_bat_defender,
+            mo_cai_dat_tamper,
             quet_rac,
             xem_truoc_don_rac,
             chon_thu_muc,
@@ -1086,6 +1104,7 @@ pub fn run() {
             nhap_danh_sach,
             mo_thu_muc_desktop,
             tai_ds_go,
+            doc_icon_ds_go,
             xem_truoc_go,
             xem_dang_chay,
             xem_truoc_dung_chuong_trinh,

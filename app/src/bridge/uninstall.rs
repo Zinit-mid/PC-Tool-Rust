@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pctool_core::framework::{CancelToken, Error, Fix};
+use pctool_core::installer::icons::load_images;
 use pctool_core::system::{PowerShellRunner, ScriptRunner};
 use pctool_core::uninstall::{
     AppActivity, AppActivityScanner, InstallPathGuard, InstalledProgram, LeftoverFolder,
-    LeftoverMoveFix, LeftoverRoots, LeftoverScanner, ProgramDates, ProgramList, StopAppFix,
-    StoreApp, StoreAppFix, StoreAppPolicy, UninstallFix, UninstallPolicy, UninstallVerdict,
-    scan_installed_programs, scan_store_apps,
+    LeftoverMoveFix, LeftoverRoots, LeftoverScanner, ProgramDates, ProgramIcon, ProgramList,
+    StopAppFix, StoreApp, StoreAppFix, StoreAppPolicy, UninstallFix, UninstallPolicy,
+    UninstallVerdict, scan_installed_programs, scan_store_apps,
 };
 use serde::Serialize;
 
@@ -35,6 +36,11 @@ pub enum ProgramEntry {
 }
 
 impl ProgramEntry {
+    #[cfg(test)]
+    fn is_store(&self) -> bool {
+        matches!(self, ProgramEntry::Store(_))
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::Program(p) => &p.name,
@@ -211,6 +217,65 @@ pub fn start_load(
                 }
             });
             read_output(result, "Đã tải danh sách.")
+        })
+}
+
+/// Icon gốc của một dòng trong danh sách gỡ.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RowIcon {
+    pub index: usize,
+    /// `data:image/png;base64,...`
+    pub icon: String,
+}
+
+/// Dòng nào của danh sách có file icon (chỉ chương trình thường, không phải ứng dụng Store).
+fn icon_paths(
+    entries: &[ProgramEntry],
+    file_exists: &dyn Fn(&str) -> bool,
+) -> Vec<(usize, String)> {
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e {
+            ProgramEntry::Program(p) => {
+                ProgramIcon::path_from(&p.display_icon, &p.uninstall_string, file_exists)
+                    .map(|path| (i, path))
+            }
+            ProgramEntry::Store(_) => None,
+        })
+        .collect()
+}
+
+/// Đọc nền icon gốc cho danh sách đã tải (chỉ đọc file icon của chương trình). Dòng nào không
+/// có icon thì không nằm trong kết quả; giao diện hiện ô chữ cái.
+pub fn start_icons(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    svc: Arc<dyn UninstallServices>,
+    token: u64,
+) -> Result<u64, String> {
+    let entries = list(state, token)?;
+    state
+        .jobs
+        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+            progress("Đang lấy icon của các chương trình...");
+            let wanted = icon_paths(&entries, &|p| std::path::Path::new(p).is_file());
+            let mut paths: Vec<String> = wanted.iter().map(|w| w.1.clone()).collect();
+            paths.sort();
+            paths.dedup();
+            let result = load_images(svc.scripts().as_ref(), &paths, cancel).map(|images| {
+                wanted
+                    .into_iter()
+                    .filter_map(|(index, path)| {
+                        images.get(&path).map(|icon| RowIcon {
+                            index,
+                            icon: icon.clone(),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            read_output(result, "Đã lấy icon.")
         })
 }
 
@@ -480,7 +545,9 @@ mod tests {
             let programs = Arc::clone(&self.programs);
             let store_ok = self.store_ok;
             Arc::new(move |script: &str, _c: &CancelToken| {
-                if script.contains("Get-AppxPackage") {
+                if script.contains("ExtractAssociatedIcon") {
+                    ok(r#"["iVBORw0KGgoAAAAA"]"#)
+                } else if script.contains("Get-AppxPackage") {
                     if store_ok {
                         ok(STORE)
                     } else {
@@ -554,6 +621,45 @@ mod tests {
             .unwrap()["index"]
             .as_u64()
             .unwrap() as usize
+    }
+
+    #[test]
+    fn icon_paths_skip_store_apps_and_missing_files() {
+        let dir = TempDir::new("un-icons");
+        let svc = Arc::new(FakeUninstall::new(vec![]));
+        let st = state(&dir);
+        let list = load(&st, &svc);
+        let token = list["token"].as_u64().unwrap();
+        let entries = super::list(&st, token).unwrap();
+        let cool = index_of(&list, "Cool App");
+
+        let found = icon_paths(&entries, &|_| true);
+        assert!(
+            found
+                .iter()
+                .any(|(i, p)| *i == cool && p.ends_with("unins.exe")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().all(|(i, _)| !entries[*i].is_store()),
+            "{found:?}"
+        );
+        assert!(icon_paths(&entries, &|_| false).is_empty());
+    }
+
+    #[test]
+    fn icons_job_runs_and_old_token_is_refused() {
+        let dir = TempDir::new("un-icons-job");
+        let svc = Arc::new(FakeUninstall::new(vec![]));
+        let st = state(&dir);
+        let token = load(&st, &svc)["token"].as_u64().unwrap();
+        let sink = RecordingSink::new();
+        let id = start_icons(&st, sink.clone(), svc.clone(), token).unwrap();
+        let (o, m, d) = last(&sink, id);
+        assert_eq!(o, "succeeded", "{m}");
+        // Trên máy test không có file icon thật: danh sách rỗng, không lỗi.
+        assert!(d.unwrap().as_array().unwrap().is_empty());
+        assert!(start_icons(&st, sink, svc, token + 99).is_err());
     }
 
     #[test]
