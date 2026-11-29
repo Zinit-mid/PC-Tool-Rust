@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use pctool_core::framework::local_time;
 use pctool_core::printer::{
-    self, COMMON_ERRORS, ClearQueueFix, CommonError, PrinterReport, PrinterSettingFix,
-    RestartSpoolerFix,
+    self, BackupRecord, BackupStore, COMMON_ERRORS, ChangeDriverFix, ClearQueueFix, CommonError,
+    InstallInfFix, PrinterReport, PrinterRow, PrinterSettingFix, ReinstallFix, RemovePrinterFix,
+    RestartSpoolerFix, VENDORS, Vendor,
 };
-use pctool_core::system::ScriptRunner;
+use pctool_core::system::{ProcessRunner, ScriptRunner};
 use serde::Serialize;
 
 use super::findings::read_output;
@@ -115,6 +116,104 @@ pub fn open(kind: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Không mở được: {e}"))
+}
+
+// ---------------------------------------------------------------- Driver (gỡ / cài)
+
+/// Dịch vụ thật cho phần driver: PowerShell, pnputil, danh sách sao lưu.
+pub struct DriverDeps {
+    pub run: Arc<dyn ScriptRunner>,
+    pub process: Arc<dyn ProcessRunner>,
+    pub store: Arc<BackupStore>,
+}
+
+pub const BAD_BACKUP: &str = "Không thấy bản sao lưu này. Hãy mở lại trang Máy in.";
+pub const BAD_DRIVER: &str = "Không thấy driver đã chọn. Hãy quét lại.";
+
+fn printer_row(state: &AppState, index: Option<usize>) -> Result<PrinterRow, String> {
+    let slot = lock(&state.printer);
+    let report = slot.as_ref().ok_or(NO_SCAN)?;
+    let i = index.ok_or(BAD_PRINTER)?;
+    report
+        .printers
+        .get(i)
+        .cloned()
+        .ok_or_else(|| BAD_PRINTER.to_string())
+}
+
+/// Nút "Gỡ máy in và driver" của một máy in trong kết quả quét.
+pub fn preview_remove(
+    state: &AppState,
+    deps: &DriverDeps,
+    index: Option<usize>,
+) -> Result<FixPreview, String> {
+    let row = printer_row(state, index)?;
+    let fix = RemovePrinterFix::new(deps.run.clone(), deps.store.clone(), &row, &stamp())
+        .map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+/// Các bản sao lưu đã gỡ xong (mới nhất trước), cho nút "Cài lại từ bản sao lưu".
+pub fn backups(deps: &DriverDeps) -> Vec<BackupRecord> {
+    deps.store.load().into_iter().filter(|r| r.done).collect()
+}
+
+pub fn preview_reinstall(
+    state: &AppState,
+    deps: &DriverDeps,
+    id: &str,
+) -> Result<FixPreview, String> {
+    if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(BAD_BACKUP.to_string());
+    }
+    let rec = deps.store.get(id).ok_or(BAD_BACKUP)?;
+    let fix = ReinstallFix::new(deps.run.clone(), deps.process.clone(), rec)
+        .map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+/// Nút "Cài driver từ file .inf" (đường dẫn từ hộp chọn file; lõi kiểm tra lại).
+pub fn preview_install_inf(
+    state: &AppState,
+    deps: &DriverDeps,
+    path: &str,
+) -> Result<FixPreview, String> {
+    let fix = InstallInfFix::new(
+        deps.run.clone(),
+        deps.process.clone(),
+        std::path::Path::new(path.trim()),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+/// Nút "Đổi driver": máy in và driver đều chọn theo số thứ tự trong kết quả quét.
+pub fn preview_change_driver(
+    state: &AppState,
+    deps: &DriverDeps,
+    index: Option<usize>,
+    driver_index: Option<usize>,
+) -> Result<FixPreview, String> {
+    let row = printer_row(state, index)?;
+    let driver = {
+        let slot = lock(&state.printer);
+        let report = slot.as_ref().ok_or(NO_SCAN)?;
+        driver_index
+            .and_then(|i| report.drivers.get(i).cloned())
+            .ok_or(BAD_DRIVER)?
+    };
+    let fix = ChangeDriverFix::new(deps.run.clone(), &row, &driver).map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+pub fn vendors() -> &'static [Vendor] {
+    VENDORS
+}
+
+/// Mở trang tải driver chính hãng (theo số thứ tự trong danh sách cố định).
+pub fn open_vendor(index: usize) -> Result<(), String> {
+    let v = VENDORS.get(index).ok_or(BAD_KIND)?;
+    pctool_core::installer::browser::open_in_browser(v.url)
 }
 
 #[cfg(test)]
@@ -261,5 +360,51 @@ mod tests {
         assert_eq!(open("cmd.exe").unwrap_err(), BAD_KIND);
         #[cfg(not(windows))]
         assert!(open("printers").is_err());
+    }
+
+    fn deps(dir: &TempDir, fake: Arc<Fake>) -> DriverDeps {
+        DriverDeps {
+            run: fake,
+            process: Arc::new(pctool_core::system::SystemProcessRunner),
+            store: Arc::new(BackupStore::new(
+                dir.0.join("printers").join("backups.json"),
+            )),
+        }
+    }
+
+    #[test]
+    fn driver_buttons_use_scan_indexes_only() {
+        let (d, st, fake) = setup("printer-driver");
+        let deps = deps(&d, fake.clone());
+        assert_eq!(preview_remove(&st, &deps, Some(0)).unwrap_err(), NO_SCAN);
+        scan_now(&st, &fake);
+        assert_eq!(
+            preview_remove(&st, &deps, Some(9)).unwrap_err(),
+            BAD_PRINTER
+        );
+        let p = preview_remove(&st, &deps, Some(0)).unwrap();
+        assert!(p.restore_point);
+        assert!(p.actions.iter().any(|a| a.contains("Sao lưu")));
+        assert_eq!(
+            preview_change_driver(&st, &deps, Some(0), Some(7)).unwrap_err(),
+            BAD_DRIVER
+        );
+        // Driver duy nhất là driver đang dùng: lõi từ chối.
+        assert!(preview_change_driver(&st, &deps, Some(0), Some(0)).is_err());
+        for bad in ["", "abc", "../x", "1234567890123456789012"] {
+            assert_eq!(
+                preview_reinstall(&st, &deps, bad).unwrap_err(),
+                BAD_BACKUP,
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            preview_reinstall(&st, &deps, "123").unwrap_err(),
+            BAD_BACKUP
+        );
+        assert!(preview_install_inf(&st, &deps, "C:/khong-co/setup.exe").is_err());
+        assert!(backups(&deps).is_empty());
+        assert!(open_vendor(999).is_err());
+        assert!(vendors().len() >= 5);
     }
 }

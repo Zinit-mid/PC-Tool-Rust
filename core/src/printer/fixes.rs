@@ -22,14 +22,14 @@ pub fn check_printer_name(name: &str) -> Result<(), Error> {
 }
 
 /// Dòng PowerShell gán biến `$name` = giá trị (giải mã Base64 UTF-16LE, không bao giờ chạy như lệnh).
-fn ps_var(name: &str, value: &str) -> String {
+pub(super) fn ps_var(name: &str, value: &str) -> String {
     format!(
         "${name} = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{}'))\n",
         PowerShellRunner::encode(value)
     )
 }
 
-fn failed_from(r: &crate::system::PowerShellOutput, fallback: &str) -> FixResult {
+pub(super) fn failed_from(r: &crate::system::PowerShellOutput, fallback: &str) -> FixResult {
     let out = r.output.trim();
     let msg = out
         .strip_prefix("FAILED:")

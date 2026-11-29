@@ -112,6 +112,8 @@ pub struct PrinterReport {
     pub printers: Vec<PrinterRow>,
     pub findings: Vec<PrinterFinding>,
     pub has_stuck_jobs: bool,
+    /// Tên các driver máy in đã cài (cho nút "Đổi driver").
+    pub drivers: Vec<String>,
 }
 
 impl PrinterReport {
@@ -397,10 +399,15 @@ pub fn parse(json: &str) -> Result<PrinterReport, String> {
     }
 
     // ---- Dữ liệu thô ----
-    let drivers: HashSet<String> = arr(&root, "drivers")
+    let mut driver_names: Vec<String> = arr(&root, "drivers")
         .into_iter()
-        .filter_map(|d| d.as_str().map(|x| x.to_lowercase()))
+        .filter_map(|d| d.as_str().map(|x| clip(x, MAX_TEXT)))
+        .filter(|x| !x.is_empty())
         .collect();
+    driver_names.sort_by_key(|d| d.to_lowercase());
+    driver_names.dedup();
+    let drivers: HashSet<String> = driver_names.iter().map(|x| x.to_lowercase()).collect();
+    report.drivers = driver_names;
     let ports: HashMap<String, (String, i64)> = arr(&root, "ports")
         .into_iter()
         .map(|p| {

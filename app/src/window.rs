@@ -54,6 +54,8 @@ struct Services {
     update: Arc<dyn UpdateServices>,
     /// PowerShell cho màn Máy in.
     printer: Arc<dyn ScriptRunner>,
+    /// Gỡ / cài driver máy in.
+    printer_drivers: printer::DriverDeps,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -220,6 +222,72 @@ fn xem_truoc_sua_may_in(
 #[tauri::command]
 fn mo_cua_so_may_in(loai: String) -> Result<(), String> {
     printer::open(&loai)
+}
+
+/// Nút "Gỡ máy in và driver" (sao lưu trước, qua hộp xác nhận).
+#[tauri::command]
+fn xem_truoc_go_may_in(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    so: Option<usize>,
+) -> Result<FixPreview, String> {
+    printer::preview_remove(&state, &services.printer_drivers, so)
+}
+
+/// Danh sách bản sao lưu driver (để cài lại).
+#[tauri::command]
+fn ds_sao_luu_driver(services: State<'_, Services>) -> Vec<pctool_core::printer::BackupRecord> {
+    printer::backups(&services.printer_drivers)
+}
+
+#[tauri::command]
+fn xem_truoc_cai_lai_driver(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma: String,
+) -> Result<FixPreview, String> {
+    printer::preview_reinstall(&state, &services.printer_drivers, &ma)
+}
+
+/// Hộp chọn file driver .inf.
+#[tauri::command]
+async fn chon_file_driver(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn file driver .inf (trong thư mục đã giải nén của hãng)")
+        .add_filter("Driver (.inf)", &["inf"])
+        .blocking_pick_file();
+    path_text(picked)
+}
+
+#[tauri::command]
+fn xem_truoc_cai_driver(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+) -> Result<FixPreview, String> {
+    printer::preview_install_inf(&state, &services.printer_drivers, &duong_dan)
+}
+
+#[tauri::command]
+fn xem_truoc_doi_driver(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    so: Option<usize>,
+    so_driver: Option<usize>,
+) -> Result<FixPreview, String> {
+    printer::preview_change_driver(&state, &services.printer_drivers, so, so_driver)
+}
+
+#[tauri::command]
+fn ds_hang_may_in() -> &'static [pctool_core::printer::Vendor] {
+    printer::vendors()
+}
+
+#[tauri::command]
+fn mo_trang_hang(so: usize) -> Result<(), String> {
+    printer::open_vendor(so)
 }
 
 // ---------------------------------------------------------------- Dọn dẹp
@@ -1082,6 +1150,15 @@ pub fn run() {
             doctor: Arc::new(RealDoctor::new()),
             update: Arc::new(RealUpdate),
             printer: Arc::new(PowerShellRunner::new(Duration::from_secs(180))),
+            printer_drivers: printer::DriverDeps {
+                run: Arc::new(PowerShellRunner::new(Duration::from_secs(600))),
+                process: Arc::new(pctool_core::system::SystemProcessRunner),
+                store: Arc::new(pctool_core::printer::BackupStore::new(
+                    pctool_core::framework::paths::data_dir()
+                        .join("printers")
+                        .join("backups.json"),
+                )),
+            },
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -1124,6 +1201,14 @@ pub fn run() {
             loi_may_in_hay_gap,
             xem_truoc_sua_may_in,
             mo_cua_so_may_in,
+            xem_truoc_go_may_in,
+            ds_sao_luu_driver,
+            xem_truoc_cai_lai_driver,
+            chon_file_driver,
+            xem_truoc_cai_driver,
+            xem_truoc_doi_driver,
+            ds_hang_may_in,
+            mo_trang_hang,
             quet_rac,
             xem_truoc_don_rac,
             chon_thu_muc,
