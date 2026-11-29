@@ -1,5 +1,6 @@
 //! Cầu nối giữa giao diện và lõi. Rust thuần, không cần cửa sổ, test được.
 
+pub mod cleanup;
 pub mod defender;
 pub mod findings;
 pub mod fixes;
@@ -24,6 +25,8 @@ pub struct AppState {
     pub pending: PendingFixes,
     pub executor: Arc<FixExecutor>,
     pub log: Arc<LogBuffer>,
+    /// Kết quả quét (dọn rác, file trùng, sắp xếp) giữ trong Rust theo mã.
+    pub scans: Arc<cleanup::ScanStore>,
 }
 
 impl AppState {
@@ -34,6 +37,7 @@ impl AppState {
             pending: PendingFixes::new(),
             executor: Arc::new(FixExecutor::new(restore_points)),
             log: Arc::new(LogBuffer::new()),
+            scans: Arc::new(cleanup::ScanStore::new()),
         }
     }
 }

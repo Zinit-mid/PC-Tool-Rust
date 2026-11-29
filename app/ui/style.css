@@ -82,8 +82,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent-dark); color: #fff; }
 button.primary:hover { background: var(--accent-dark); }
+button.danger { background: var(--bad-bg); border-color: #c24141; color: #991b1b; }
+button.danger:hover { background: #f9d0d0; }
 
-input[type="number"], select {
+input[type="number"], input[type="text"], select {
   padding: 4px 6px;
   border: 1px solid #c9d1db;
   border-radius: 4px;
@@ -190,3 +192,9 @@ table.findings th { color: var(--muted); font-weight: 600; }
 table.findings tr.sev-critical td:first-child { color: #b91c1c; font-weight: 600; }
 table.findings tr.sev-warning td:first-child { color: #a16207; font-weight: 600; }
 table.findings tr.sev-info td:first-child { color: var(--muted); }
+
+/* Thẻ con trong một trang (Dọn dẹp). */
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--card-border); }
+.tabs .tab { border-radius: 5px 5px 0 0; border-bottom: none; background: transparent; }
+.tabs .tab.active { background: #fff; border-color: var(--card-border); font-weight: 600; }
+table.findings .num { text-align: right; white-space: nowrap; }

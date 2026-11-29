@@ -117,8 +117,14 @@ pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     pub fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("pctool-app-test-{}-{name}", std::process::id()));
+        // Trong target/test-tmp của repo: thư mục tạm của Windows nằm trong AppData, mà lõi
+        // không cho dọn / chuyển file trong AppData.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("thư mục repo")
+            .join("target")
+            .join("test-tmp")
+            .join(format!("app-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)

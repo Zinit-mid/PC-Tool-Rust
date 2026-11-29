@@ -16,6 +16,18 @@
     "allow-doc-phan-cung",
     "allow-kiem-tra-defender",
     "allow-xem-truoc-tat-defender",
-    "allow-xem-truoc-bat-defender"
+    "allow-xem-truoc-bat-defender",
+    "allow-quet-rac",
+    "allow-xem-truoc-don-rac",
+    "allow-chon-thu-muc",
+    "allow-chon-file",
+    "allow-quet-file-trung",
+    "allow-xem-truoc-chuyen-trung",
+    "allow-goi-y-sap-xep",
+    "allow-xem-truoc-sap-xep",
+    "allow-ma-chuyen-vao-thung",
+    "allow-xem-truoc-cap-quyen",
+    "allow-xem-truoc-chuyen-vao-thung",
+    "allow-xem-truoc-don-thung"
   ]
 }
