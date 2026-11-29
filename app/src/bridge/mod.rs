@@ -12,8 +12,10 @@ pub mod log;
 pub mod scans;
 pub mod settings;
 pub mod uninstall;
+pub mod video;
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use pctool_core::framework::restore_point::RestorePoints;
 use pctool_core::framework::{FixExecutor, SettingsService};
@@ -31,6 +33,8 @@ pub struct AppState {
     pub log: Arc<LogBuffer>,
     /// Kết quả quét (dọn rác, file trùng, sắp xếp) giữ trong Rust theo mã.
     pub scans: Arc<scans::ScanStore>,
+    /// File kết quả gần nhất (video...), để nút "Mở thư mục" không phải nhận đường dẫn từ giao diện.
+    pub last_output: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl AppState {
@@ -42,6 +46,7 @@ impl AppState {
             executor: Arc::new(FixExecutor::new(restore_points)),
             log: Arc::new(LogBuffer::new()),
             scans: Arc::new(scans::ScanStore::new()),
+            last_output: Arc::new(Mutex::new(None)),
         }
     }
 }

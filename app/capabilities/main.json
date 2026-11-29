@@ -42,6 +42,17 @@
     "allow-xem-dang-chay",
     "allow-xem-truoc-dung-chuong-trinh",
     "allow-quet-tan-du",
-    "allow-xem-truoc-chuyen-tan-du"
+    "allow-xem-truoc-chuyen-tan-du",
+    "allow-trang-thai-video",
+    "allow-xem-truoc-cai-ffmpeg",
+    "allow-mo-trang-video",
+    "allow-chon-video",
+    "allow-chon-nhieu-video",
+    "allow-doc-thong-so-video",
+    "allow-xem-truoc-cat",
+    "allow-xep-video",
+    "allow-kiem-tra-ghep",
+    "allow-xem-truoc-ghep",
+    "allow-mo-thu-muc-ket-qua"
   ]
 }

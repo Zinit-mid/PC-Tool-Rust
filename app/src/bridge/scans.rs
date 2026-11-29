@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use pctool_core::cleanup::{CleanupItem, DuplicateGroup, MoveItem, ScanSize};
 use pctool_core::uninstall::{AppActivity, InstalledProgram, LeftoverFolder};
+use pctool_core::video::EncodeSettings;
 
 use super::lock;
 use super::uninstall::ProgramEntry;
@@ -37,6 +38,12 @@ pub enum ScanData {
     Activity {
         program: Box<InstalledProgram>,
         activity: AppActivity,
+    },
+    /// Danh sách ghép video đã qua bước Kiểm tra (không có vấn đề).
+    VideoMerge {
+        inputs: Vec<std::path::PathBuf>,
+        lossless: bool,
+        settings: EncodeSettings,
     },
     /// Thư mục còn sót của một chương trình đã gỡ.
     Leftovers {

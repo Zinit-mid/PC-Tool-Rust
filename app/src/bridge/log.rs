@@ -45,8 +45,9 @@ pub fn open_desktop() -> Result<(), String> {
     open_in_explorer(&dir)
 }
 
-/// Chỉ dùng cho thư mục cố định của app / Windows, không nhận đường dẫn từ giao diện.
-fn open_in_explorer(dir: &std::path::Path) -> Result<(), String> {
+/// Chỉ dùng cho thư mục app tự biết (cố định, hoặc file kết quả Rust đang nhớ),
+/// không nhận đường dẫn từ giao diện.
+pub(crate) fn open_in_explorer(dir: &std::path::Path) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("Chỉ mở được thư mục trên Windows.".to_string());
     }
