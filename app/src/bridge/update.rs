@@ -358,10 +358,16 @@ mod tests {
                 .contains("bản thử")
         );
 
-        let (svc, _) = setup(&dir, "PCTool-copy.exe", Version(0, 1, 2));
+        // Đổi tên file (ví dụ "Tool PC.exe") vẫn cập nhật được.
+        let (svc, _) = setup(&dir, "Tool PC.exe", Version(0, 1, 2));
         let id = start_check(&st, sink.clone(), svc.clone()).unwrap();
         let d = last(&sink, id).2.unwrap();
-        assert!(d["blocked"].as_str().unwrap().contains("pctool.exe"));
+        assert!(d["blocked"].is_null(), "{d}");
+
+        let (svc, _) = setup(&dir, "pctool.txt", Version(0, 1, 2));
+        let id = start_check(&st, sink.clone(), svc.clone()).unwrap();
+        let d = last(&sink, id).2.unwrap();
+        assert!(d["blocked"].as_str().unwrap().contains(".exe"));
 
         svc.files.lock().unwrap().clear();
         let id = start_check(&st, sink.clone(), svc.clone()).unwrap();
