@@ -196,7 +196,7 @@ fn load_from_disk(path: &Path) -> (SettingsData, bool, Option<String>) {
     match parsed {
         Ok(data) => {
             if data.schema_version > SettingsData::CURRENT_SCHEMA {
-                let w = "File cài đặt do bản PCTool mới hơn tạo ra nên chỉ đọc, thay đổi sẽ không được lưu.";
+                let w = "File cài đặt do bản ToolPC mới hơn tạo ra nên chỉ đọc, thay đổi sẽ không được lưu.";
                 (data.normalized(), true, Some(w.to_string()))
             } else {
                 (data.normalized(), false, None)

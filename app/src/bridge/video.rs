@@ -65,6 +65,17 @@ fn check_text(s: &str, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Nơi lưu người dùng chọn (nút "Chọn nơi lưu..."). Rỗng / không có = lưu cạnh video như cũ.
+fn save_place(save_to: Option<&str>) -> Result<Option<PathBuf>, String> {
+    match save_to.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(t) => {
+            check_text(t, "Nơi lưu")?;
+            Ok(Some(PathBuf::from(t)))
+        }
+    }
+}
+
 fn tools(svc: &dyn VideoServices) -> Result<FfmpegTools, String> {
     svc.tools().ok_or_else(|| NO_FFMPEG.to_string())
 }
@@ -237,11 +248,16 @@ pub fn preview_cut(
     start: &str,
     end: &str,
     lossless: bool,
+    save_to: Option<&str>,
 ) -> Result<FixPreview, String> {
     check_text(start, "Điểm bắt đầu")?;
     check_text(end, "Điểm kết thúc")?;
     let p = video_path(path)?;
-    let fix = VideoCutFix::new(tools(svc)?, &p, start, end, lossless, svc.runner())?;
+    let place = save_place(save_to)?;
+    let mut fix = VideoCutFix::new(tools(svc)?, &p, start, end, lossless, svc.runner())?;
+    if let Some(place) = place {
+        fix = fix.save_to(&place)?;
+    }
     Ok(fixes::preview(state, recorded(state, fix)))
 }
 
@@ -403,7 +419,9 @@ pub fn preview_merge(
     state: &AppState,
     svc: &dyn VideoServices,
     token: u64,
+    save_to: Option<&str>,
 ) -> Result<FixPreview, String> {
+    let place = save_place(save_to)?;
     let Some(ScanData::VideoMerge {
         inputs,
         lossless,
@@ -412,7 +430,10 @@ pub fn preview_merge(
     else {
         return Err(SCAN_EXPIRED.into());
     };
-    let fix = VideoMergeFix::new(tools(svc)?, &inputs, lossless, settings, svc.runner())?;
+    let mut fix = VideoMergeFix::new(tools(svc)?, &inputs, lossless, settings, svc.runner())?;
+    if let Some(place) = place {
+        fix = fix.save_to(&place)?;
+    }
     Ok(fixes::preview(state, recorded(state, fix)))
 }
 
@@ -601,7 +622,7 @@ mod tests {
         assert!(!status(&none).installed);
         let v = video(&dir, "a.mp4");
         assert_eq!(
-            preview_cut(&st, &none, &v, "0", "3", false).unwrap_err(),
+            preview_cut(&st, &none, &v, "0", "3", false, None).unwrap_err(),
             NO_FFMPEG
         );
     }
@@ -613,7 +634,7 @@ mod tests {
         let svc = FakeVideo::new();
         let v = video(&dir, "a.mp4");
         let txt = video(&dir, "a.txt");
-        assert!(preview_cut(&st, svc.as_ref(), &txt, "0", "3", false).is_err());
+        assert!(preview_cut(&st, svc.as_ref(), &txt, "0", "3", false, None).is_err());
         let missing = dir.0.join("khong-co.mp4");
         assert!(
             preview_cut(
@@ -622,13 +643,14 @@ mod tests {
                 missing.to_str().unwrap(),
                 "0",
                 "3",
-                false
+                false,
+                None
             )
             .is_err()
         );
-        assert!(preview_cut(&st, svc.as_ref(), &v, "abc", "3", false).is_err());
-        assert!(preview_cut(&st, svc.as_ref(), &v, "5", "3", false).is_err());
-        assert!(preview_cut(&st, svc.as_ref(), &v, &"9".repeat(3000), "3", false).is_err());
+        assert!(preview_cut(&st, svc.as_ref(), &v, "abc", "3", false, None).is_err());
+        assert!(preview_cut(&st, svc.as_ref(), &v, "5", "3", false, None).is_err());
+        assert!(preview_cut(&st, svc.as_ref(), &v, &"9".repeat(3000), "3", false, None).is_err());
         assert!(st.pending.is_empty());
     }
 
@@ -649,18 +671,50 @@ mod tests {
         assert!(d["summary"].as_str().unwrap().contains("1920x1080"));
 
         assert!(last_output_folder(&st).is_err());
-        let p = preview_cut(&st, svc.as_ref(), &v, "0:02", "5", false).unwrap();
+        let p = preview_cut(&st, svc.as_ref(), &v, "0:02", "5", false, None).unwrap();
         assert_eq!(p.title, "Cắt video");
         let id = fixes::confirm(&st, sink.clone(), p.token, true).unwrap();
         assert_eq!(last(&sink, id).0, "simulated");
         assert_eq!(files_in(&dir), ["phim.mp4"], "chạy thử không tạo file");
 
-        let p = preview_cut(&st, svc.as_ref(), &v, "0:02", "5", false).unwrap();
+        let p = preview_cut(&st, svc.as_ref(), &v, "0:02", "5", false, None).unwrap();
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         let (o, m, _) = last(&sink, id);
         assert_eq!(o, "succeeded", "{m}");
         assert_eq!(files_in(&dir), ["phim-cat.mp4", "phim.mp4"]);
         assert_eq!(last_output_folder(&st).unwrap(), dir.0);
+    }
+
+    #[test]
+    fn cut_saves_to_chosen_place_without_overwrite() {
+        let dir = TempDir::new("vid-save-to");
+        let st = state(&dir);
+        let svc = FakeVideo::new();
+        let v = video(&dir, "phim.mp4");
+        let out = dir.0.join("ra");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("ket-qua-cat.mp4"), b"cu").unwrap();
+        let chosen = out.join("ket-qua-cat.avi").to_string_lossy().into_owned();
+        let p = preview_cut(&st, svc.as_ref(), &v, "0:02", "5", false, Some(&chosen)).unwrap();
+        let sink = RecordingSink::new();
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        let (o, m, _) = last(&sink, id);
+        assert_eq!(o, "succeeded", "{m}");
+        assert!(
+            out.join("ket-qua-cat (2).mp4").is_file(),
+            "đuôi ép về .mp4, không đè"
+        );
+        assert_eq!(std::fs::read(out.join("ket-qua-cat.mp4")).unwrap(), b"cu");
+        assert_eq!(last_output_folder(&st).unwrap(), out);
+        // Rỗng = như cũ; thư mục không có = từ chối.
+        assert!(preview_cut(&st, svc.as_ref(), &v, "0", "3", false, Some("  ")).is_ok());
+        let bad = dir
+            .0
+            .join("khong-co")
+            .join("a.mp4")
+            .to_string_lossy()
+            .into_owned();
+        assert!(preview_cut(&st, svc.as_ref(), &v, "0", "3", false, Some(&bad)).is_err());
     }
 
     #[test]
@@ -670,7 +724,7 @@ mod tests {
         let svc = FakeVideo::new();
         svc.runner.stop_during_ffmpeg.store(true, Ordering::SeqCst);
         let v = video(&dir, "phim.mp4");
-        let p = preview_cut(&st, svc.as_ref(), &v, "0", "3", false).unwrap();
+        let p = preview_cut(&st, svc.as_ref(), &v, "0", "3", false, None).unwrap();
         let sink = RecordingSink::new();
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         assert_eq!(last(&sink, id).0, "cancelled");
@@ -686,7 +740,7 @@ mod tests {
         st.settings.set_safe_mode(true);
         let svc = FakeVideo::new();
         let v = video(&dir, "phim.mp4");
-        let p = preview_cut(&st, svc.as_ref(), &v, "0", "3", false).unwrap();
+        let p = preview_cut(&st, svc.as_ref(), &v, "0", "3", false, None).unwrap();
         let sink = RecordingSink::new();
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         assert_eq!(last(&sink, id).0, "blocked");
@@ -737,10 +791,10 @@ mod tests {
         let token = d["token"].as_u64().unwrap();
 
         assert_eq!(
-            preview_merge(&st, svc.as_ref(), token + 99).unwrap_err(),
+            preview_merge(&st, svc.as_ref(), token + 99, None).unwrap_err(),
             SCAN_EXPIRED
         );
-        let p = preview_merge(&st, svc.as_ref(), token).unwrap();
+        let p = preview_merge(&st, svc.as_ref(), token, None).unwrap();
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         let (o, m, _) = last(&sink, id);
         assert_eq!(o, "succeeded", "{m}");

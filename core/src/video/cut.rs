@@ -10,8 +10,8 @@ use crate::system::ProcessRunner;
 
 use super::encode::h264_aac_args;
 use super::info::{
-    check_video, extension_of, file_name, fmt_seconds, full_path, human_duration, parse_time, stem,
-    unique_path,
+    check_video, chosen_output, extension_of, file_name, fmt_seconds, full_path, human_duration,
+    parse_time, stem, unique_path,
 };
 use super::job::{
     Expect, FfmpegRun, FfmpegTools, base_tolerance, finalize, temp_output_for, verify_temp,
@@ -71,6 +71,13 @@ impl VideoCutFix {
     }
 
     /// Tên file kết quả dự kiến (nếu lúc chạy tên này đã có thì lấy "(2)", "(3)"...).
+    /// Lưu vào nơi người dùng chọn (nút "Chọn nơi lưu..."). Đuôi file giữ theo kiểu cắt,
+    /// không ghi đè, không lưu vào thư mục hệ thống.
+    pub fn save_to(mut self, chosen: &Path) -> Result<Self, String> {
+        self.output = chosen_output(chosen, &extension_of(&self.output))?;
+        Ok(self)
+    }
+
     pub fn output_path(&self) -> &Path {
         &self.output
     }
@@ -297,6 +304,39 @@ mod tests {
         assert_eq!(at("-t"), "30");
         assert_eq!(a.last().unwrap(), &fix.output_path().to_string_lossy());
         assert!(!fix.requires_restore_point());
+    }
+
+    #[test]
+    fn save_to_keeps_cut_extension_and_never_overwrites() {
+        let d = TestDir::new("cut-save-to");
+        let f = d.file("phim.mkv", 1, b'x');
+        let out = d.path.join("ra");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("ket-qua.mkv"), b"o").unwrap();
+        let fix = VideoCutFix::new(
+            tools(),
+            &f,
+            "00:00:01",
+            "00:00:02",
+            true,
+            runner(FfmpegAct::Succeed),
+        )
+        .unwrap()
+        .save_to(&out.join("ket-qua.mp4"))
+        .unwrap();
+        // Cắt nhanh giữ đuôi gốc .mkv; tên đã có thì thêm (2).
+        assert_eq!(fix.output_path(), out.join("ket-qua (2).mkv"));
+        let bad = VideoCutFix::new(
+            tools(),
+            &f,
+            "00:00:01",
+            "00:00:02",
+            true,
+            runner(FfmpegAct::Succeed),
+        )
+        .unwrap()
+        .save_to(&d.join("khong-co").join("a.mkv"));
+        assert!(bad.is_err());
     }
 
     #[test]

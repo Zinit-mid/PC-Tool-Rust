@@ -12,7 +12,7 @@ use crate::system::ProcessRunner;
 use super::encode::{EncodeSettings, Target, h264_aac_args, lossless_problems, merge_filter};
 use super::info::{
     MAX_MERGE_FILES, check_video, concat_list_text, extension_of, file_name, full_path,
-    human_duration, stem, unique_path,
+    chosen_output, human_duration, stem, unique_path,
 };
 use super::job::{
     Expect, FfmpegRun, FfmpegTools, base_tolerance, finalize, remove_own_file, temp_file,
@@ -91,6 +91,13 @@ impl VideoMergeFix {
             output,
             created: Mutex::new(None),
         })
+    }
+
+    /// Lưu vào nơi người dùng chọn (nút "Chọn nơi lưu..."). Đuôi file giữ theo kiểu ghép,
+    /// không ghi đè, không lưu vào thư mục hệ thống.
+    pub fn save_to(mut self, chosen: &Path) -> Result<Self, String> {
+        self.output = chosen_output(chosen, &extension_of(&self.output))?;
+        Ok(self)
     }
 
     pub fn output_path(&self) -> &Path {

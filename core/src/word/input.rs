@@ -53,7 +53,7 @@ pub fn check_input(dir: Direction, path: Option<&Path>) -> Option<String> {
 }
 
 /// Các thư mục hệ thống không được lưu vào (Windows, Program Files).
-fn system_dirs() -> Vec<PathBuf> {
+pub(crate) fn system_dirs() -> Vec<PathBuf> {
     [
         "SystemRoot",
         "windir",

@@ -286,7 +286,7 @@ impl Fix for UninstallFix {
                 p.name,
                 self.command.display()
             ),
-            "Trình gỡ hiện cửa sổ riêng, bạn xác nhận ở đó; PCTool không gỡ im lặng".into(),
+            "Trình gỡ hiện cửa sổ riêng, bạn xác nhận ở đó; ToolPC không gỡ im lặng".into(),
             "Sau đó đọc lại danh sách chương trình để kiểm tra mục đã biến mất chưa".into(),
             "Thư mục dữ liệu còn sót (nếu có) chưa bị đụng tới; dùng bước \"Quét tàn dư\" sau khi gỡ xong".into(),
         ];

@@ -4,10 +4,11 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use super::fs_util;
+use super::trash::Trasher;
 use super::{FOLDER_PREFIX, folder_guard, size_text};
 use crate::framework::local_time::LocalTime;
 use crate::framework::{CancelToken, Error, Fix, FixResult};
@@ -142,6 +143,48 @@ pub fn scan_with(
     Ok(groups)
 }
 
+/// Giữ lại bản nào trong mỗi nhóm trùng.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeepRule {
+    /// Bản cũ nhất (tạo sớm nhất). Mặc định, giống C#.
+    #[default]
+    Oldest,
+    /// Bản mới nhất (ngày sửa gần nhất).
+    Newest,
+}
+
+impl KeepRule {
+    pub fn label(self) -> &'static str {
+        match self {
+            KeepRule::Oldest => "bản cũ nhất",
+            KeepRule::Newest => "bản mới nhất (sửa gần đây nhất)",
+        }
+    }
+}
+
+/// Vị trí bản mới nhất trong nhóm (ngày sửa lớn nhất; bằng nhau thì lấy bản đứng trước).
+pub fn newest_index(g: &DuplicateGroup) -> usize {
+    let mut best = 0;
+    for (i, f) in g.files.iter().enumerate() {
+        if f.modified > g.files[best].modified {
+            best = i;
+        }
+    }
+    best
+}
+
+/// Đưa bản cần giữ lên đầu mỗi nhóm theo `rule` (các file còn lại giữ thứ tự cũ).
+pub fn arrange(mut groups: Vec<DuplicateGroup>, rule: KeepRule) -> Vec<DuplicateGroup> {
+    if rule == KeepRule::Newest {
+        for g in &mut groups {
+            let i = newest_index(g);
+            let f = g.files.remove(i);
+            g.files.insert(0, f);
+        }
+    }
+    groups
+}
+
 /// File vẫn y như lúc quét (còn đó, cùng dung lượng, cùng giờ sửa).
 pub(crate) fn unchanged(f: &FileEntry) -> bool {
     match fs_util::link_meta(&f.path) {
@@ -170,6 +213,7 @@ struct MoveState {
 pub struct DuplicateMoveFix {
     root: String,
     groups: Vec<DuplicateGroup>,
+    keep: KeepRule,
     folder: PathBuf,
     title: String,
     state: Mutex<MoveState>,
@@ -211,9 +255,17 @@ impl DuplicateMoveFix {
             title: format!("Chuyển các file trùng trong {root}"),
             root,
             groups,
+            keep: KeepRule::Oldest,
             folder,
             state: Mutex::new(MoveState::default()),
         })
+    }
+
+    /// Chọn bản giữ lại (mặc định: bản cũ nhất).
+    pub fn keeping(mut self, rule: KeepRule) -> Self {
+        self.groups = arrange(std::mem::take(&mut self.groups), rule);
+        self.keep = rule;
+        self
     }
 
     pub fn quarantine_folder(&self) -> &Path {
@@ -235,7 +287,8 @@ impl Fix for DuplicateMoveFix {
         let bytes: u64 = self.groups.iter().map(|g| g.wasted_bytes()).sum();
         vec![
             format!(
-                "Giữ lại 1 bản (bản cũ nhất) của mỗi nhóm trùng: {} nhóm",
+                "Giữ lại 1 bản ({}) của mỗi nhóm trùng: {} nhóm",
+                self.keep.label(),
                 self.groups.len()
             ),
             format!(
@@ -335,6 +388,136 @@ impl Fix for DuplicateMoveFix {
             && s.moved_to.iter().all(|p| p.exists())
             && s.keepers.iter().all(|p| p.exists())
             && self.folder.join("vi-tri-cu.csv").exists())
+    }
+}
+
+/// Chuyển các bản TRÙNG (trừ 1 bản giữ lại) vào Thùng rác của Windows (lấy lại được).
+/// File đã đổi/mất kể từ lúc quét, hoặc bản giữ lại đã mất, thì bỏ qua.
+pub struct DuplicateTrashFix {
+    root: String,
+    groups: Vec<DuplicateGroup>,
+    keep: KeepRule,
+    trash: Arc<dyn Trasher>,
+    title: String,
+    state: Mutex<MoveState>,
+}
+
+impl DuplicateTrashFix {
+    pub fn new(
+        root: &str,
+        groups: Vec<DuplicateGroup>,
+        keep: KeepRule,
+        trash: Arc<dyn Trasher>,
+    ) -> Result<Self, String> {
+        // Dùng chung bộ kiểm tra của DuplicateMoveFix (thư mục, số file, file nằm trong thư mục).
+        let checked = DuplicateMoveFix::new(root, groups, None)?;
+        Ok(Self {
+            title: format!("Xóa file trùng (vào Thùng rác) trong {}", checked.root),
+            root: checked.root,
+            groups: arrange(checked.groups, keep),
+            keep,
+            trash,
+            state: Mutex::new(MoveState::default()),
+        })
+    }
+
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+}
+
+impl Fix for DuplicateTrashFix {
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn actions(&self) -> Vec<String> {
+        let extras: usize = self.groups.iter().map(|g| g.files.len() - 1).sum();
+        let bytes: u64 = self.groups.iter().map(|g| g.wasted_bytes()).sum();
+        vec![
+            format!(
+                "Giữ lại 1 bản ({}) của mỗi nhóm trùng: {} nhóm",
+                self.keep.label(),
+                self.groups.len()
+            ),
+            format!(
+                "Chuyển {extras} file trùng ({}) vào Thùng rác của Windows (lấy lại được từ Thùng rác)",
+                size_text(bytes)
+            ),
+            "File đã bị sửa hoặc mất kể từ lúc quét sẽ được bỏ qua".into(),
+            "Ổ USB / ổ mạng không có Thùng rác: file ở đó được giữ nguyên".into(),
+        ]
+    }
+
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+
+    /// Lấy lại từ Thùng rác.
+    fn is_undoable(&self) -> bool {
+        true
+    }
+
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        let mut state = self.state.lock().unwrap();
+        let mut skipped = 0usize;
+        let mut first_error: Option<String> = None;
+        'groups: for g in &self.groups {
+            cancel.check()?;
+            if !unchanged(g.keep()) {
+                skipped += g.files.len() - 1;
+                continue;
+            }
+            for f in g.extras() {
+                if cancel.is_cancelled() {
+                    break 'groups;
+                }
+                if !unchanged(f) {
+                    skipped += 1;
+                    continue;
+                }
+                match self.trash.to_recycle_bin(&f.path) {
+                    Ok(()) => state.moved_to.push(f.path.clone()),
+                    Err(e) => {
+                        skipped += 1;
+                        first_error.get_or_insert(e);
+                    }
+                }
+            }
+            state.keepers.push(g.keep().path.clone());
+            progress(&format!(
+                "Đã chuyển {} file trùng vào Thùng rác...",
+                state.moved_to.len()
+            ));
+        }
+        cancel.check()?;
+        let moved = state.moved_to.len();
+        if moved == 0 {
+            return Ok(FixResult::failed(match first_error {
+                Some(e) => format!("Không chuyển được file nào: {e}"),
+                None => "Không chuyển được file nào (file đã đổi hoặc mất kể từ lúc quét). Hãy quét lại.".into(),
+            }));
+        }
+        let mut msg = format!("Đã chuyển {moved} file trùng vào Thùng rác");
+        if skipped > 0 {
+            msg.push_str(&format!(", bỏ qua {skipped} file"));
+            if let Some(e) = first_error {
+                msg.push_str(&format!(" ({e})"));
+            }
+        }
+        msg.push('.');
+        Ok(FixResult::succeeded(msg))
+    }
+
+    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
+        let s = self.state.lock().unwrap();
+        Ok(!s.moved_to.is_empty()
+            && s.moved_to.iter().all(|p| !p.exists())
+            && s.keepers.iter().all(|p| p.exists()))
     }
 }
 
@@ -514,6 +697,109 @@ mod tests {
 
         assert_eq!(r.outcome, FixOutcome::Failed);
         assert!(b.exists()); // không có bản giữ lại thì không đụng bản nào
+    }
+
+    #[test]
+    fn arrange_puts_newest_first() {
+        let e = |p: &str, m: u64| FileEntry {
+            path: PathBuf::from(p),
+            len: 2048,
+            created: SystemTime::UNIX_EPOCH,
+            modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(m),
+        };
+        let g = DuplicateGroup {
+            hash: "h".into(),
+            len: 2048,
+            files: vec![e("a", 10), e("b", 30), e("c", 20)],
+        };
+        assert_eq!(newest_index(&g), 1);
+        let kept = |r| arrange(vec![g.clone()], r)[0].keep().path.clone();
+        assert_eq!(kept(KeepRule::Oldest), PathBuf::from("a"));
+        assert_eq!(kept(KeepRule::Newest), PathBuf::from("b"));
+        let n = arrange(vec![g.clone()], KeepRule::Newest);
+        assert_eq!(n[0].files.len(), 3, "không mất file nào");
+        assert!(KeepRule::Newest.label().contains("mới nhất"));
+    }
+
+    /// Thùng rác giả: chuyển file sang thư mục khác.
+    struct FakeTrash(PathBuf, Mutex<Vec<PathBuf>>);
+    impl Trasher for FakeTrash {
+        fn to_recycle_bin(&self, path: &Path) -> Result<(), String> {
+            let dest = self.0.join(format!("{}", self.1.lock().unwrap().len()));
+            std::fs::rename(path, dest).map_err(|e| e.to_string())?;
+            self.1.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn trash_keeps_newest_and_recycles_others() {
+        let t = TestDir::new("dup-trash");
+        let bin = TestDir::new("dup-trash-bin");
+        let a = file_created(&t, "a.bin", 7, 2020);
+        let b = file_created(&t, "b.bin", 7, 2022);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // c sửa sau cùng -> bản mới nhất.
+        let c = file_created(&t, "c.bin", 7, 2021);
+        let mut f = std::fs::OpenOptions::new().write(true).open(&c).unwrap();
+        std::io::Write::write_all(&mut f, &[7u8; 2048]).unwrap();
+        drop(f);
+        let groups = scan(&t.path, &CancelToken::new()).unwrap();
+        let trash = Arc::new(FakeTrash(bin.path.clone(), Mutex::new(Vec::new())));
+        let fix = DuplicateTrashFix::new(&s(&t), groups.clone(), KeepRule::Newest, trash.clone())
+            .unwrap();
+        assert!(fix.actions()[0].contains("mới nhất"));
+
+        let dry = FixExecutor::new(Arc::new(FakeRestorePoints::default())).run(
+            &fix,
+            FixOptions {
+                dry_run: true,
+                ..FixOptions::default()
+            },
+            &mut |_| {},
+            &CancelToken::new(),
+        );
+        assert_eq!(dry.outcome, FixOutcome::Simulated);
+        assert!(a.exists() && b.exists());
+
+        let r = FixExecutor::new(Arc::new(FakeRestorePoints::default())).run(
+            &fix,
+            REAL,
+            &mut |_| {},
+            &CancelToken::new(),
+        );
+        assert_eq!(r.outcome, FixOutcome::Succeeded, "{}", r.message);
+        assert!(c.exists(), "giữ bản mới nhất");
+        assert!(!a.exists() && !b.exists());
+        assert_eq!(trash.1.lock().unwrap().len(), 2);
+
+        // Thùng rác báo lỗi: không mất file nào.
+        struct Broken;
+        impl Trasher for Broken {
+            fn to_recycle_bin(&self, _: &Path) -> Result<(), String> {
+                Err("ổ USB".into())
+            }
+        }
+        let t2 = TestDir::new("dup-trash-err");
+        let x = file_created(&t2, "x.bin", 7, 2020);
+        let y = file_created(&t2, "y.bin", 7, 2022);
+        let groups = scan(&t2.path, &CancelToken::new()).unwrap();
+        let fix =
+            DuplicateTrashFix::new(&s(&t2), groups, KeepRule::Oldest, Arc::new(Broken)).unwrap();
+        let r = exec_any(&fix, REAL);
+        assert_eq!(r.outcome, FixOutcome::Failed);
+        assert!(r.message.contains("ổ USB"));
+        assert!(x.exists() && y.exists());
+    }
+
+    fn exec_any(fix: &dyn Fix, o: FixOptions) -> FixResult {
+        FixExecutor::new(Arc::new(FakeRestorePoints::default())).run(
+            fix,
+            o,
+            &mut |_| {},
+            &CancelToken::new(),
+        )
     }
 
     #[cfg(windows)]

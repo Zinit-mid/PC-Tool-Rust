@@ -127,7 +127,7 @@ impl ConvertResult {
     }
 }
 
-const SHARED_NOTE: &str = "PC Tool đã dùng chung Word đang mở trên máy nên không đóng Word đó.";
+const SHARED_NOTE: &str = "ToolPC đã dùng chung Word đang mở trên máy nên không đóng Word đó.";
 
 /// Thư mục tạm riêng cho một lần chạy; tự xóa khi xong, khi dừng hay khi lỗi.
 struct TempDir(PathBuf);
@@ -225,7 +225,7 @@ pub fn friendly_error(stderr: &str) -> String {
         return "Máy chưa cài Microsoft Word nên không chuyển được.".into();
     }
     if low.contains("password") || low.contains("mật khẩu") {
-        return "File có mật khẩu. PC Tool không mở file có mật khẩu; hãy bỏ mật khẩu rồi thử lại."
+        return "File có mật khẩu. ToolPC không mở file có mật khẩu; hãy bỏ mật khẩu rồi thử lại."
             .into();
     }
     if msg.is_empty() {
@@ -244,7 +244,7 @@ fn stop_own_word(marker: &Path, runner: &dyn WordRunner) -> String {
     };
     let Some(owner) = parse_marker(&text) else {
         logger::warn("Word/PDF: file đánh dấu Word không đọc được, không đóng Word nào.");
-        return "Không xác định được Word do PC Tool mở nên không đóng Word nào. Nếu thấy WINWORD.EXE chạy ẩn trong Task Manager, hãy khởi động lại máy.".into();
+        return "Không xác định được Word do ToolPC mở nên không đóng Word nào. Nếu thấy WINWORD.EXE chạy ẩn trong Task Manager, hãy khởi động lại máy.".into();
     };
     let Some(script) = kill_script(&owner) else {
         logger::info("Word/PDF: Word dùng chung với người dùng, không đóng.");
@@ -256,18 +256,18 @@ fn stop_own_word(marker: &Path, runner: &dyn WordRunner) -> String {
         .ok()
         .and_then(|o| KillOutcome::parse(&o.output));
     logger::info(&format!(
-        "Word/PDF: đóng Word của PC Tool ({owner:?}): {outcome:?}"
+        "Word/PDF: đóng Word của ToolPC ({owner:?}): {outcome:?}"
     ));
     match (outcome, out) {
-        (Some(KillOutcome::Killed), _) => "Đã đóng Word chạy ẩn do PC Tool mở.".into(),
+        (Some(KillOutcome::Killed), _) => "Đã đóng Word chạy ẩn do ToolPC mở.".into(),
         (Some(KillOutcome::Gone | KillOutcome::NotOurs | KillOutcome::NoneFound), _) => {
             String::new()
         }
         (Some(KillOutcome::Ambiguous), _) => {
-            "Không chắc Word nào là của PC Tool nên không đóng Word nào. Nếu thấy WINWORD.EXE chạy ẩn trong Task Manager, hãy khởi động lại máy.".into()
+            "Không chắc Word nào là của ToolPC nên không đóng Word nào. Nếu thấy WINWORD.EXE chạy ẩn trong Task Manager, hãy khởi động lại máy.".into()
         }
         (Some(KillOutcome::StillRunning), _) => {
-            "Đã ra lệnh đóng Word chạy ẩn do PC Tool mở nhưng Word vẫn chạy. Hãy khởi động lại máy.".into()
+            "Đã ra lệnh đóng Word chạy ẩn do ToolPC mở nhưng Word vẫn chạy. Hãy khởi động lại máy.".into()
         }
         (None, Err(e)) => format!("Không chạy được lệnh đóng Word chạy ẩn: {e}"),
         (None, Ok(o)) => format!(
@@ -797,7 +797,7 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(e.contains("Word chạy quá lâu (hơn 10 phút)"), "{e}");
-        assert!(e.contains("Đã đóng Word chạy ẩn do PC Tool mở"), "{e}");
+        assert!(e.contains("Đã đóng Word chạy ẩn do ToolPC mở"), "{e}");
         let kills = word.kill_calls();
         assert_eq!(kills.len(), 1);
         assert!(kills[0].contains("Get-Process -Id 4321"));

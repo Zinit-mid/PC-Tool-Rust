@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pctool_core::cleanup::{
-    EmptyTrashFix, GrantFullAccessFix, RecycleBin, StubbornMoveToTrashFix, WindowsRecycleBin, junk,
+    EmptyTrashFix, GrantFullAccessFix, RecycleBin, StubbornMoveToTrashFix, WindowsRecycleBin,
+    WindowsTrash, junk,
 };
 use pctool_core::defender::{DefenderControl, DefenderService, local_utc_offset_secs};
 use pctool_core::framework::{CancelToken, RestorePointService, SettingsService, logger};
@@ -247,8 +248,22 @@ fn quet_file_trung(
 }
 
 #[tauri::command]
-fn xem_truoc_chuyen_trung(state: State<'_, AppState>, ma_quet: u64) -> Result<FixPreview, String> {
-    cleanup::preview_duplicate_move(&state, ma_quet)
+fn xem_truoc_chuyen_trung(
+    state: State<'_, AppState>,
+    ma_quet: u64,
+    giu_moi_nhat: bool,
+) -> Result<FixPreview, String> {
+    cleanup::preview_duplicate_move(&state, ma_quet, giu_moi_nhat)
+}
+
+/// Nút "Xóa file trùng (vào Thùng rác)".
+#[tauri::command]
+fn xem_truoc_xoa_trung(
+    state: State<'_, AppState>,
+    ma_quet: u64,
+    giu_moi_nhat: bool,
+) -> Result<FixPreview, String> {
+    cleanup::preview_duplicate_trash(&state, ma_quet, giu_moi_nhat, Arc::new(WindowsTrash))
 }
 
 #[tauri::command]
@@ -482,6 +497,25 @@ async fn chon_video(app: AppHandle) -> Result<Option<String>, String> {
     path_text(picked)
 }
 
+/// Nút "Chọn nơi lưu..." (thẻ Cắt / Ghép): hộp Lưu file của Windows. Chỉ trả đường dẫn;
+/// lúc xem trước Rust mới kiểm tra (đuôi đúng, không ghi đè, không thư mục hệ thống).
+#[tauri::command]
+async fn chon_noi_luu_video(app: AppHandle, ten_goi_y: String) -> Result<Option<String>, String> {
+    let name: String = ten_goi_y
+        .chars()
+        .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
+        .take(120)
+        .collect();
+    let picked = video_filter(app.dialog().file().set_title("Chọn nơi lưu video"))
+        .set_file_name(if name.trim().is_empty() {
+            "video.mp4"
+        } else {
+            &name
+        })
+        .blocking_save_file();
+    path_text(picked)
+}
+
 /// Hộp chọn nhiều video (thẻ Ghép, nút Thêm...).
 #[tauri::command]
 async fn chon_nhieu_video(app: AppHandle) -> Result<Vec<String>, String> {
@@ -515,6 +549,7 @@ fn xem_truoc_cat(
     bat_dau: String,
     ket_thuc: String,
     cat_nhanh: bool,
+    noi_luu: Option<String>,
 ) -> Result<FixPreview, String> {
     video::preview_cut(
         &state,
@@ -523,6 +558,7 @@ fn xem_truoc_cat(
         &bat_dau,
         &ket_thuc,
         cat_nhanh,
+        noi_luu.as_deref(),
     )
 }
 
@@ -556,8 +592,9 @@ fn xem_truoc_ghep(
     state: State<'_, AppState>,
     services: State<'_, Services>,
     ma_quet: u64,
+    noi_luu: Option<String>,
 ) -> Result<FixPreview, String> {
-    video::preview_merge(&state, services.video.as_ref(), ma_quet)
+    video::preview_merge(&state, services.video.as_ref(), ma_quet, noi_luu.as_deref())
 }
 
 /// Mở thư mục chứa file kết quả gần nhất (Rust nhớ đường dẫn).
@@ -926,7 +963,7 @@ fn mo_lai_sau_cap_nhat(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     let exe = app_update::restart_target(&state)?;
     std::process::Command::new(&exe).spawn().map_err(|e| {
         format!(
-            "Không mở lại được PCTool ({e}). Hãy tự mở {}.",
+            "Không mở lại được ToolPC ({e}). Hãy tự mở {}.",
             exe.display()
         )
     })?;
@@ -939,7 +976,7 @@ fn mo_lai_sau_cap_nhat(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 /// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
 fn show_startup_error() {
     const SCRIPT: &str = "Add-Type -AssemblyName PresentationFramework\n\
-[void][System.Windows.MessageBox]::Show('PCTool không mở được cửa sổ. Lý do thường gặp: máy thiếu Microsoft Edge WebView2 Runtime. Hãy cài WebView2 Runtime từ trang của Microsoft rồi mở lại PCTool. Chi tiết lỗi nằm trong nhật ký ở C:\\ProgramData\\PCTool\\logs.', 'PCTool', 'OK', 'Error')";
+[void][System.Windows.MessageBox]::Show('ToolPC không mở được cửa sổ. Lý do thường gặp: máy thiếu Microsoft Edge WebView2 Runtime. Hãy cài WebView2 Runtime từ trang của Microsoft rồi mở lại ToolPC. Chi tiết lỗi nằm trong nhật ký ở C:\\ProgramData\\PCTool\\logs.', 'ToolPC', 'OK', 'Error')";
     let _ = PowerShellRunner::new(Duration::from_secs(600)).run(SCRIPT, &CancelToken::new());
 }
 
@@ -972,7 +1009,7 @@ pub fn run() {
                 let _ = handle.emit("nhat-ky", line);
             });
             logger::info(&format!(
-                "Mở PC Tool {} (giao diện Tauri).",
+                "Mở ToolPC {} (giao diện Tauri).",
                 app_update::version_text()
             ));
             app_update::cleanup_on_start(&RealUpdate);
@@ -1006,6 +1043,7 @@ pub fn run() {
             chon_file,
             quet_file_trung,
             xem_truoc_chuyen_trung,
+            xem_truoc_xoa_trung,
             goi_y_sap_xep,
             xem_truoc_sap_xep,
             ma_chuyen_vao_thung,
@@ -1031,6 +1069,7 @@ pub fn run() {
             mo_trang_video,
             chon_video,
             chon_nhieu_video,
+            chon_noi_luu_video,
             doc_thong_so_video,
             xem_truoc_cat,
             xep_video,
@@ -1074,7 +1113,7 @@ pub fn run() {
 
     if let Err(e) = result {
         // Thường gặp nhất: máy thiếu WebView2. Không có cửa sổ để báo nên ghi vào nhật ký.
-        logger::error(&format!("Không mở được cửa sổ PC Tool: {e}"));
+        logger::error(&format!("Không mở được cửa sổ ToolPC: {e}"));
         if !self_test {
             show_startup_error();
         }
