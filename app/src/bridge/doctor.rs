@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use pctool_core::doctor::ai::draft::request_draft;
 use pctool_core::doctor::ai::ollama::{DEFAULT_MODEL, DEFAULT_NUM_CTX, is_valid_model};
 use pctool_core::doctor::ai::{
     AiOutcome, AiStatus, LlmClient, OllamaClient, OllamaConfig, explain, release_vram,
@@ -21,6 +22,7 @@ use serde::Serialize;
 use super::findings::{FindingView, read_output, severity_code, views};
 use super::fixes::{self, FixPreview};
 use super::jobs::{EventSink, JobKind};
+use super::notebook::{self, EntryForm};
 use super::scans::{SCAN_EXPIRED, ScanData};
 use super::video::{MakesFile, recorded};
 use super::{AppState, lock};
@@ -32,7 +34,11 @@ pub trait DoctorServices: Send + Sync {
     fn scanner(&self) -> Arc<DoctorScanner>;
     /// Bộ nói chuyện với AI cho `model` (đã kiểm tra tên).
     fn llm(&self, model: &str) -> Result<Box<dyn LlmClient>, String>;
-    fn notebook(&self) -> NotebookState;
+    /// File Sổ tay lỗi của bạn (trang Sổ tay ghi qua đây).
+    fn notebook_store(&self) -> Notebook;
+    fn notebook(&self) -> NotebookState {
+        self.notebook_store().load()
+    }
     /// Thư mục lưu báo cáo.
     fn report_dir(&self) -> PathBuf;
 }
@@ -68,8 +74,8 @@ impl DoctorServices for RealDoctor {
             .map(|c| Box::new(c) as Box<dyn LlmClient>)
             .map_err(|e| e.explain())
     }
-    fn notebook(&self) -> NotebookState {
-        Notebook::open_default().load()
+    fn notebook_store(&self) -> Notebook {
+        Notebook::open_default()
     }
     fn report_dir(&self) -> PathBuf {
         paths::report_dir()
@@ -414,6 +420,42 @@ pub fn start_explain(
         })
 }
 
+/// Nút "AI soạn nháp mục sổ tay" cho một bằng chứng (chỉ đọc). Trả bản nháp để hiện trong form;
+/// KHÔNG lưu gì: bạn xem, sửa, bấm Lưu thì mới ghi vào sổ.
+pub fn start_draft_entry(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    svc: Arc<dyn DoctorServices>,
+    token: u64,
+    evidence_id: &str,
+    model: &str,
+) -> Result<u64, String> {
+    let (scan, _) = stored(state, token)?;
+    let ev = scan
+        .evidence_by_id(evidence_id)
+        .cloned()
+        .ok_or_else(|| "Không có bằng chứng này trong lần quét.".to_string())?;
+    let model = model_name(model)?;
+    let client = svc.llm(&model)?;
+    let today = notebook::today();
+    state
+        .jobs
+        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+            progress("Đang nhờ AI soạn nháp...");
+            let r = request_draft(client.as_ref(), &ev, &scan.masker, &today, cancel);
+            if cancel.is_cancelled() {
+                return read_output::<EntryForm>(Err(Error::Cancelled), "");
+            }
+            match r {
+                Ok(e) => read_output(
+                    Ok(EntryForm::from_entry(&e)),
+                    "AI đã soạn nháp. Hãy đọc, sửa rồi bấm Lưu.",
+                ),
+                Err(m) => read_output::<EntryForm>(Err(Error::Other(m)), ""),
+            }
+        })
+}
+
 /// Nút "Xả VRAM": bảo Ollama nhả model khỏi bộ nhớ card màn hình.
 pub fn start_release_vram(
     state: &AppState,
@@ -598,11 +640,17 @@ mod tests {
     }
 
     impl LlmClient for FakeLlm {
-        fn chat(&self, _req: &ChatRequest, _c: &CancelToken) -> Result<String, AiError> {
+        fn chat(&self, req: &ChatRequest, _c: &CancelToken) -> Result<String, AiError> {
             if !self.running {
                 return Err(AiError::NotRunning("tắt".into()));
             }
             self.chats.fetch_add(1, Ordering::SeqCst);
+            if req.system.contains("NHÁP") {
+                return Ok(r#"{"ten":"Máy tắt không sạch (của zen)","trieu_chung":"Tự khởi động lại","nguyen_nhan":["Nguồn yếu"],
+                    "cach_kiem_tra":["Xem lại nguồn"],"cac_buoc_sua":["Thay nguồn"],"rui_ro":"thấp","hoan_tac":"không cần",
+                    "tu_khoa":["kernel power"],"tham_khao":["http://bad.example"],"trang_thai":"da_hieu_qua","hanh_dong":["xoa_het"]}"#
+                    .into());
+            }
             Ok(r#"{"van_de":[{"tieu_de":"Máy tắt đột ngột","muc_do":"canh_bao","bang_chung":["E1","E99"],
                 "nguyen_nhan":"Mất điện hoặc nguồn yếu","do_chac_chan":"vua","cach_xu_ly":"Kiểm tra nguồn",
                 "can_kiem_tra_them":"Xem lại ổ cắm","muc_so_tay":[],"ma_hanh_dong":["xoa_het"]}]}"#
@@ -654,8 +702,8 @@ mod tests {
                 chats: Arc::clone(&self.chats),
             }))
         }
-        fn notebook(&self) -> NotebookState {
-            Notebook::new(self.dir.join("so-tay.json")).load()
+        fn notebook_store(&self) -> Notebook {
+            Notebook::new(self.dir.join("so-tay.json"))
         }
         fn report_dir(&self) -> PathBuf {
             self.dir.clone()
@@ -785,6 +833,40 @@ mod tests {
         assert_eq!(last(&sink, id).2.unwrap()["hasModel"], true);
         let id = start_release_vram(&st, sink.clone(), svc.clone(), "qwen3:14b").unwrap();
         assert_eq!(last(&sink, id).0, "succeeded");
+    }
+
+    #[test]
+    fn ai_draft_fills_form_but_saves_nothing() {
+        let dir = TempDir::new("doc-draft");
+        let st = state(&dir);
+        let svc = FakeDoctor::new(&dir.0, true);
+        let sink = RecordingSink::new();
+        let token = scan_token(&st, &sink, &svc);
+        let before = svc.notebook().entries.len();
+
+        let bad = |t: u64, e: &str, m: &str| {
+            start_draft_entry(&st, sink.clone(), svc.clone(), t, e, m).unwrap_err()
+        };
+        assert_eq!(bad(token, "E1", "x y"), BAD_MODEL);
+        assert_eq!(bad(token + 50, "E1", "qwen3:14b"), SCAN_EXPIRED);
+        assert!(bad(token, "E99", "qwen3:14b").contains("bằng chứng"));
+
+        let id =
+            start_draft_entry(&st, sink.clone(), svc.clone(), token, "E1", "qwen3:14b").unwrap();
+        let (o, m, d) = last(&sink, id);
+        assert_eq!(o, "succeeded", "{m}");
+        let d = d.unwrap();
+        assert_eq!(d["status"], "draft");
+        assert_eq!(d["source"], "Microsoft-Windows-Kernel-Power");
+        assert_eq!(d["codes"], serde_json::json!(["41"]));
+        assert!(
+            d["references"].as_array().unwrap().is_empty(),
+            "link http bị bỏ"
+        );
+        assert!(d.get("actions").is_none(), "form không có hành động sửa");
+        assert!(!d.to_string().contains("zen)"), "tên người dùng đã che");
+        assert_eq!(svc.notebook().entries.len(), before, "chưa lưu gì");
+        assert!(!svc.dir.join("so-tay.json").exists());
     }
 
     #[test]

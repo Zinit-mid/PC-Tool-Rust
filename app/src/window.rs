@@ -17,6 +17,7 @@ use crate::bridge::doctor::{self, DoctorInfo, DoctorServices, RealDoctor};
 use crate::bridge::installer::{
     self, CatalogView, ChangeView, InstallerServices, NewApp, RealInstaller,
 };
+use crate::bridge::notebook::{self, EntryForm, NotebookView};
 use crate::bridge::ocr::{self, OcrServices, OcrStatus, RealOcr};
 use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
 use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
@@ -795,6 +796,107 @@ fn xem_truoc_luu_bao_cao(
     doctor::preview_save_report(&state, services.doctor.as_ref(), ma_quet)
 }
 
+// ---------------------------------------------------------------- Sổ tay lỗi
+
+/// Nút "AI soạn nháp mục sổ tay" ở màn Bác sĩ (chỉ đọc, không lưu gì).
+#[tauri::command]
+fn ai_soan_nhap(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+    ma_bang_chung: String,
+    model: String,
+) -> Result<u64, String> {
+    doctor::start_draft_entry(
+        &state,
+        sink(&app),
+        Arc::clone(&services.doctor),
+        ma_quet,
+        &ma_bang_chung,
+        &model,
+    )
+}
+
+#[tauri::command]
+fn so_tay_danh_sach(services: State<'_, Services>, tim: String) -> Result<NotebookView, String> {
+    notebook::list(&services.doctor.notebook_store(), &tim)
+}
+
+#[tauri::command]
+fn so_tay_luu(services: State<'_, Services>, muc: EntryForm, moi: bool) -> notebook::ChangeView {
+    notebook::save(
+        &services.doctor.notebook_store(),
+        &muc,
+        moi,
+        &notebook::today(),
+    )
+}
+
+#[tauri::command]
+fn so_tay_xoa(services: State<'_, Services>, ma: String) -> notebook::ChangeView {
+    notebook::remove(&services.doctor.notebook_store(), &ma)
+}
+
+#[tauri::command]
+fn so_tay_hien_lai(services: State<'_, Services>) -> notebook::ChangeView {
+    notebook::restore_hidden(&services.doctor.notebook_store())
+}
+
+#[tauri::command]
+fn so_tay_da_hieu_qua(
+    services: State<'_, Services>,
+    ma: String,
+    da_sua: bool,
+    quet_lai_sach: bool,
+    xac_nhan: bool,
+) -> notebook::ChangeView {
+    notebook::mark_worked(
+        &services.doctor.notebook_store(),
+        &ma,
+        da_sua,
+        quet_lai_sach,
+        xac_nhan,
+    )
+}
+
+/// Nút "Xuất": hộp Lưu file, rồi ghi. `None` nếu bấm Hủy.
+#[tauri::command]
+async fn so_tay_xuat(
+    app: AppHandle,
+    services: State<'_, Services>,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Xuất Sổ tay lỗi")
+        .add_filter("Sổ tay lỗi", &["json"])
+        .set_file_name("pctool-so-tay.json")
+        .blocking_save_file();
+    let Some(path) = path_text(picked)? else {
+        return Ok(None);
+    };
+    notebook::export_to(&services.doctor.notebook_store(), &path).map(Some)
+}
+
+/// Nút "Nhập": hộp Mở file, rồi nhập (mục nhập vào thành Nháp). `None` nếu bấm Hủy.
+#[tauri::command]
+async fn so_tay_nhap(
+    app: AppHandle,
+    services: State<'_, Services>,
+) -> Result<Option<notebook::ChangeView>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Nhập Sổ tay lỗi")
+        .add_filter("Sổ tay lỗi", &["json"])
+        .blocking_pick_file();
+    let Some(path) = path_text(picked)? else {
+        return Ok(None);
+    };
+    notebook::import_from(&services.doctor.notebook_store(), &path).map(Some)
+}
+
 pub fn run() {
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
@@ -905,6 +1007,14 @@ pub fn run() {
             xa_vram,
             van_ban_bao_cao,
             xem_truoc_luu_bao_cao,
+            ai_soan_nhap,
+            so_tay_danh_sach,
+            so_tay_luu,
+            so_tay_xoa,
+            so_tay_hien_lai,
+            so_tay_da_hieu_qua,
+            so_tay_xuat,
+            so_tay_nhap,
         ])
         .run(tauri::generate_context!());
 

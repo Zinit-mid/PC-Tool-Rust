@@ -74,6 +74,14 @@
     "allow-giai-thich-ai",
     "allow-xa-vram",
     "allow-van-ban-bao-cao",
-    "allow-xem-truoc-luu-bao-cao"
+    "allow-xem-truoc-luu-bao-cao",
+    "allow-ai-soan-nhap",
+    "allow-so-tay-danh-sach",
+    "allow-so-tay-luu",
+    "allow-so-tay-xoa",
+    "allow-so-tay-hien-lai",
+    "allow-so-tay-da-hieu-qua",
+    "allow-so-tay-xuat",
+    "allow-so-tay-nhap"
   ]
 }

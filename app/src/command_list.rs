@@ -72,4 +72,12 @@ pub const COMMANDS: &[&str] = &[
     "xa_vram",
     "van_ban_bao_cao",
     "xem_truoc_luu_bao_cao",
+    "ai_soan_nhap",
+    "so_tay_danh_sach",
+    "so_tay_luu",
+    "so_tay_xoa",
+    "so_tay_hien_lai",
+    "so_tay_da_hieu_qua",
+    "so_tay_xuat",
+    "so_tay_nhap",
 ];
