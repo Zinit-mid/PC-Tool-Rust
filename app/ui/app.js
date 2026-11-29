@@ -31,6 +31,14 @@ function el(tag, props, ...children) {
   return node;
 }
 
+// append / replaceChildren gốc của trình duyệt in chữ "null" khi gặp null: bỏ qua null, undefined, false.
+for (const name of ["append", "prepend", "replaceChildren"]) {
+  const native = Element.prototype[name];
+  Element.prototype[name] = function (...nodes) {
+    return native.apply(this, nodes.filter((n) => n !== null && n !== undefined && n !== false));
+  };
+}
+
 /** Như replaceChildren nhưng bỏ qua null / false (phần tử không hiện). */
 function fill(node, ...children) {
   node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));

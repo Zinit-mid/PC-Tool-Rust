@@ -313,10 +313,14 @@ pub fn blocker(exe: &Path, current: Version) -> Option<String> {
     if current == DEV_VERSION {
         return Some("Đây là bản thử (0.1.0, không build từ GitHub) nên không tự cập nhật.".into());
     }
-    let name = exe.file_name().map(|n| n.to_string_lossy().into_owned());
-    if !name.is_some_and(|n| n.eq_ignore_ascii_case(ASSET)) {
+    // Người dùng hay đổi tên file (ví dụ "Tool PC.exe"): chỉ cần là file .exe, vì ta thay
+    // đúng file đang chạy theo đường dẫn. Bản tải về vẫn bắt buộc khớp SHA256 và đúng link GitHub.
+    let is_exe = exe
+        .extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("exe"));
+    if !is_exe {
         return Some(format!(
-            "Chỉ tự cập nhật được khi chạy file {ASSET} (đang chạy: {}).",
+            "Chỉ tự cập nhật được khi chạy file .exe (đang chạy: {}).",
             exe.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
@@ -828,10 +832,12 @@ mod tests {
         };
         assert!(mk(&exe, DEV_VERSION, "1").unwrap().contains("bản thử"));
         assert!(
-            mk(&t.path.join("khac.exe"), Version(0, 1, 2), "1")
+            mk(&t.path.join("khac.txt"), Version(0, 1, 2), "1")
                 .unwrap()
-                .contains(ASSET)
+                .contains(".exe")
         );
+        // Đổi tên file .exe vẫn được.
+        assert!(mk(&t.path.join("Tool PC.exe"), Version(0, 1, 2), "1").is_none());
         assert!(
             mk(&exe, Version(0, 1, 30), "1")
                 .unwrap()
