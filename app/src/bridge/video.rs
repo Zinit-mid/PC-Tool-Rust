@@ -112,7 +112,7 @@ pub fn open_page(svc: &dyn VideoServices, index: usize) -> Result<(), String> {
 // ---------------------------------------------------------------- File kết quả
 
 /// Nhớ file kết quả của cách sửa video vừa chạy xong.
-trait MakesFile: Fix {
+pub(crate) trait MakesFile: Fix {
     fn created(&self) -> Option<PathBuf>;
 }
 
@@ -163,7 +163,7 @@ impl<F: MakesFile> Fix for RecordOutput<F> {
     }
 }
 
-fn recorded<F: MakesFile + 'static>(state: &AppState, fix: F) -> Box<dyn Fix> {
+pub(crate) fn recorded<F: MakesFile + 'static>(state: &AppState, fix: F) -> Box<dyn Fix> {
     Box::new(RecordOutput {
         inner: fix,
         slot: Arc::clone(&state.last_output),

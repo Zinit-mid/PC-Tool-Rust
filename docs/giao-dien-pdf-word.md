@@ -1,6 +1,6 @@
 # Yêu cầu giao diện: Chuyển Word <-> PDF
 
-Phần lõi nằm ở `core/src/word`. Chưa có giao diện Rust (bước 5), file này ghi lại những gì giao diện phải có.
+Phần lõi nằm ở `core/src/word`. Giao diện: bước 5.6 (`app/src/bridge/word.rs`, thẻ "Word ↔ PDF").
 
 ## Chuẩn bị
 - Dòng nhắc: "Cần cài Microsoft Word trên máy. PC Tool mở Word chạy ẩn để chuyển."

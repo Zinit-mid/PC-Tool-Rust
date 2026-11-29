@@ -9,10 +9,12 @@ pub mod hardware;
 pub mod installer;
 pub mod jobs;
 pub mod log;
+pub mod ocr;
 pub mod scans;
 pub mod settings;
 pub mod uninstall;
 pub mod video;
+pub mod word;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -35,6 +37,8 @@ pub struct AppState {
     pub scans: Arc<scans::ScanStore>,
     /// File kết quả gần nhất (video...), để nút "Mở thư mục" không phải nhận đường dẫn từ giao diện.
     pub last_output: Arc<Mutex<Option<PathBuf>>>,
+    /// Kết quả chi tiết của lần chuyển Word <-> PDF gần nhất.
+    pub word_result: Arc<Mutex<Option<word::WordResultView>>>,
 }
 
 impl AppState {
@@ -47,6 +51,7 @@ impl AppState {
             log: Arc::new(LogBuffer::new()),
             scans: Arc::new(scans::ScanStore::new()),
             last_output: Arc::new(Mutex::new(None)),
+            word_result: Arc::new(Mutex::new(None)),
         }
     }
 }

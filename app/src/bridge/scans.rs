@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pctool_core::cleanup::{CleanupItem, DuplicateGroup, MoveItem, ScanSize};
+use pctool_core::ocr::OcrReport;
 use pctool_core::uninstall::{AppActivity, InstalledProgram, LeftoverFolder};
 use pctool_core::video::EncodeSettings;
 
@@ -44,6 +45,11 @@ pub enum ScanData {
         inputs: Vec<std::path::PathBuf>,
         lossless: bool,
         settings: EncodeSettings,
+    },
+    /// Kết quả đọc chữ của một file (ảnh / PDF).
+    Ocr {
+        path: std::path::PathBuf,
+        report: OcrReport,
     },
     /// Thư mục còn sót của một chương trình đã gỡ.
     Leftovers {

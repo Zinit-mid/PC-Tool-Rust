@@ -214,7 +214,7 @@ const PAGES = {
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", render: renderVideo },
-  pdf: { name: "PDF: đọc chữ & Word", desc: "Đọc chữ (OCR) từ ảnh/PDF, chuyển Word ↔ PDF.", step: "5.6" },
+  pdf: { name: "PDF: đọc chữ & Word", desc: "Đọc chữ (OCR) từ ảnh/PDF, chuyển Word ↔ PDF.", render: renderPdf },
   settings: { name: "Cài đặt", desc: "Chạy thử mặc định, Chế độ an toàn, Defender, nhật ký.", render: renderSettings },
 };
 
@@ -336,7 +336,7 @@ async function copyText(text, textarea, msgBox) {
   msgBox.replaceChildren();
   try {
     await navigator.clipboard.writeText(text);
-    msgBox.append(el("div", { class: "note ok" }, "Đã sao chép báo cáo."));
+    msgBox.append(el("div", { class: "note ok" }, "Đã sao chép."));
   } catch (e) {
     textarea.focus();
     textarea.select();
@@ -1432,6 +1432,341 @@ function renderVideo(container) {
         onClick: () => invoke("mo_trang_video", { so: i }).catch((e) => fill(msg, el("div", { class: "note bad" }, errorText(e)))),
       }, title)));
     }).catch((e) => fill(msg, el("div", { class: "note bad" }, errorText(e))));
+  }
+
+  refreshStatus();
+}
+
+// ---------- Trang PDF: Đọc chữ + Word <-> PDF ----------
+
+function renderPdf(container) {
+  const statusBox = el("div", {});
+  const jobs = el("div", {});
+  let status = null;
+  /** Các thẻ đăng ký để vẽ lại khi trạng thái đổi. */
+  const onStatus = [];
+
+  function setupButton(text, cmd) {
+    const b = el("button", { type: "button" }, text);
+    b.addEventListener("click", async () => {
+      const done = await previewAndRun(cmd, {}, jobs, (x) => { b.disabled = x; });
+      if (done && done.outcome === "succeeded") refreshStatus();
+    });
+    return b;
+  }
+
+  async function refreshStatus() {
+    try {
+      status = await invoke("trang_thai_doc_chu");
+    } catch (e) {
+      fill(statusBox, el("div", { class: "note bad" }, errorText(e)));
+      return;
+    }
+    const s = status;
+    const lines = [];
+    lines.push(s.tesseract
+      ? el("div", { class: "note ok" }, "Tesseract (đọc chữ từ ảnh): đã cài (" + s.tesseractPath + ").")
+      : el("div", { class: "note warn" }, "Tesseract (đọc chữ từ ảnh): CHƯA cài. Trang PDF có sẵn chữ vẫn đọc được. ",
+        setupButton("Cài Tesseract", "xem_truoc_cai_tesseract")));
+    if (s.tesseract) {
+      const missing = [s.vie ? null : "tiếng Việt", s.eng ? null : "tiếng Anh"].filter(Boolean);
+      lines.push(missing.length === 0
+        ? el("div", { class: "note ok" }, "Dữ liệu tiếng Việt + tiếng Anh: đã có.")
+        : el("div", { class: "note warn" }, "Thiếu dữ liệu " + missing.join(", ") + ". ",
+          setupButton("Tải dữ liệu Việt + Anh", "xem_truoc_tai_du_lieu_ocr")));
+    }
+    if (s.pdfium === "ready") {
+      lines.push(el("div", { class: "note ok" }, "Thư viện đọc PDF: đã có."));
+    } else {
+      lines.push(el("div", { class: "note warn" },
+        s.pdfium === "wrongHash"
+          ? "Thư viện đọc PDF có trên máy nhưng SAI MÃ kiểm tra nên không dùng. Hãy tải lại. "
+          : "Thư viện đọc PDF: CHƯA có. Cần để đọc chữ PDF và kiểm tra kết quả chuyển Word. ",
+        setupButton("Tải thư viện đọc PDF", "xem_truoc_tai_pdfium")));
+    }
+    fill(statusBox, lines);
+    onStatus.forEach((fn) => fn());
+  }
+
+  tabbed(container, [
+    { name: "Đọc chữ (OCR)", render: (c) => renderOcr(c) },
+    { name: "Word ↔ PDF", render: (c) => renderWord(c) },
+  ]);
+  container.prepend(statusBox);
+  container.append(jobs);
+
+  function renderOcr(c) {
+    const local = el("div", {});
+    const pathText = el("span", { class: "mono" }, "Chưa chọn file.");
+    const mode = el("select", { id: "ocr-mode" });
+    const readBtn = el("button", { type: "button", class: "primary" }, "Đọc chữ");
+    const resultBox = el("div", {});
+    let path = null;
+    let running = false;
+    let readBusy = () => {};
+    const busy = (b) => {
+      running = b;
+      pick.disabled = b;
+      readBtn.disabled = b || !path;
+      readBusy(b);
+    };
+    const pick = pickButton("Chọn file...", "chon_file_doc_chu", (p) => {
+      path = p;
+      pathText.textContent = p;
+      fill(resultBox);
+      fill(local);
+      busy(running);
+    });
+    onStatus.push(() => {
+      const keep = mode.value;
+      fill(mode, status.modes.map((t, i) => el("option", { value: String(i) }, t)));
+      if (keep) mode.value = keep;
+    });
+
+    function drawResult(d) {
+      let token = d.token;
+      const ticks = new Set();
+      const pageText = el("textarea", { class: "report", rows: 8, readonly: true });
+      const pageTitle = el("h3", {}, "Chữ của trang");
+      const pageBox = el("div", { class: "card", hidden: true }, pageTitle, pageText);
+      const all = el("textarea", { class: "report", rows: 14, readonly: true });
+      all.value = d.text;
+      const copyMsg = el("div", {});
+      const copyBtn = el("button", { type: "button" }, "Sao chép");
+      const saveBtn = el("button", { type: "button" }, "Lưu");
+      const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục");
+      const reMode = el("select", { id: "ocr-remode" }, status.modes.map((t, i) => el("option", { value: String(i) }, t)));
+      reMode.value = mode.value;
+      const reLayout = el("select", { id: "ocr-layout" }, status.layouts.map((t, i) => el("option", { value: String(i) }, t)));
+      const reBtn = el("button", { type: "button" }, "OCR lại các trang đã tick");
+      const tbody = el("tbody", {});
+      let selectedRow = -1;
+      readBusy = (b) => {
+        saveBtn.disabled = copyBtn.disabled = b;
+        reBtn.disabled = b || ticks.size === 0 || !status.tesseract;
+      };
+
+      function rows(pages) {
+        fill(tbody, pages.map((p, i) => {
+          const box = el("input", { type: "checkbox", "aria-label": "Chọn trang " + p.number });
+          box.checked = ticks.has(p.number);
+          box.addEventListener("click", (e) => e.stopPropagation());
+          box.addEventListener("change", () => {
+            if (box.checked) ticks.add(p.number); else ticks.delete(p.number);
+            readBusy(running);
+          });
+          const cls = [p.error ? "page-bad" : p.low ? "page-low" : null, i === selectedRow ? "selected" : null]
+            .filter(Boolean).join(" ");
+          return el("tr", {
+            class: cls || null,
+            onClick: () => {
+              selectedRow = i;
+              pageTitle.textContent = "Chữ của trang " + p.number;
+              pageText.value = p.text;
+              pageBox.hidden = false;
+              rows(pages);
+            },
+          },
+          el("td", {}, box),
+          el("td", { class: "num" }, p.number),
+          el("td", {}, p.method + (p.forced ? " (OCR lại)" : "")),
+          el("td", {}, p.reason),
+          el("td", { class: "num" }, p.layerChars),
+          el("td", { class: "num" }, p.ocrWords),
+          el("td", { class: "num" }, p.duplicates),
+          el("td", { class: "num" }, p.confidence === null || p.confidence === undefined ? "" : p.confidence + "%"),
+          el("td", {}, p.error || ""));
+        }));
+      }
+
+      const summary = el("p", {}, d.summary);
+      function update(nd) {
+        d = nd;
+        token = nd.token;
+        summary.textContent = nd.summary;
+        all.value = nd.text;
+        if (selectedRow >= 0 && nd.pages[selectedRow]) pageText.value = nd.pages[selectedRow].text;
+        rows(nd.pages);
+      }
+      rows(d.pages);
+
+      copyBtn.addEventListener("click", () => copyText(all.value, all, copyMsg));
+      saveBtn.addEventListener("click", async () => {
+        openBtn.hidden = true;
+        const done = await previewAndRun("xem_truoc_luu_chu", { maQuet: token }, local, busy);
+        if (done && done.outcome === "succeeded") openBtn.hidden = false;
+      });
+      openBtn.addEventListener("click", () => {
+        invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
+      });
+      reBtn.addEventListener("click", async () => {
+        busy(true);
+        fill(local);
+        const done = await runRead("doc_lai_trang", { maQuet: token, cacTrang: [...ticks].sort((a, b) => a - b),
+          kieu: Number(reMode.value), boCuc: Number(reLayout.value) }, local, "OCR lại");
+        if (done && done.data) {
+          fill(local);
+          update(done.data);
+        }
+        busy(false);
+      });
+      readBusy(false);
+
+      fill(resultBox,
+        el("div", { class: "card" },
+          el("h3", {}, "Kết quả: " + d.name),
+          summary,
+          el("div", { class: "note warn" }, status.reviewNote),
+          el("div", { class: "scroll" }, el("table", { class: "programs ocr-pages" },
+            el("thead", {}, el("tr", {},
+              el("th", {}, ""), el("th", {}, "Trang"), el("th", {}, "Cách đọc"), el("th", {}, "Lý do"),
+              el("th", {}, "Ký tự có sẵn"), el("th", {}, "Chữ OCR"), el("th", {}, "Chữ trùng đã bỏ"),
+              el("th", {}, "Độ tin cậy"), el("th", {}, "Lỗi"))),
+            tbody)),
+          el("p", { class: "hint" }, "Bấm một hàng để xem chữ của riêng trang đó. Màu vàng: OCR đọc kém, nên xem lại. Màu đỏ: trang lỗi."),
+          el("div", { class: "row" },
+            el("label", { for: "ocr-remode" }, "Kiểu đọc:"), reMode,
+            el("label", { for: "ocr-layout" }, "Bố cục:"), reLayout, reBtn),
+          status.tesseract ? null : el("p", { class: "hint" }, "OCR lại cần cài Tesseract.")),
+        pageBox,
+        el("div", { class: "card" },
+          el("h3", {}, "Toàn bộ chữ"),
+          all,
+          el("div", { class: "row" }, copyBtn, saveBtn, openBtn),
+          el("p", { class: "hint" }, "Lưu luôn tạo file .txt MỚI cạnh file gốc (tên-chu.txt), không ghi đè file nào."),
+          copyMsg));
+    }
+
+    readBtn.addEventListener("click", async () => {
+      busy(true);
+      readBusy = () => {};
+      fill(resultBox);
+      fill(local);
+      const done = await runRead("doc_chu", { duongDan: path, kieu: Number(mode.value) }, local, "Đọc chữ");
+      if (done && done.data) {
+        fill(local);
+        drawResult(done.data);
+      }
+      busy(false);
+    });
+    busy(false);
+
+    c.append(el("div", { class: "card" },
+      el("h3", {}, "Đọc chữ từ ảnh hoặc PDF"),
+      el("p", {}, "Chọn ảnh (png, jpg, bmp, tif) hoặc file PDF (tối đa 100 trang). Trang PDF có sẵn chữ thì lấy chữ có sẵn, " +
+        "trang scan thì đọc bằng OCR. Việc này chỉ đọc, không sửa file gốc."),
+      el("div", { class: "row" }, pick, pathText),
+      el("div", { class: "row" }, el("label", { for: "ocr-mode" }, "Kiểu đọc:"), mode, readBtn)),
+    local, resultBox);
+  }
+
+  function renderWord(c) {
+    const local = el("div", {});
+    const pathText = el("span", { class: "mono" }, "Chưa chọn file.");
+    const outText = el("span", { class: "mono" }, "Cạnh file gốc.");
+    const precheckBox = el("div", {});
+    const resultBox = el("div", {});
+    const toPdf = el("button", { type: "button" }, "Word sang PDF...");
+    const toWord = el("button", { type: "button" }, "PDF sang Word...");
+    const outBtn = el("button", { type: "button" }, "Chọn thư mục lưu...");
+    const sameBtn = el("button", { type: "button" }, "Lưu cạnh file gốc");
+    const convertBtn = el("button", { type: "button", class: "primary" }, "Chuyển");
+    let path = null;
+    let dir = null;
+    let outDir = "";
+    let running = false;
+    let blocked = false;
+    const busy = (b) => {
+      running = b;
+      toPdf.disabled = toWord.disabled = outBtn.disabled = sameBtn.disabled = b;
+      convertBtn.disabled = b || !path || blocked;
+    };
+
+    async function choose(direction) {
+      let p;
+      try {
+        p = await invoke("chon_file_word", { huong: direction });
+      } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+        return;
+      }
+      if (!p) return;
+      path = p;
+      dir = direction;
+      blocked = false;
+      pathText.textContent = (direction === "wordToPdf" ? "Word sang PDF: " : "PDF sang Word: ") + p;
+      convertBtn.textContent = "Chuyển";
+      fill(precheckBox);
+      fill(resultBox);
+      fill(local);
+      if (direction === "pdfToWord") {
+        busy(true);
+        const done = await runRead("xem_truoc_pdf", { duongDan: p }, local, "Xem trước file PDF");
+        if (done && done.data) {
+          fill(local);
+          const d = done.data;
+          const warn = d.warnings.length > 0 || d.general.length > 0;
+          if (warn) convertBtn.textContent = "Vẫn chuyển";
+          fill(precheckBox, el("div", { class: "card" },
+            el("h3", {}, "Xem trước"),
+            el("div", { class: "note " + (!d.available || warn ? "warn" : "ok") }, d.summary),
+            d.general.map((g) => el("p", {}, g)),
+            d.warnings.length ? el("ul", {}, d.warnings.map((w) => el("li", {}, "Trang " + w.page + ": " + w.text))) : null,
+            d.hasScanned ? el("p", { class: "hint" },
+              "Trang scan chỉ chuyển thành ảnh trong Word. Muốn lấy chữ, hãy dùng thẻ Đọc chữ (OCR).") : null,
+            warn ? el("p", { class: "hint" }, "Vẫn muốn chuyển thì bấm \"Vẫn chuyển\"; không thì chọn file khác.") : null));
+        } else if (done) {
+          // File có mật khẩu / hỏng: không cho chuyển.
+          blocked = true;
+        }
+        busy(false);
+      } else {
+        busy(false);
+      }
+    }
+
+    toPdf.addEventListener("click", () => choose("wordToPdf"));
+    toWord.addEventListener("click", () => choose("pdfToWord"));
+    outBtn.addEventListener("click", async () => {
+      try {
+        const d = await invoke("chon_thu_muc");
+        if (d) { outDir = d; outText.textContent = d; }
+      } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+      }
+    });
+    sameBtn.addEventListener("click", () => { outDir = ""; outText.textContent = "Cạnh file gốc."; });
+
+    convertBtn.addEventListener("click", async () => {
+      fill(resultBox);
+      const done = await previewAndRun("xem_truoc_chuyen_word", { huong: dir, duongDan: path, thuMuc: outDir }, local, busy);
+      if (!done || done.outcome !== "succeeded") return;
+      let r = null;
+      try { r = await invoke("ket_qua_chuyen_word"); } catch (e) { /* đã có câu báo trong khung việc */ }
+      if (!r) return;
+      fill(local);
+      const openFile = el("button", { type: "button" }, "Mở file");
+      const openDir = el("button", { type: "button" }, "Mở thư mục");
+      openFile.addEventListener("click", () => invoke("mo_file_ket_qua").catch((e) => showMessage("Không mở được", errorText(e))));
+      openDir.addEventListener("click", () => invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e))));
+      fill(resultBox, el("div", { class: "card" },
+        el("h3", {}, "Kết quả: " + r.fileName),
+        el("div", { class: "note " + (r.suspect ? "warn" : "ok") },
+          r.lines.map((l) => el("div", { class: l.bold ? "strong" : null }, l.text))),
+        el("div", { class: "row" }, openFile, openDir)));
+    });
+    busy(false);
+
+    c.append(el("div", { class: "card" },
+      el("h3", {}, "Chuyển Word ↔ PDF"),
+      el("div", { class: "note warn" }, "Cần cài Microsoft Word trên máy. PC Tool mở Word chạy ẩn để chuyển."),
+      el("p", {}, "Luôn tạo file MỚI, không sửa file gốc. Mỗi lần một file."),
+      el("div", { class: "row" }, toPdf, toWord),
+      el("div", { class: "row" }, pathText),
+      el("div", { class: "row" }, el("span", {}, "Lưu vào:"), outText, outBtn, sameBtn),
+      el("p", { class: "hint" }, "Không lưu được vào thư mục Windows, Program Files hay đường dẫn mạng."),
+      el("div", { class: "row" }, convertBtn),
+      dryRunHint()), precheckBox, local, resultBox);
   }
 
   refreshStatus();

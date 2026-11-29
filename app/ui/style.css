@@ -217,3 +217,10 @@ ol.file-list { margin: 8px 0; padding-left: 28px; min-height: 40px; max-height: 
 ol.file-list li { padding: 3px 6px; cursor: pointer; }
 ol.file-list li:hover { background: #f3f7fd; }
 ol.file-list li.selected { background: #dbe8fd; }
+
+/* Đọc chữ: bảng từng trang */
+.scroll { overflow-x: auto; }
+table.ocr-pages tr.page-low { background: var(--warn-bg); }
+table.ocr-pages tr.page-bad { background: var(--bad-bg); }
+table.ocr-pages tr.selected { background: #dbe8fd; }
+.strong { font-weight: 700; }
