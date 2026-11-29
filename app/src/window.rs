@@ -18,6 +18,7 @@ use crate::bridge::installer::{
 };
 use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
 use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
+use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoStatus};
 use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log,
 };
@@ -37,6 +38,7 @@ struct Services {
     recycle_bin: Arc<dyn RecycleBin>,
     installer: Arc<dyn InstallerServices>,
     uninstall: Arc<dyn UninstallServices>,
+    video: Arc<dyn VideoServices>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -432,6 +434,128 @@ fn xem_truoc_chuyen_tan_du(
     uninstall::preview_move_leftovers(&state, services.uninstall.as_ref(), ma_quet)
 }
 
+// ---------------------------------------------------------------- Video
+
+#[tauri::command]
+fn trang_thai_video(services: State<'_, Services>) -> VideoStatus {
+    video::status(services.video.as_ref())
+}
+
+#[tauri::command]
+fn xem_truoc_cai_ffmpeg(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<FixPreview, String> {
+    video::preview_install_ffmpeg(&state, services.video.as_ref())
+}
+
+/// Ba nút trang web công cụ: chỉ gửi số thứ tự.
+#[tauri::command]
+fn mo_trang_video(services: State<'_, Services>, so: usize) -> Result<(), String> {
+    video::open_page(services.video.as_ref(), so)
+}
+
+fn video_filter(
+    b: tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>,
+) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    let exts: Vec<&str> = pctool_core::video::info::EXTENSIONS
+        .iter()
+        .map(|e| e.trim_start_matches('.'))
+        .collect();
+    b.add_filter("Video", &exts)
+}
+
+/// Hộp "Chọn file" video (thẻ Cắt).
+#[tauri::command]
+async fn chon_video(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = video_filter(app.dialog().file().set_title("Chọn video")).blocking_pick_file();
+    path_text(picked)
+}
+
+/// Hộp chọn nhiều video (thẻ Ghép, nút Thêm...).
+#[tauri::command]
+async fn chon_nhieu_video(app: AppHandle) -> Result<Vec<String>, String> {
+    let picked = video_filter(app.dialog().file().set_title("Thêm video để ghép"))
+        .blocking_pick_files()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for p in picked {
+        if let Some(t) = path_text(Some(p))? {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn doc_thong_so_video(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+) -> Result<u64, String> {
+    video::start_info(&state, sink(&app), Arc::clone(&services.video), &duong_dan)
+}
+
+#[tauri::command]
+fn xem_truoc_cat(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+    bat_dau: String,
+    ket_thuc: String,
+    cat_nhanh: bool,
+) -> Result<FixPreview, String> {
+    video::preview_cut(
+        &state,
+        services.video.as_ref(),
+        &duong_dan,
+        &bat_dau,
+        &ket_thuc,
+        cat_nhanh,
+    )
+}
+
+#[tauri::command]
+fn xep_video(cac_file: Vec<String>, theo_ngay: bool) -> Result<Vec<String>, String> {
+    video::sort_files(&cac_file, theo_ngay)
+}
+
+/// Nút "Kiểm tra" trước khi ghép (chỉ đọc).
+#[tauri::command]
+fn kiem_tra_ghep(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    cac_file: Vec<String>,
+    ghep_nhanh: bool,
+    ma_hoa: EncodeChoice,
+) -> Result<u64, String> {
+    video::start_merge_check(
+        &state,
+        sink(&app),
+        Arc::clone(&services.video),
+        &cac_file,
+        ghep_nhanh,
+        &ma_hoa,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_ghep(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+) -> Result<FixPreview, String> {
+    video::preview_merge(&state, services.video.as_ref(), ma_quet)
+}
+
+/// Mở thư mục chứa file kết quả gần nhất (Rust nhớ đường dẫn).
+#[tauri::command]
+fn mo_thu_muc_ket_qua(state: State<'_, AppState>) -> Result<(), String> {
+    log::open_in_explorer(&video::last_output_folder(&state)?)
+}
+
 pub fn run() {
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
@@ -447,6 +571,7 @@ pub fn run() {
             recycle_bin: Arc::new(WindowsRecycleBin),
             installer: Arc::new(RealInstaller::new()),
             uninstall: Arc::new(RealUninstall),
+            video: Arc::new(RealVideo),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -506,6 +631,17 @@ pub fn run() {
             xem_truoc_dung_chuong_trinh,
             quet_tan_du,
             xem_truoc_chuyen_tan_du,
+            trang_thai_video,
+            xem_truoc_cai_ffmpeg,
+            mo_trang_video,
+            chon_video,
+            chon_nhieu_video,
+            doc_thong_so_video,
+            xem_truoc_cat,
+            xep_video,
+            kiem_tra_ghep,
+            xem_truoc_ghep,
+            mo_thu_muc_ket_qua,
         ])
         .run(tauri::generate_context!());
 

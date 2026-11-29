@@ -210,3 +210,10 @@ table.programs tbody tr:hover { background: #f3f7fd; }
 table.programs tr.selected { background: #dbe8fd; }
 table.programs tr.blocked td { color: var(--muted); }
 input[type="text"]#un-search { min-width: 220px; }
+
+/* Ghép video: danh sách file có số thứ tự, bấm để chọn. */
+ol.file-list { margin: 8px 0; padding-left: 28px; min-height: 40px; max-height: 260px; overflow-y: auto;
+  background: #fff; border: 1px solid #c9d1db; border-radius: 4px; }
+ol.file-list li { padding: 3px 6px; cursor: pointer; }
+ol.file-list li:hover { background: #f3f7fd; }
+ol.file-list li.selected { background: #dbe8fd; }

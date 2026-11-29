@@ -213,7 +213,7 @@ const PAGES = {
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
-  video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", step: "5.5" },
+  video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", render: renderVideo },
   pdf: { name: "PDF: đọc chữ & Word", desc: "Đọc chữ (OCR) từ ảnh/PDF, chuyển Word ↔ PDF.", step: "5.6" },
   settings: { name: "Cài đặt", desc: "Chạy thử mặc định, Chế độ an toàn, Defender, nhật ký.", render: renderSettings },
 };
@@ -1146,6 +1146,295 @@ function renderUninstall(container) {
       el("div", { class: "row" }, activityBtn, stopBtn, leftoverBtn, moveBtn),
       dryRunHint()),
     jobs, info, extra, tableBox);
+}
+
+// ---------- Trang Cắt / ghép video ----------
+
+function renderVideo(container) {
+  const statusBox = el("div", {});
+  const jobs = el("div", {});
+  let installed = false;
+  /** Các thẻ đăng ký để bật/tắt nút khi FFmpeg đổi trạng thái. */
+  const onStatus = [];
+
+  async function refreshStatus() {
+    let s;
+    try {
+      s = await invoke("trang_thai_video");
+    } catch (e) {
+      fill(statusBox, el("div", { class: "note bad" }, errorText(e)));
+      return null;
+    }
+    installed = s.installed;
+    const installBtn = el("button", { type: "button", class: "primary" }, "Cài FFmpeg");
+    installBtn.addEventListener("click", async () => {
+      const done = await previewAndRun("xem_truoc_cai_ffmpeg", {}, jobs, (b) => { installBtn.disabled = b; });
+      if (done && done.outcome === "succeeded") {
+        const again = await refreshStatus();
+        if (again && !again.installed) {
+          jobs.append(el("div", { class: "note warn" },
+            "Đã cài nhưng app chưa thấy FFmpeg. Hãy đóng và mở lại PC Tool."));
+        }
+      }
+    });
+    fill(statusBox, installed
+      ? el("div", { class: "note ok" }, "FFmpeg: đã cài (" + s.ffmpeg + ").")
+      : el("div", { class: "note warn" }, "FFmpeg: CHƯA cài. Cần FFmpeg để cắt / ghép video. ", installBtn));
+    onStatus.forEach((fn) => fn());
+    return s;
+  }
+
+  tabbed(container, [
+    { name: "Cắt video", render: (c) => renderCut(c) },
+    { name: "Ghép video", render: (c) => renderMerge(c) },
+    { name: "Trang web công cụ", render: (c) => renderVideoPages(c) },
+  ]);
+  container.prepend(statusBox);
+  container.append(jobs);
+
+  function renderCut(c) {
+    const local = el("div", {});
+    const pathText = el("span", { class: "mono" }, "Chưa chọn file.");
+    const infoBox = el("div", {});
+    const start = el("input", { type: "text", id: "cut-start", value: "0", autocomplete: "off" });
+    const end = el("input", { type: "text", id: "cut-end", autocomplete: "off" });
+    const fast = el("input", { type: "checkbox", id: "cut-fast" });
+    const cutBtn = el("button", { type: "button", class: "primary" }, "Cắt");
+    const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục chứa file kết quả");
+    let path = null;
+    let running = false;
+    const busy = (b) => {
+      running = b;
+      pick.disabled = b;
+      cutBtn.disabled = b || !path || !installed;
+    };
+    const pick = el("button", { type: "button" }, "Chọn file...");
+    pick.addEventListener("click", async () => {
+      let p;
+      try {
+        p = await invoke("chon_video");
+      } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+        return;
+      }
+      if (!p) return;
+      path = p;
+      pathText.textContent = p;
+      fill(infoBox);
+      fill(local);
+      busy(running);
+      if (!installed) return;
+      busy(true);
+      const done = await runRead("doc_thong_so_video", { duongDan: p }, local, "Đọc thông số video");
+      if (done && done.data) {
+        fill(local);
+        const d = done.data;
+        fill(infoBox, el("p", {}, d.name + ": " + d.duration + ". " + d.summary));
+        end.value = d.endText;
+      }
+      busy(false);
+    });
+    cutBtn.addEventListener("click", async () => {
+      openBtn.hidden = true;
+      const done = await previewAndRun("xem_truoc_cat",
+        { duongDan: path, batDau: start.value, ketThuc: end.value, catNhanh: fast.checked }, local, busy);
+      if (done && done.outcome === "succeeded") openBtn.hidden = false;
+    });
+    openBtn.addEventListener("click", () => {
+      invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
+    });
+    onStatus.push(() => busy(running));
+    busy(false);
+
+    c.append(el("div", { class: "card" },
+      el("h3", {}, "Cắt một đoạn video"),
+      el("div", { class: "row" }, pick, pathText),
+      infoBox,
+      el("div", { class: "row" },
+        el("label", { for: "cut-start" }, "Bắt đầu:"), start,
+        el("label", { for: "cut-end" }, "Kết thúc:"), end),
+      el("p", { class: "hint" }, "Gõ số giây (90) hoặc phút:giây (1:30) hoặc giờ:phút:giây (01:02:03, 00:01:30.5)."),
+      el("div", { class: "row" }, el("label", { for: "cut-fast" }, fast, " Cắt nhanh (không mã hóa lại)")),
+      el("p", { class: "hint" }, "Cắt nhanh: rất nhanh, giữ nguyên chất lượng, nhưng điểm cắt có thể lệch vài giây. " +
+        "Không chọn: cắt đúng điểm nhưng lâu hơn. File mới nằm cạnh file gốc, file gốc giữ nguyên."),
+      el("div", { class: "row" }, cutBtn, openBtn),
+      dryRunHint()), local);
+  }
+
+  function renderMerge(c) {
+    const local = el("div", {});
+    const listBox = el("ol", { class: "file-list" });
+    const checkBox = el("div", {});
+    let files = [];
+    let selected = -1;
+    let token = null;
+    let running = false;
+    const fast = el("input", { type: "checkbox", id: "merge-fast" });
+    const res = el("select", { id: "merge-res" },
+      [["same", "Như file đầu"], ["720", "720p"], ["1080", "1080p"], ["1440", "1440p"], ["2160", "4K"]]
+        .map(([v, t]) => el("option", { value: v, selected: v === "1080" }, t)));
+    const orient = el("select", { id: "merge-orient" },
+      [["auto", "Theo file đầu"], ["landscape", "Ngang"], ["portrait", "Dọc"]]
+        .map(([v, t]) => el("option", { value: v }, t)));
+    const fps = el("select", { id: "merge-fps" },
+      [["same", "Như file đầu"], ["24", "24"], ["25", "25"], ["30", "30"], ["50", "50"], ["60", "60"]]
+        .map(([v, t]) => el("option", { value: v, selected: v === "30" }, t)));
+    const encodeRow = el("div", { class: "row" },
+      el("label", { for: "merge-res" }, "Độ phân giải:"), res,
+      el("label", { for: "merge-orient" }, "Khung:"), orient,
+      el("label", { for: "merge-fps" }, "Hình/giây:"), fps);
+
+    const addBtn = el("button", { type: "button" }, "Thêm...");
+    const removeBtn = el("button", { type: "button" }, "Bỏ mục chọn");
+    const upBtn = el("button", { type: "button" }, "Lên");
+    const downBtn = el("button", { type: "button" }, "Xuống");
+    const byName = el("button", { type: "button" }, "Xếp theo tên");
+    const byDate = el("button", { type: "button" }, "Xếp theo ngày");
+    const checkBtn = el("button", { type: "button" }, "Kiểm tra");
+    const mergeBtn = el("button", { type: "button", class: "primary" }, "Ghép");
+    const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục chứa file kết quả");
+
+    const busy = (b) => {
+      running = b;
+      [addBtn, byName, byDate].forEach((x) => { x.disabled = b; });
+      removeBtn.disabled = upBtn.disabled = downBtn.disabled = b || selected < 0;
+      checkBtn.disabled = b || files.length < 2 || !installed;
+      mergeBtn.disabled = b || token === null || !installed;
+    };
+    /** Đổi danh sách / cài đặt thì phải Kiểm tra lại. */
+    const changed = () => {
+      token = null;
+      fill(checkBox);
+      draw();
+    };
+    const baseName = (p) => p.split(/[\\/]/).pop();
+
+    function draw() {
+      fill(listBox, files.map((f, i) => el("li", {
+        class: i === selected ? "selected" : null, title: f,
+        onClick: () => { selected = i; draw(); },
+      }, baseName(f))));
+      encodeRow.hidden = fast.checked;
+      busy(running);
+    }
+
+    async function sortBy(byDateFlag) {
+      try {
+        files = await invoke("xep_video", { cacFile: files, theoNgay: byDateFlag });
+        selected = -1;
+        changed();
+      } catch (e) {
+        fill(local, el("div", { class: "note bad" }, errorText(e)));
+      }
+    }
+
+    addBtn.addEventListener("click", async () => {
+      let picked;
+      try {
+        picked = await invoke("chon_nhieu_video");
+      } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+        return;
+      }
+      // File mới: xếp theo tên rồi nối vào cuối, bỏ file đã có.
+      const have = new Set(files.map((f) => f.toLowerCase()));
+      let fresh = picked.filter((p) => !have.has(p.toLowerCase()));
+      if (fresh.length > 1) {
+        try { fresh = await invoke("xep_video", { cacFile: fresh, theoNgay: false }); } catch (e) { /* giữ thứ tự chọn */ }
+      }
+      const room = 50 - files.length;
+      if (fresh.length > room) {
+        await showMessage("Quá nhiều file", "Mỗi lần ghép tối đa 50 file. Chỉ thêm " + Math.max(room, 0) + " file đầu.");
+        fresh = fresh.slice(0, Math.max(room, 0));
+      }
+      files = files.concat(fresh);
+      changed();
+    });
+    removeBtn.addEventListener("click", () => {
+      files.splice(selected, 1);
+      selected = Math.min(selected, files.length - 1);
+      changed();
+    });
+    upBtn.addEventListener("click", () => {
+      if (selected > 0) {
+        [files[selected - 1], files[selected]] = [files[selected], files[selected - 1]];
+        selected -= 1;
+        changed();
+      }
+    });
+    downBtn.addEventListener("click", () => {
+      if (selected >= 0 && selected < files.length - 1) {
+        [files[selected + 1], files[selected]] = [files[selected], files[selected + 1]];
+        selected += 1;
+        changed();
+      }
+    });
+    byName.addEventListener("click", () => sortBy(false));
+    byDate.addEventListener("click", () => sortBy(true));
+    [fast, res, orient, fps].forEach((x) => x.addEventListener("change", changed));
+
+    checkBtn.addEventListener("click", async () => {
+      busy(true);
+      token = null;
+      fill(checkBox);
+      fill(local);
+      const done = await runRead("kiem_tra_ghep", { cacFile: files, ghepNhanh: fast.checked,
+        maHoa: { resolution: res.value, orientation: orient.value, frameRate: fps.value } }, local, "Kiểm tra trước khi ghép");
+      if (done && done.data) {
+        fill(local);
+        const d = done.data;
+        token = d.token;
+        fill(checkBox, el("div", { class: "card" },
+          el("h3", {}, "Thông số (" + d.files.length + " file, tổng " + d.total + ")"),
+          el("ol", {}, d.files.map((f) => el("li", {}, f.name + ": " + f.duration + ". " + f.summary))),
+          d.target ? el("p", {}, "File ghép: " + d.target) : null,
+          ...d.notes.map((n) => el("div", { class: "note ok" }, n)),
+          d.problems.length ? el("div", { class: "note bad" }, d.problems.map((p) => el("div", {}, p))) : null,
+          d.problems.length ? null : el("p", { class: "hint" }, "Ghép được. Bấm Ghép để bắt đầu.")));
+      }
+      busy(false);
+    });
+    mergeBtn.addEventListener("click", async () => {
+      openBtn.hidden = true;
+      const done = await previewAndRun("xem_truoc_ghep", { maQuet: token }, local, busy);
+      if (done && done.outcome === "succeeded") openBtn.hidden = false;
+    });
+    openBtn.addEventListener("click", () => {
+      invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
+    });
+    onStatus.push(() => busy(running));
+    draw();
+
+    c.append(el("div", { class: "card" },
+      el("h3", {}, "Ghép nhiều video thành một"),
+      el("p", {}, "Thêm video theo đúng thứ tự muốn ghép (bấm vào một dòng để chọn, rồi Lên / Xuống). " +
+        "Bấm Kiểm tra trước, rồi mới Ghép. File mới nằm cạnh file đầu tiên."),
+      el("div", { class: "row" }, addBtn, removeBtn, upBtn, downBtn, byName, byDate),
+      listBox,
+      el("div", { class: "row" }, el("label", { for: "merge-fast" }, fast, " Ghép nhanh (không mã hóa lại)")),
+      el("p", { class: "hint" }, "Ghép nhanh chỉ dùng được khi mọi file cùng thông số (cùng máy quay, cùng cài đặt). " +
+        "Không chọn: mã hóa lại theo 3 ô dưới, lâu hơn nhưng ghép được mọi loại file."),
+      encodeRow,
+      el("div", { class: "row" }, checkBtn, mergeBtn, openBtn),
+      dryRunHint()), checkBox, local);
+  }
+
+  function renderVideoPages(c) {
+    const msg = el("div", {});
+    const box = el("div", { class: "row" });
+    c.append(el("div", { class: "card" },
+      el("h3", {}, "Trang web công cụ cắt / ghép video"),
+      el("p", {}, "Nếu cần làm nhiều hơn, bạn có thể dùng các phần mềm miễn phí này. PC Tool chỉ mở trang web, " +
+        "không tự tải hay cài gì."),
+      box, msg));
+    invoke("trang_thai_video").then((s) => {
+      fill(box, s.pages.map((title, i) => el("button", { type: "button",
+        onClick: () => invoke("mo_trang_video", { so: i }).catch((e) => fill(msg, el("div", { class: "note bad" }, errorText(e)))),
+      }, title)));
+    }).catch((e) => fill(msg, el("div", { class: "note bad" }, errorText(e))));
+  }
+
+  refreshStatus();
 }
 
 async function toggleSafeMode(on) {
