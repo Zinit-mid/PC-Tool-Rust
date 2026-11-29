@@ -52,6 +52,10 @@ const app = {
   jobListeners: new Map(),
   /** Trang đang mở (null: Trang chủ). */
   page: null,
+  /** Kết quả ô Tình trạng nhanh (đọc lại khi bấm "Đọc lại"). */
+  overview: null,
+  /** Tên model AI người dùng gõ (chỉ nhớ trong lần mở app). */
+  doctorModel: "",
   /** Lỗi của lần đổi cài đặt gần nhất, hiện ở đầu trang Cài đặt. */
   settingsError: null,
 };
@@ -207,7 +211,7 @@ const GROUPS = [
 ];
 
 const PAGES = {
-  doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), giải thích lỗi, Sổ tay lỗi.", step: "5.7" },
+  doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), AI giải thích lỗi, xuất báo cáo.", render: renderDoctor },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
@@ -243,7 +247,7 @@ function showPage(id) {
 }
 
 function renderHome() {
-  const root = el("div", {});
+  const root = el("div", {}, renderOverview());
   for (const group of GROUPS) {
     root.append(el("div", { class: "group-title" }, group.title));
     root.append(el("div", { class: "tiles" }, group.items.map((id) => {
@@ -1435,6 +1439,220 @@ function renderVideo(container) {
   }
 
   refreshStatus();
+}
+
+// ---------- Tổng quan (Trang chủ) ----------
+
+/** Ô "Tình trạng nhanh": đọc lần đầu mở Trang chủ, sau đó giữ kết quả cho tới khi bấm Đọc lại. */
+function renderOverview() {
+  const box = el("div", { class: "card overview" });
+  const body = el("div", {});
+  const jobs = el("div", {});
+  const again = el("button", { type: "button", class: "small" }, "Đọc lại");
+  const levelClass = { ok: "ok", warn: "warn", info: "info", unknown: "unknown" };
+
+  function draw(items) {
+    fill(body, el("ul", { class: "overview-list" }, items.map((it) => el("li", {},
+      el("button", {
+        type: "button", class: "overview-row lv-" + (levelClass[it.level] || "unknown"),
+        title: "Mở màn hình liên quan",
+        onClick: () => showPage(it.page),
+      }, el("span", { class: "overview-label" }, it.label), el("span", {}, it.text))))));
+  }
+
+  async function load() {
+    again.disabled = true;
+    fill(jobs);
+    fill(body, el("p", { class: "hint" }, "Đang đọc... (Defender và ổ đĩa mất vài giây)"));
+    const done = await runRead("tong_quan", {}, jobs, "Đọc tình trạng nhanh");
+    if (done && done.data) {
+      fill(jobs);
+      app.overview = done.data;
+      draw(done.data);
+    } else {
+      fill(body);
+    }
+    again.disabled = false;
+  }
+  again.addEventListener("click", load);
+
+  box.append(el("div", { class: "row" }, el("h3", {}, "Tình trạng nhanh"), again),
+    el("p", { class: "hint" }, "Chỉ đọc, không thay đổi gì. Bấm một dòng để mở màn hình liên quan."),
+    body, jobs);
+  if (app.overview) draw(app.overview); else load();
+  return box;
+}
+
+// ---------- Trang Bác sĩ máy tính ----------
+
+function fmtTime(secs) {
+  if (secs === null || secs === undefined) return "không rõ";
+  return new Date(secs * 1000).toLocaleString("vi-VN");
+}
+
+function renderDoctor(container) {
+  const jobs = el("div", {});
+  const scanBox = el("div", {});
+  const aiBox = el("div", {});
+  const reportMsg = el("div", {});
+  const scanBtn = el("button", { type: "button", class: "primary" }, "Quét máy");
+  const model = el("input", { type: "text", id: "doctor-model", autocomplete: "off", spellcheck: "false" });
+  const checkBtn = el("button", { type: "button" }, "Kiểm tra Ollama");
+  const aiBtn = el("button", { type: "button" }, "Nhờ AI giải thích");
+  const vramBtn = el("button", { type: "button" }, "Xả VRAM");
+  const copyBtn = el("button", { type: "button" }, "Sao chép báo cáo");
+  const saveBtn = el("button", { type: "button" }, "Xuất báo cáo");
+  const openBtn = el("button", { type: "button", hidden: true }, "Mở thư mục");
+  const reportText = el("textarea", { class: "report", rows: 10, readonly: true });
+  const reportBox = el("details", {}, el("summary", {}, "Xem báo cáo"), reportText);
+  const adminNote = el("div", {});
+  let token = null;
+  let running = false;
+
+  const busy = (b) => {
+    running = b;
+    scanBtn.disabled = b;
+    checkBtn.disabled = vramBtn.disabled = b;
+    aiBtn.disabled = copyBtn.disabled = saveBtn.disabled = b || token === null;
+  };
+
+  invoke("thong_tin_bac_si").then((info) => {
+    if (!model.value) model.value = app.doctorModel || info.defaultModel;
+    fill(adminNote, el("p", { class: "hint" }, "Cần quyền Administrator để đọc: " + info.needsAdmin.join("; ") +
+      ". PC Tool luôn chạy với quyền này; nếu thiếu, kết quả sẽ ghi rõ."));
+  }).catch((e) => fill(adminNote, el("div", { class: "note bad" }, errorText(e))));
+  // Tên model chỉ nhớ trong lần mở app này.
+  model.addEventListener("change", () => { app.doctorModel = model.value.trim(); });
+
+  function drawScan(d) {
+    const rows = d.evidence.map((e) => el("details", { class: "evidence sev-" + e.severity },
+      el("summary", {}, el("strong", {}, e.id), " [" + e.severityLabel + "] " + e.summary +
+        (e.count > 1 ? " (" + e.count + " lần)" : "")),
+      el("div", { class: "hint" }, "Phần: " + e.area + ". Nguồn: " + e.source + ", mã " + e.code +
+        ". Lần đầu: " + fmtTime(e.firstSeen) + ". Gần nhất: " + fmtTime(e.lastSeen) + "."),
+      e.sample ? el("pre", { class: "sample" }, e.sample) : null));
+    fill(scanBox,
+      d.cancelled ? el("div", { class: "note warn" }, "Đã bấm Dừng giữa chừng: kết quả chưa đầy đủ.") : null,
+      d.isAdmin === false ? el("div", { class: "note warn" }, "App không có quyền Administrator: một số mục sẽ thiếu.") : null,
+      el("div", { class: "card" }, el("h3", {}, "Các phần đã quét"),
+        el("ul", {}, d.sections.map((s) => el("li", { class: "section-" + s.state },
+          el("strong", {}, s.label + ": "), s.text,
+          s.notes.length ? el("div", { class: "hint" }, s.notes.join(" ")) : null)))),
+      el("div", { class: "card" }, el("h3", {}, "Vấn đề (app tự quét, không cần AI)"),
+        findingsTable(d.findings, "Không thấy dấu hiệu lỗi trong các phần đọc được.")),
+      el("div", { class: "card" }, el("h3", {}, "Bằng chứng (" + d.evidence.length + ")"),
+        d.evidence.length ? el("p", { class: "hint" }, "Bấm một dòng để xem chi tiết. Tên người dùng, tên máy, IP... đã được che.") : null,
+        rows,
+        d.dropped ? el("p", { class: "hint" }, "Bỏ bớt " + d.dropped + " bằng chứng ít quan trọng vì quá nhiều.") : null));
+  }
+
+  function drawAi(a) {
+    const head = {
+      done: el("div", { class: "note ok" }, "AI đã trả lời. App đã kiểm tra lại câu trả lời (AI vẫn có thể sai)."),
+      partial: el("div", { class: "note warn" }, "Chỉ có giải thích cho một phần. Lý do: " + a.reason),
+      unavailable: el("div", { class: "note warn" }, "Chưa có giải thích AI vì: " + a.reason),
+    }[a.status];
+    fill(aiBox, el("div", { class: "card" }, el("h3", {}, "Giải thích của AI"), head,
+      a.diagnoses.map((g) => el("div", { class: "diagnosis sev-" + g.severity },
+        el("h4", {}, "[" + g.severityLabel + "] " + g.title),
+        el("p", { class: "tag" }, g.label + ". Độ chắc chắn: " + g.confidence +
+          (g.evidence.length ? ". Bằng chứng: " + g.evidence.join(", ") : "")),
+        el("p", {}, el("strong", {}, "Nguyên nhân có thể: "), g.cause),
+        el("p", {}, el("strong", {}, "Cách xử lý: "), g.remedy),
+        g.moreChecks ? el("p", {}, el("strong", {}, "Cần kiểm tra thêm: "), g.moreChecks) : null,
+        g.notebook.length ? el("p", { class: "hint" }, "Sổ tay: " +
+          g.notebook.map((n) => n.title + " (" + n.status + ", " + n.kind + ")").join("; ")) : null,
+        g.actions.length ? el("div", { class: "hint" }, "Gợi ý (chưa có nút sửa, bạn tự làm nếu muốn): ",
+          el("ul", {}, g.actions.map((x) => el("li", {}, x.title + ": " + x.what + " Rủi ro: " + x.risk)))) : null,
+        g.appNotes.length ? el("div", { class: "hint" }, "App đã sửa câu trả lời: " + g.appNotes.join(" ")) : null)),
+      a.warnings.length ? el("div", { class: "hint" }, el("strong", {}, "Ghi chú của app: "),
+        el("ul", {}, a.warnings.map((w) => el("li", {}, w)))) : null));
+  }
+
+  scanBtn.addEventListener("click", async () => {
+    busy(true);
+    token = null;
+    fill(jobs); fill(scanBox); fill(aiBox); fill(reportMsg);
+    openBtn.hidden = true;
+    reportText.value = "";
+    const done = await runRead("quet_bac_si", {}, jobs, "Quét máy");
+    if (done && done.data) {
+      token = done.data.token;
+      drawScan(done.data);
+    }
+    busy(false);
+  });
+
+  checkBtn.addEventListener("click", async () => {
+    busy(true);
+    fill(jobs);
+    const done = await runRead("kiem_tra_ollama", { model: model.value }, jobs, "Kiểm tra Ollama");
+    if (done && done.data) {
+      fill(jobs, el("div", { class: "note " + (done.data.hasModel ? "ok" : "warn") },
+        "Ollama đang chạy (phiên bản " + done.data.version + "). " + (done.data.hasModel
+          ? "Đã có model " + done.data.model + "."
+          : "Chưa có model " + done.data.model + ". Hãy tải model trong Ollama (ollama pull) rồi thử lại.")));
+    }
+    busy(false);
+  });
+
+  aiBtn.addEventListener("click", async () => {
+    busy(true);
+    fill(jobs); fill(aiBox);
+    const done = await runRead("giai_thich_ai", { maQuet: token, model: model.value }, jobs, "AI giải thích");
+    if (done && done.data) {
+      fill(jobs);
+      drawAi(done.data);
+    }
+    busy(false);
+  });
+
+  vramBtn.addEventListener("click", async () => {
+    busy(true);
+    fill(jobs);
+    await runRead("xa_vram", { model: model.value }, jobs, "Xả VRAM");
+    busy(false);
+  });
+
+  copyBtn.addEventListener("click", async () => {
+    try {
+      reportText.value = await invoke("van_ban_bao_cao", { maQuet: token });
+      reportBox.open = true;
+      await copyText(reportText.value, reportText, reportMsg);
+    } catch (e) {
+      fill(reportMsg, el("div", { class: "note bad" }, errorText(e)));
+    }
+  });
+  saveBtn.addEventListener("click", async () => {
+    openBtn.hidden = true;
+    const done = await previewAndRun("xem_truoc_luu_bao_cao", { maQuet: token }, jobs, busy);
+    if (done && done.outcome === "succeeded") openBtn.hidden = false;
+  });
+  openBtn.addEventListener("click", () => {
+    invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
+  });
+  busy(false);
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Bác sĩ máy tính"),
+      el("p", {}, "App QUÉT máy (chỉ đọc, không thay đổi gì): lỗi trong Event Viewer, app bị sập, màn hình xanh, " +
+        "tắt máy bất thường, ổ đĩa, CPU/RAM, driver, app khởi động, dịch vụ. Dữ liệu riêng tư được che trước khi hiện."),
+      el("p", { class: "hint" }, "Phần nào không đọc được sẽ ghi rõ lý do, KHÔNG có nghĩa là bình thường. Chưa có nút sửa."),
+      adminNote,
+      el("div", { class: "row" }, scanBtn)),
+    el("div", { class: "card" },
+      el("h3", {}, "AI giải thích (không bắt buộc)"),
+      el("p", {}, "Dùng Ollama chạy ngay trên máy này (127.0.0.1), không gửi dữ liệu ra mạng. " +
+        "Chưa có Ollama thì kết quả quét vẫn đầy đủ."),
+      el("div", { class: "row" }, el("label", { for: "doctor-model" }, "Model:"), model, checkBtn, aiBtn, vramBtn),
+      el("p", { class: "hint" }, "Tên model chỉ nhớ trong lần mở app này. Xả VRAM: bảo Ollama nhả bộ nhớ card màn hình.")),
+    el("div", { class: "card" },
+      el("h3", {}, "Báo cáo"),
+      el("p", { class: "hint" }, "Báo cáo đã che tên người dùng, tên máy, IP, mã máy, mật khẩu; nên đọc lại trước khi gửi người khác."),
+      el("div", { class: "row" }, copyBtn, saveBtn, openBtn),
+      reportMsg, reportBox),
+    jobs, scanBox, aiBox);
 }
 
 // ---------- Trang PDF: Đọc chữ + Word <-> PDF ----------

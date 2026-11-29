@@ -13,6 +13,7 @@ use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::bridge::doctor::{self, DoctorInfo, DoctorServices, RealDoctor};
 use crate::bridge::installer::{
     self, CatalogView, ChangeView, InstallerServices, NewApp, RealInstaller,
 };
@@ -22,7 +23,7 @@ use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
 use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoStatus};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
-    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log,
+    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, overview,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -43,6 +44,7 @@ struct Services {
     video: Arc<dyn VideoServices>,
     ocr: Arc<dyn OcrServices>,
     word: Arc<dyn WordServices>,
+    doctor: Arc<dyn DoctorServices>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -709,6 +711,90 @@ fn mo_file_ket_qua(state: State<'_, AppState>) -> Result<(), String> {
     log::open_in_explorer(&word::last_output_file(&state)?)
 }
 
+// ---------------------------------------------------------------- Tổng quan + Bác sĩ máy tính
+
+/// Ô "Tình trạng nhanh" ở Trang chủ (chỉ đọc).
+#[tauri::command]
+fn tong_quan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    let sources = overview::Sources {
+        hardware: Arc::clone(&services.hardware),
+        defender: Arc::clone(&services.defender),
+        video: Arc::clone(&services.video),
+        ocr: Arc::clone(&services.ocr),
+        doctor: Arc::clone(&services.doctor),
+    };
+    overview::start(&state, sink(&app), sources, unix_now)
+}
+
+#[tauri::command]
+fn thong_tin_bac_si() -> DoctorInfo {
+    doctor::info()
+}
+
+#[tauri::command]
+fn quet_bac_si(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    doctor::start_scan(&state, sink(&app), Arc::clone(&services.doctor))
+}
+
+#[tauri::command]
+fn kiem_tra_ollama(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    model: String,
+) -> Result<u64, String> {
+    doctor::start_check_ollama(&state, sink(&app), Arc::clone(&services.doctor), &model)
+}
+
+#[tauri::command]
+fn giai_thich_ai(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+    model: String,
+) -> Result<u64, String> {
+    doctor::start_explain(
+        &state,
+        sink(&app),
+        Arc::clone(&services.doctor),
+        ma_quet,
+        &model,
+    )
+}
+
+#[tauri::command]
+fn xa_vram(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    model: String,
+) -> Result<u64, String> {
+    doctor::start_release_vram(&state, sink(&app), Arc::clone(&services.doctor), &model)
+}
+
+#[tauri::command]
+fn van_ban_bao_cao(state: State<'_, AppState>, ma_quet: u64) -> Result<String, String> {
+    doctor::report_text(&state, ma_quet)
+}
+
+#[tauri::command]
+fn xem_truoc_luu_bao_cao(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_quet: u64,
+) -> Result<FixPreview, String> {
+    doctor::preview_save_report(&state, services.doctor.as_ref(), ma_quet)
+}
+
 pub fn run() {
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
@@ -727,6 +813,7 @@ pub fn run() {
             video: Arc::new(RealVideo),
             ocr: Arc::new(RealOcr),
             word: Arc::new(RealWord),
+            doctor: Arc::new(RealDoctor::new()),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -810,6 +897,14 @@ pub fn run() {
             xem_truoc_chuyen_word,
             ket_qua_chuyen_word,
             mo_file_ket_qua,
+            tong_quan,
+            thong_tin_bac_si,
+            quet_bac_si,
+            kiem_tra_ollama,
+            giai_thich_ai,
+            xa_vram,
+            van_ban_bao_cao,
+            xem_truoc_luu_bao_cao,
         ])
         .run(tauri::generate_context!());
 

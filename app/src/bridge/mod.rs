@@ -3,6 +3,7 @@
 pub mod batch;
 pub mod cleanup;
 pub mod defender;
+pub mod doctor;
 pub mod findings;
 pub mod fixes;
 pub mod hardware;
@@ -10,6 +11,7 @@ pub mod installer;
 pub mod jobs;
 pub mod log;
 pub mod ocr;
+pub mod overview;
 pub mod scans;
 pub mod settings;
 pub mod uninstall;

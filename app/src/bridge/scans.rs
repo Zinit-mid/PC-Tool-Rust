@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pctool_core::cleanup::{CleanupItem, DuplicateGroup, MoveItem, ScanSize};
+use pctool_core::doctor::DoctorScan;
+use pctool_core::doctor::ai::AiOutcome;
 use pctool_core::ocr::OcrReport;
 use pctool_core::uninstall::{AppActivity, InstalledProgram, LeftoverFolder};
 use pctool_core::video::EncodeSettings;
@@ -50,6 +52,11 @@ pub enum ScanData {
     Ocr {
         path: std::path::PathBuf,
         report: OcrReport,
+    },
+    /// Kết quả quét Bác sĩ máy tính (+ câu trả lời AI đã kiểm tra, nếu có).
+    Doctor {
+        scan: Box<DoctorScan>,
+        ai: Option<AiOutcome>,
     },
     /// Thư mục còn sót của một chương trình đã gỡ.
     Leftovers {
