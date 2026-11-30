@@ -74,6 +74,8 @@ jobs:
           PCTOOL_REQUIRE_FFMPEG: "1"
           PCTOOL_REQUIRE_PDFIUM: "1"
           PCTOOL_REQUIRE_TESSERACT: "1"
+          # Đo tốc độ mạng thật với speed.cloudflare.com (ngắn, khoảng 10 giây).
+          PCTOOL_REAL_NET: "1"
         run: cargo test --workspace --locked
 
   # Chỉ khi push lên main (build, test, tự kiểm đều đạt): tạo Release cho tự cập nhật.

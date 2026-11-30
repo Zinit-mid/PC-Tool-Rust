@@ -30,8 +30,8 @@ use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoSt
 use crate::bridge::viewer::{self, RealViewer, ViewerServices};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
-    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, overview,
-    printer,
+    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, netspeed,
+    overview, printer,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -60,6 +60,8 @@ struct Services {
     printer: Arc<dyn ScriptRunner>,
     /// Gỡ / cài driver máy in.
     printer_drivers: printer::DriverDeps,
+    /// Đo tốc độ mạng (curl.exe + Cloudflare).
+    netspeed: Arc<netspeed::NetSpeedDeps>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -155,6 +157,27 @@ fn doc_phan_cung(
     services: State<'_, Services>,
 ) -> Result<u64, String> {
     hardware::start_read(&state, sink(&app), Arc::clone(&services.hardware), unix_now)
+}
+
+/// Nút "Bắt đầu đo" tốc độ mạng (chỉ đọc). Trả về mã việc; kết quả đến qua sự kiện "viec".
+#[tauri::command]
+fn do_toc_do_mang(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    netspeed::start_test(
+        &state,
+        sink(&app),
+        Arc::clone(&services.netspeed),
+        netspeed::now_text,
+    )
+}
+
+/// Lịch sử 10 lần đo tốc độ mạng gần nhất.
+#[tauri::command]
+fn lich_su_toc_do_mang(services: State<'_, Services>) -> Vec<pctool_core::netspeed::HistoryEntry> {
+    netspeed::history(&services.netspeed)
 }
 
 /// Nút "Kiểm tra trạng thái" Defender (chỉ đọc).
@@ -1289,6 +1312,15 @@ pub fn run() {
                         .join("backups.json"),
                 )),
             },
+            netspeed: Arc::new(netspeed::NetSpeedDeps::new(
+                Arc::new(pctool_core::netspeed::CurlProbe::default()),
+                pctool_core::framework::paths::data_dir()
+                    .join("tmp")
+                    .join("netspeed"),
+                pctool_core::netspeed::HistoryStore::new(
+                    pctool_core::netspeed::HistoryStore::default_path(),
+                ),
+            )),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -1323,6 +1355,8 @@ pub fn run() {
             bo_sua,
             dung_viec,
             doc_phan_cung,
+            do_toc_do_mang,
+            lich_su_toc_do_mang,
             kiem_tra_defender,
             xem_truoc_tat_defender,
             xem_truoc_bat_defender,

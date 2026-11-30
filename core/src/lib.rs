@@ -6,6 +6,7 @@ pub mod doctor;
 pub mod framework;
 pub mod hardware;
 pub mod installer;
+pub mod netspeed;
 pub mod ocr;
 pub mod office;
 pub mod pdftools;

@@ -11,6 +11,8 @@ pub const COMMANDS: &[&str] = &[
     "bo_sua",
     "dung_viec",
     "doc_phan_cung",
+    "do_toc_do_mang",
+    "lich_su_toc_do_mang",
     "kiem_tra_defender",
     "xem_truoc_tat_defender",
     "xem_truoc_bat_defender",
