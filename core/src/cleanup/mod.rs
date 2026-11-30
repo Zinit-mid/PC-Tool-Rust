@@ -25,6 +25,20 @@ pub use trash::{Trasher, WindowsTrash};
 /// Tiền tố thư mục/file do PCTool tạo; bị bỏ qua khi quét để không tự quét lại chính mình.
 pub const FOLDER_PREFIX: &str = "_PCTool_";
 
+/// Đuôi file chạy được / bộ cài / thư viện chương trình. Dọn rác không xóa, "File trùng" không
+/// đưa vào danh sách, để app tự viết (.exe để rải rác) không bao giờ bị mất vì dọn dẹp.
+pub const PROGRAM_EXT: [&str; 18] = [
+    "exe", "msi", "msix", "msp", "appx", "dll", "sys", "com", "scr", "cpl", "ocx", "bat", "cmd",
+    "ps1", "vbs", "js", "jar", "py",
+];
+
+/// File có phải chương trình / script (theo đuôi, không phân biệt hoa thường) không.
+pub fn is_program_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .is_some_and(|e| PROGRAM_EXT.contains(&e.as_str()))
+}
+
 /// Dung lượng dạng ngắn cho phần thư mục thông minh: `1.5 GB`, `2.0 MB`, `3 KB`, `10 B`
 /// (giống C# `SizeText.Of`).
 pub fn size_text(bytes: u64) -> String {
@@ -52,5 +66,25 @@ mod tests {
         assert_eq!(size_text(2048), "2 KB");
         assert_eq!(size_text(3 * 1024 * 1024 / 2), "1.5 MB");
         assert_eq!(size_text(1 << 30), "1.0 GB");
+    }
+
+    #[test]
+    fn program_files_are_recognised_by_extension() {
+        use std::path::Path;
+        for f in [
+            "app.exe",
+            r"C:\x\Tool.EXE",
+            "a.msi",
+            "b.dll",
+            "c.bat",
+            "d.Cmd",
+            "e.ps1",
+            "f.jar",
+        ] {
+            assert!(is_program_file(Path::new(f)), "{f}");
+        }
+        for f in ["a.tmp", "b.log", "exe", "c.exe.txt", "d", "e.db"] {
+            assert!(!is_program_file(Path::new(f)), "{f}");
+        }
     }
 }

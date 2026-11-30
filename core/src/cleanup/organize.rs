@@ -56,7 +56,8 @@ impl FileCategory {
             "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" => Self::Videos,
             "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "wma" => Self::Music,
             "zip" | "rar" | "7z" | "tar" | "gz" => Self::Archives,
-            "exe" | "msi" | "msix" | "iso" => Self::Installers,
+            // .exe KHÔNG chuyển: có thể là app chạy tại chỗ (app tự viết để rải rác).
+            "msi" | "msix" | "iso" => Self::Installers,
             _ => Self::Other,
         }
     }
@@ -376,7 +377,8 @@ mod tests {
             ("c.mkv", FileCategory::Videos),
             ("d.mp3", FileCategory::Music),
             ("e.zip", FileCategory::Archives),
-            ("f.exe", FileCategory::Installers),
+            ("f.msi", FileCategory::Installers),
+            ("f.EXE", FileCategory::Other),
             ("g.xyz", FileCategory::Other),
             ("noext", FileCategory::Other),
         ] {
@@ -395,6 +397,7 @@ mod tests {
             "desktop.ini",
             "dang-tai.crdownload",
             "la.xyz",
+            "app-tu-viet.exe",
             "_PCTool_x.csv",
         ] {
             t.file(f, 2048, 1);
