@@ -236,7 +236,7 @@ const PAGES = {
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", render: renderVideo },
-  pdf: { name: "PDF: đọc chữ & Word", desc: "Đọc chữ (OCR) từ ảnh/PDF, chuyển Word ↔ PDF.", render: renderPdf },
+  pdf: { name: "PDF & tài liệu", desc: "Đọc chữ (OCR), chuyển Word ↔ PDF, tách / ghép / xoay trang PDF.", render: renderPdf },
   settings: { name: "Cài đặt", desc: "Chế độ an toàn, Defender, nhật ký, cập nhật.", render: renderSettings },
 };
 
@@ -2476,6 +2476,7 @@ function renderPdf(container) {
   tabbed(container, [
     { name: "Đọc chữ (OCR)", render: (c) => renderOcr(c) },
     { name: "Word ↔ PDF", render: (c) => renderWord(c) },
+    { name: "Tách / Ghép PDF", render: (c) => renderPdfTools(c) },
   ]);
   container.prepend(statusBox);
   container.append(jobs);
@@ -2758,6 +2759,205 @@ function renderPdf(container) {
       el("p", { class: "hint" }, "Không lưu được vào thư mục Windows, Program Files hay đường dẫn mạng."),
       el("div", { class: "row" }, convertBtn),
       confirmHint()), precheckBox, local, resultBox);
+  }
+
+  function renderPdfTools(c) {
+    const local = el("div", {});
+    const baseName = (p) => p.split(/[\\/]/).pop();
+    const MAX_FILES = 200;
+    let running = false;
+    const buttons = [];
+    const busy = (b) => {
+      running = b;
+      buttons.forEach((x) => { x.disabled = b; });
+      drawList();
+      drawOne();
+    };
+    const btn = (text, cls) => {
+      const b = el("button", { type: "button", class: cls || null }, text);
+      buttons.push(b);
+      return b;
+    };
+    const openDir = el("button", { type: "button", hidden: true }, "Mở thư mục kết quả");
+    openDir.addEventListener("click", () => {
+      invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
+    });
+
+    /** Đọc số trang các file (việc chỉ đọc). Trả về danh sách {path, name, pages, error}. */
+    async function countPages(paths) {
+      fill(local);
+      const done = await runRead("dem_trang_pdf", { cacDuongDan: paths }, local, "Đọc số trang");
+      if (done && done.data) {
+        fill(local);
+        return done.data;
+      }
+      return null;
+    }
+
+    async function run(viec) {
+      openDir.hidden = true;
+      const done = await previewAndRun("xem_truoc_tach_ghep", { viec }, local, busy);
+      if (done && done.outcome === "succeeded") openDir.hidden = false;
+    }
+
+    function outPicker() {
+      const state = { dir: "" };
+      const text = el("span", { class: "mono" }, "Cạnh file gốc.");
+      const choose = btn("Chọn thư mục lưu...");
+      const same = btn("Lưu cạnh file gốc");
+      choose.addEventListener("click", async () => {
+        try {
+          const d = await invoke("chon_thu_muc");
+          if (d) { state.dir = d; text.textContent = d; }
+        } catch (e) {
+          await showMessage("Không mở được hộp chọn", errorText(e));
+        }
+      });
+      same.addEventListener("click", () => { state.dir = ""; text.textContent = "Cạnh file gốc."; });
+      state.row = el("div", { class: "row" }, el("span", {}, "Lưu vào:"), text, choose, same);
+      return state;
+    }
+
+    // ----- Một file: tách / lấy trang / xoay
+    let one = null; // {path, name, pages}
+    const oneText = el("span", { class: "mono" }, "Chưa chọn file.");
+    const pickOne = btn("Chọn file PDF...");
+    const pagesBox = el("input", { type: "text", id: "pdft-trang", placeholder: "ví dụ: 1-3, 5, 8-" });
+    const angle = el("select", { id: "pdft-goc" },
+      el("option", { value: "90" }, "90° (theo chiều kim đồng hồ)"),
+      el("option", { value: "180" }, "180°"),
+      el("option", { value: "270" }, "270° (ngược chiều kim đồng hồ)"));
+    const splitBtn = btn("Mỗi trang một file", "primary");
+    const extractBtn = btn("Lấy các trang thành 1 file");
+    const rotateBtn = btn("Xoay trang");
+    const oneOut = outPicker();
+    function drawOne() {
+      const none = !one || one.pages === null;
+      splitBtn.disabled = extractBtn.disabled = rotateBtn.disabled = running || none;
+    }
+    pickOne.addEventListener("click", async () => {
+      let p;
+      try { p = await invoke("chon_file_pdf"); } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+        return;
+      }
+      if (!p) return;
+      one = null;
+      oneText.textContent = p;
+      openDir.hidden = true;
+      busy(true);
+      const info = await countPages([p]);
+      busy(false);
+      if (!info) return;
+      const f = info[0];
+      one = f;
+      oneText.textContent = f.error ? p + " (không đọc được: " + f.error + ")" : p + " (" + f.pages + " trang)";
+      drawOne();
+    });
+    const oneForm = (kieu) => ({ kieu, duongDan: one.path, trang: pagesBox.value, goc: Number(angle.value), thuMuc: oneOut.dir });
+    splitBtn.addEventListener("click", () => run(oneForm("tach")));
+    extractBtn.addEventListener("click", () => run(oneForm("lay")));
+    rotateBtn.addEventListener("click", () => run(oneForm("xoay")));
+
+    // ----- Ghép nhiều file
+    let files = []; // {path, name, pages, error, trang}
+    const tbody = el("tbody", {});
+    const addBtn = btn("Thêm file PDF...");
+    const clearBtn = btn("Xóa danh sách");
+    const nameBox = el("input", { type: "text", id: "pdft-ten", placeholder: "PDF-ghep" });
+    const mergeBtn = btn("Ghép", "primary");
+    const mergeOut = outPicker();
+    const totalText = el("p", { class: "hint" });
+    function drawList() {
+      fill(tbody, files.map((f, i) => {
+        const box = el("input", { type: "text", "aria-label": "Trang của " + f.name, placeholder: "tất cả" });
+        box.value = f.trang;
+        box.disabled = running;
+        box.addEventListener("input", () => { f.trang = box.value; });
+        const move = (d) => {
+          const j = i + d;
+          if (j < 0 || j >= files.length) return;
+          [files[i], files[j]] = [files[j], files[i]];
+          drawList();
+        };
+        const up = el("button", { type: "button", title: "Lên", disabled: running || i === 0, onClick: () => move(-1) }, "↑");
+        const down = el("button", { type: "button", title: "Xuống", disabled: running || i === files.length - 1, onClick: () => move(1) }, "↓");
+        const del = el("button", { type: "button", title: "Bỏ khỏi danh sách", disabled: running,
+          onClick: () => { files.splice(i, 1); drawList(); } }, "✕");
+        return el("tr", { class: f.error ? "page-bad" : null, title: f.path },
+          el("td", { class: "num" }, i + 1),
+          el("td", {}, f.name),
+          el("td", { class: "num" }, f.pages === null ? "" : f.pages),
+          el("td", {}, f.error ? f.error : box),
+          el("td", {}, up, down, del));
+      }));
+      const bad = files.some((f) => f.error);
+      const pages = files.reduce((n, f) => n + (f.pages || 0), 0);
+      totalText.textContent = files.length === 0 ? "Chưa có file nào."
+        : files.length + " file, " + pages + " trang (nếu lấy tất cả)." + (bad ? " Có file không đọc được: hãy bỏ khỏi danh sách." : "");
+      mergeBtn.disabled = running || files.length < 2 || bad;
+      clearBtn.disabled = running || files.length === 0;
+    }
+    addBtn.addEventListener("click", async () => {
+      let picked;
+      try { picked = await invoke("chon_nhieu_pdf"); } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+        return;
+      }
+      if (!picked || picked.length === 0) return;
+      const room = MAX_FILES - files.length;
+      if (picked.length > room) {
+        await showMessage("Quá nhiều file", "Mỗi lần ghép tối đa " + MAX_FILES + " file. Chỉ thêm " + Math.max(room, 0) + " file đầu.");
+        picked = picked.slice(0, Math.max(room, 0));
+      }
+      if (picked.length === 0) return;
+      openDir.hidden = true;
+      busy(true);
+      const info = await countPages(picked);
+      busy(false);
+      if (!info) return;
+      files = files.concat(info.map((f) => ({ ...f, trang: "" })));
+      drawList();
+    });
+    clearBtn.addEventListener("click", () => { files = []; drawList(); });
+    mergeBtn.addEventListener("click", () => run({
+      kieu: "ghep",
+      cacFile: files.map((f) => ({ duongDan: f.path, trang: f.trang })),
+      thuMuc: mergeOut.dir,
+      ten: nameBox.value,
+    }));
+
+    busy(false);
+    c.append(
+      el("div", { class: "card" },
+        el("h3", {}, "Tách, lấy trang, xoay một file PDF"),
+        el("p", {}, "Luôn tạo file MỚI, không sửa file gốc. File có mật khẩu không mở được."),
+        el("div", { class: "row" }, pickOne, oneText),
+        el("div", { class: "row" }, el("label", { for: "pdft-trang" }, "Trang (lấy / xoay):"), pagesBox),
+        el("p", { class: "hint" }, "Gõ số trang, cách nhau bằng dấu phẩy: 1-3, 5, 8- (8- là từ trang 8 tới cuối). Để trống = tất cả."),
+        el("div", { class: "row" }, splitBtn, extractBtn),
+        el("div", { class: "row" }, el("label", { for: "pdft-goc" }, "Góc xoay:"), angle, rotateBtn),
+        oneOut.row,
+        el("p", { class: "hint" }, "Mỗi trang một file: tạo thư mục mới tên-tach chứa tên-trang-001.pdf, tên-trang-002.pdf... (tối đa 500 trang). " +
+          "Lấy trang: tên-trang-chon.pdf. Xoay: tên-xoay.pdf (đủ mọi trang, chỉ trang chọn bị xoay).")),
+      el("div", { class: "card" },
+        el("h3", {}, "Ghép nhiều file PDF thành 1 file"),
+        el("p", {}, "Thêm file theo thứ tự muốn ghép, dùng ↑ ↓ để đổi thứ tự. Ô Trang để trống = lấy cả file, hoặc gõ 2-4 để chỉ lấy vài trang. " +
+          "Một file có thể thêm nhiều lần để lấy các đoạn khác nhau."),
+        el("div", { class: "row" }, addBtn, clearBtn),
+        el("div", { class: "scroll" }, el("table", { class: "programs" },
+          el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, "File"), el("th", {}, "Số trang"),
+            el("th", {}, "Trang lấy"), el("th", {}, ""))),
+          tbody)),
+        totalText,
+        el("div", { class: "row" }, el("label", { for: "pdft-ten" }, "Tên file mới:"), nameBox, el("span", {}, ".pdf")),
+        mergeOut.row,
+        el("div", { class: "row" }, mergeBtn),
+        el("p", { class: "hint" }, "File ghép không giữ mục lục (bookmark) của file gốc; chữ ký số (nếu có) không còn hiệu lực. " +
+          "Không lưu được vào thư mục Windows, Program Files hay đường dẫn mạng."),
+        confirmHint()),
+      local,
+      el("div", { class: "row" }, openDir));
   }
 
   refreshStatus();

@@ -13,6 +13,7 @@ pub mod log;
 pub mod notebook;
 pub mod ocr;
 pub mod overview;
+pub mod pdftools;
 pub mod printer;
 pub mod scans;
 pub mod settings;

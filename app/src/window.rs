@@ -22,6 +22,7 @@ use crate::bridge::installer::{
 };
 use crate::bridge::notebook::{self, EntryForm, NotebookView};
 use crate::bridge::ocr::{self, OcrServices, OcrStatus, RealOcr};
+use crate::bridge::pdftools::{self, PdfToolForm, PdfToolServices, RealPdfTools};
 use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
 use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
 use crate::bridge::update::{self as app_update, RealUpdate, UpdateServices};
@@ -50,6 +51,7 @@ struct Services {
     video: Arc<dyn VideoServices>,
     ocr: Arc<dyn OcrServices>,
     word: Arc<dyn WordServices>,
+    pdftools: Arc<dyn PdfToolServices>,
     doctor: Arc<dyn DoctorServices>,
     update: Arc<dyn UpdateServices>,
     /// PowerShell cho màn Máy in.
@@ -901,6 +903,59 @@ fn mo_file_ket_qua(state: State<'_, AppState>) -> Result<(), String> {
     log::open_in_explorer(&word::last_output_file(&state)?)
 }
 
+// ---------------------------------------------------------------- Tách / ghép PDF
+
+fn pdf_filter(
+    b: tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>,
+) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    b.add_filter("File PDF", &["pdf"])
+}
+
+/// Hộp chọn một file PDF (tách / lấy trang / xoay).
+#[tauri::command]
+async fn chon_file_pdf(app: AppHandle) -> Result<Option<String>, String> {
+    path_text(pdf_filter(app.dialog().file().set_title("Chọn file PDF")).blocking_pick_file())
+}
+
+/// Hộp chọn nhiều file PDF (ghép, nút Thêm file...).
+#[tauri::command]
+async fn chon_nhieu_pdf(app: AppHandle) -> Result<Vec<String>, String> {
+    let picked = pdf_filter(app.dialog().file().set_title("Thêm file PDF để ghép"))
+        .blocking_pick_files()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for p in picked {
+        if let Some(t) = path_text(Some(p))? {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn dem_trang_pdf(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    cac_duong_dan: Vec<String>,
+) -> Result<u64, String> {
+    pdftools::start_page_counts(
+        &state,
+        sink(&app),
+        Arc::clone(&services.pdftools),
+        cac_duong_dan,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_tach_ghep(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    viec: PdfToolForm,
+) -> Result<FixPreview, String> {
+    pdftools::preview(&state, Arc::clone(&services.pdftools), &viec)
+}
+
 // ---------------------------------------------------------------- Tổng quan + Bác sĩ máy tính
 
 /// Ô "Tình trạng nhanh" ở Trang chủ (chỉ đọc).
@@ -1147,6 +1202,7 @@ pub fn run() {
             video: Arc::new(RealVideo),
             ocr: Arc::new(RealOcr),
             word: Arc::new(RealWord),
+            pdftools: Arc::new(RealPdfTools),
             doctor: Arc::new(RealDoctor::new()),
             update: Arc::new(RealUpdate),
             printer: Arc::new(PowerShellRunner::new(Duration::from_secs(180))),
@@ -1264,6 +1320,10 @@ pub fn run() {
             xem_truoc_chuyen_word,
             ket_qua_chuyen_word,
             mo_file_ket_qua,
+            chon_file_pdf,
+            chon_nhieu_pdf,
+            dem_trang_pdf,
+            xem_truoc_tach_ghep,
             tong_quan,
             thong_tin_bac_si,
             quet_bac_si,
