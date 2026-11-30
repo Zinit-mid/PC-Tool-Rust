@@ -310,3 +310,10 @@ details.nb-entry summary { cursor: pointer; }
 }
 .viewer-main img { background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); max-width: none; }
 .viewer-page-input { width: 64px; text-align: center; }
+
+/* Tốc độ mạng: 3 ô số lớn. */
+.speed-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 10px; }
+.speed-box { flex: 1 1 160px; padding: 10px 14px; border: 1px solid var(--card-border); border-radius: 8px; background: #f7faff; }
+.speed-label { color: var(--muted); font-weight: 600; }
+.speed-value { font-size: 30px; font-weight: 700; color: var(--navy); }
+.speed-unit { font-size: 15px; font-weight: 600; color: var(--muted); }

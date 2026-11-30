@@ -219,7 +219,7 @@ function appBadge(name, icon) {
 }
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "defender"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "netspeed", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Khác", items: ["settings"] },
@@ -231,6 +231,7 @@ const PAGES = {
   notebook: { name: "Sổ tay lỗi", desc: "Lỗi đã biết và cách sửa (chữ để đọc), AI dùng khi giải thích.", render: renderNotebook },
   printer: { name: "Máy in", desc: "Quét lỗi máy in, gợi ý và hướng dẫn sửa, dọn lệnh in kẹt.", render: renderPrinter },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
+  netspeed: { name: "Tốc độ mạng", desc: "Đo tốc độ tải về, tải lên và ping (máy chủ Cloudflare).", render: renderNetSpeed },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
@@ -472,6 +473,80 @@ function renderHardware(container) {
       el("div", { class: "row" }, readBtn, copyBtn),
       copyMsg),
     jobs, result);
+}
+
+// ---------- Trang Tốc độ mạng (chỉ đọc) ----------
+
+/** Số kiểu Việt Nam: 95,3. */
+function vnNumber(v) {
+  return typeof v === "number" && isFinite(v) ? v.toFixed(1).replace(".", ",") : "?";
+}
+
+function speedBox(label, value, unit, sub) {
+  return el("div", { class: "speed-box" },
+    el("div", { class: "speed-label" }, label),
+    el("div", { class: "speed-value" }, value, el("span", { class: "speed-unit" }, " " + unit)),
+    sub ? el("div", { class: "hint" }, sub) : null);
+}
+
+function speedHistoryTable(list) {
+  if (!list || list.length === 0) return el("p", { class: "hint" }, "Chưa có lần đo nào.");
+  return el("table", { class: "findings" },
+    el("thead", {}, el("tr", {},
+      el("th", {}, "Lúc đo"), el("th", { class: "num" }, "Ping (ms)"),
+      el("th", { class: "num" }, "Tải về (Mbps)"), el("th", { class: "num" }, "Tải lên (Mbps)"),
+      el("th", {}, "Máy chủ"))),
+    el("tbody", {}, list.map((h) => el("tr", {},
+      el("td", {}, h.when), el("td", { class: "num" }, vnNumber(h.pingMs)),
+      el("td", { class: "num" }, vnNumber(h.downloadMbps)), el("td", { class: "num" }, vnNumber(h.uploadMbps)),
+      el("td", {}, h.server)))));
+}
+
+function renderNetSpeed(container) {
+  const jobs = el("div", {});
+  const result = el("div", {});
+  const historyBox = el("div", {});
+  const startBtn = el("button", { type: "button", class: "primary" }, "Bắt đầu đo");
+
+  invoke("lich_su_toc_do_mang")
+    .then((list) => fill(historyBox, speedHistoryTable(list)))
+    .catch((e) => fill(historyBox, el("div", { class: "note bad" }, errorText(e))));
+
+  startBtn.addEventListener("click", async () => {
+    startBtn.disabled = true;
+    jobs.replaceChildren();
+    result.replaceChildren();
+    const done = await runRead("do_toc_do_mang", {}, jobs, "Đang đo tốc độ mạng");
+    startBtn.disabled = false;
+    if (!done || !done.data) return;
+    jobs.replaceChildren();
+    const r = done.data.result;
+    result.append(el("div", { class: "card" },
+      el("h3", {}, "Kết quả"),
+      el("div", { class: "speed-row" },
+        speedBox("Tải về", vnNumber(r.downloadMbps), "Mbps", "≈ " + vnNumber(r.downloadMbps / 8) + " MB/giây"),
+        speedBox("Tải lên", vnNumber(r.uploadMbps), "Mbps", "≈ " + vnNumber(r.uploadMbps / 8) + " MB/giây"),
+        speedBox("Ping", vnNumber(r.pingMs), "ms", "dao động " + vnNumber(r.jitterMs) + " ms")),
+      el("div", { class: "note ok" }, r.rating),
+      el("p", { class: "hint" }, "Máy chủ đo: " + r.server + ". Lần đo này dùng khoảng " +
+        Math.round((r.downloadBytes + r.uploadBytes) / 1e6) + " MB dữ liệu."),
+      done.data.historyError ? el("div", { class: "note warn" }, done.data.historyError) : null));
+    fill(historyBox, speedHistoryTable(done.data.history));
+  });
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Đo tốc độ mạng Internet"),
+      el("p", {}, "Đo tốc độ tải về, tải lên và ping tới máy chủ Cloudflare gần nhất (thường ở Hà Nội hoặc TP.HCM). " +
+        "Mục này chỉ đọc, không thay đổi gì trên máy."),
+      el("div", { class: "note warn" },
+        "Đo mất khoảng 30 giây và tốn dung lượng mạng (khoảng 150 MB với mạng 100 Mbps, mạng càng nhanh càng tốn). " +
+        "Nếu đang dùng 4G / 5G phát Wi-Fi, hãy cân nhắc."),
+      el("div", { class: "row" }, startBtn),
+      el("p", { class: "hint" }, "Kết quả chỉ là ước lượng: phụ thuộc Wi-Fi, giờ cao điểm, máy khác đang dùng mạng. " +
+        "Mbps = megabit mỗi giây; chia 8 ra MB mỗi giây (100 Mbps ≈ 12,5 MB/giây).")),
+    jobs, result,
+    el("div", { class: "card" }, el("h3", {}, "10 lần đo gần nhất"), historyBox));
 }
 
 // ---------- Trang Windows Defender ----------
