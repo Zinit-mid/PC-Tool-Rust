@@ -7,6 +7,7 @@ pub mod framework;
 pub mod hardware;
 pub mod installer;
 pub mod ocr;
+pub mod office;
 pub mod pdftools;
 pub mod printer;
 pub mod sha256;

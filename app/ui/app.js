@@ -2986,7 +2986,7 @@ function renderPdf(container) {
     const openDir = el("button", { type: "button", hidden: true }, "Mở thư mục ảnh");
     const thumbs = el("div", { class: "viewer-thumbs", "aria-label": "Các trang" });
     const mainImg = el("img", { alt: "" });
-    const mainMsg = el("div", { class: "hint" }, "Bấm \"Mở file...\" để chọn file PDF.");
+    const mainMsg = el("div", { class: "hint" }, "Bấm \"Mở file...\" để chọn file PDF, Word, Excel hoặc PowerPoint.");
     const main = el("div", { class: "viewer-main" }, mainMsg, mainImg);
     const box = el("div", { class: "viewer", tabindex: "0" }, thumbs, main);
     mainImg.hidden = true;
@@ -3102,13 +3102,22 @@ function renderPdf(container) {
       openDir.hidden = true;
       const done = await runRead("mo_file_xem", { duongDan: p }, local, "Mở file");
       busy(false);
-      if (!done || !done.data) return;
+      if (!done || !done.data) {
+        // Không xem được trong app (ví dụ máy chưa có Office): cho mở bằng chương trình khác.
+        const other = el("button", { type: "button" }, "Mở bằng ứng dụng khác");
+        other.addEventListener("click", () => {
+          invoke("mo_file_bang_app", { duongDan: p }).catch((e) => showMessage("Không mở được", errorText(e)));
+        });
+        local.append(el("div", { class: "row" }, other));
+        return;
+      }
       fill(local);
       doc = done.data;
       cache.clear();
       page = 1;
       zoom = 0;
-      nameText.textContent = doc.name + " (" + doc.pages + " trang)";
+      nameText.textContent = doc.name + " (" + doc.pages + " trang" +
+        (doc.office ? ", " + doc.office + " đã chuyển sang PDF tạm để xem" : "") + ")";
       pageTotal.textContent = "/ " + doc.pages;
       pageBox.max = String(doc.pages);
       buildThumbs();
@@ -3163,7 +3172,10 @@ function renderPdf(container) {
     buttons();
 
     c.append(el("div", { class: "card" },
-      el("h3", {}, "Xem file PDF"),
+      el("h3", {}, "Xem file PDF, Word, Excel, PowerPoint"),
+      el("p", {}, "PDF xem ngay. Word / Excel / PowerPoint cần Microsoft Office trên máy: Tool PC nhờ Office (chạy ẩn, tắt macro, " +
+        "chỉ đọc) chuyển sang PDF tạm rồi hiện ở đây, mất vài giây tới vài chục giây. File gốc không bị sửa. " +
+        "Máy không có Office thì dùng nút \"Mở bằng ứng dụng khác\"."),
       el("div", { class: "row" }, openBtn, nameText),
       el("div", { class: "row" }, prevBtn, pageBox, pageTotal, nextBtn,
         el("span", {}, "  Cỡ:"), outBtn, zoomText, inBtn, fitBtn),
@@ -3171,7 +3183,7 @@ function renderPdf(container) {
       el("p", { class: "hint" }, "Phím ← → (hoặc PageUp / PageDown) để lật trang. Trang hiện dạng ảnh: chưa bôi đen, chép hay tìm chữ được; " +
         "cần chép chữ thì dùng thẻ Đọc chữ (OCR)."),
       el("div", { class: "row" }, extBtn, saveOneBtn, saveAllBtn, openDir),
-      el("p", { class: "hint" }, "Lưu ảnh tạo file PNG MỚI cạnh file PDF (một trang: tên-trang-N.png; mọi trang: thư mục tên-anh, tối đa 200 trang). " +
+      el("p", { class: "hint" }, "Lưu ảnh tạo file PNG MỚI cạnh file đang xem (một trang: tên-trang-N.png; mọi trang: thư mục tên-anh, tối đa 200 trang). " +
         "Ảnh không nén nên khá nặng.")),
     local);
   }

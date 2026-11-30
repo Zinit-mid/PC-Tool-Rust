@@ -1,4 +1,5 @@
-//! Thẻ "Xem file": mở PDF, hiện từng trang thành ảnh, lưu ảnh trang.
+//! Thẻ "Xem file": mở PDF (hoặc Word / Excel / PowerPoint: nhờ Office chuyển sang PDF tạm),
+//! hiện từng trang thành ảnh, lưu ảnh trang.
 //!
 //! Đường dẫn đến từ hộp chọn của Windows; Rust kiểm tra lại rồi NHỚ file đang xem kèm một mã.
 //! Các lệnh sau (dựng trang, lưu ảnh, mở bằng ứng dụng khác) chỉ gửi mã, không gửi đường dẫn.
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use pctool_core::framework::{CancelToken, Error, Fix, FixResult};
 use pctool_core::ocr::pdfium::load_verified;
+use pctool_core::office::{self, Converted, OfficeApp};
 use pctool_core::pdftools::ops::check_pdf;
 use pctool_core::pdftools::view::{
     self, DocInfo, ImageTarget, MAX_SAVE_ALL, PageImage, SavedImages,
@@ -26,9 +28,17 @@ use super::{AppState, lock};
 pub trait ViewerServices: Send + Sync {
     fn info(&self, path: &Path) -> Result<DocInfo, String>;
     fn render(&self, path: &Path, index: usize, width: u32) -> Result<PageImage, String>;
+    /// Nhờ Office chuyển file sang PDF tạm.
+    fn convert_office(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<Converted, Error>;
     fn save_images(
         &self,
         path: &Path,
+        name_from: &Path,
         target: ImageTarget,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(&str),
@@ -44,9 +54,24 @@ impl ViewerServices for RealViewer {
     fn render(&self, path: &Path, index: usize, width: u32) -> Result<PageImage, String> {
         view::render_page(load_verified()?, path, index, width)
     }
+    fn convert_office(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<Converted, Error> {
+        office::convert_for_view(
+            path,
+            &office::temp_root(),
+            &pctool_core::word::PowerShellWordRunner,
+            cancel,
+            progress,
+        )
+    }
     fn save_images(
         &self,
         path: &Path,
+        name_from: &Path,
         target: ImageTarget,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(&str),
@@ -54,6 +79,7 @@ impl ViewerServices for RealViewer {
         view::save_images(
             load_verified().map_err(Error::other)?,
             path,
+            name_from,
             target,
             cancel,
             progress,
@@ -65,8 +91,13 @@ impl ViewerServices for RealViewer {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewedFile {
     pub id: u64,
-    pub path: PathBuf,
+    /// File PDF để dựng trang (file người dùng mở, hoặc PDF tạm của file Office).
+    pub pdf: PathBuf,
+    /// File người dùng mở.
+    pub original: PathBuf,
     pub pages: usize,
+    /// PDF tạm của file Office (xóa khi mở file khác).
+    pub temp: Option<Converted>,
 }
 
 /// Chỗ nhớ file đang xem, dùng chung trong [`AppState`].
@@ -81,9 +112,22 @@ impl ViewerState {
         Self::default()
     }
 
-    fn remember(&self, path: PathBuf, pages: usize) -> u64 {
+    /// Nhớ file mới; xóa PDF tạm của file trước (nếu có).
+    fn remember(&self, original: PathBuf, temp: Option<Converted>, pages: usize) -> u64 {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        *lock(&self.current) = Some(ViewedFile { id, path, pages });
+        let pdf = temp
+            .as_ref()
+            .map_or_else(|| original.clone(), |c| c.pdf.clone());
+        let old = lock(&self.current).replace(ViewedFile {
+            id,
+            pdf,
+            original,
+            pages,
+            temp,
+        });
+        if let Some(t) = old.and_then(|o| o.temp) {
+            t.remove();
+        }
         id
     }
 
@@ -105,6 +149,15 @@ pub struct OpenedView {
     pub pages: usize,
     /// Cao / rộng từng trang (đã tính xoay).
     pub ratios: Vec<f32>,
+    /// Tên chương trình Office đã chuyển file (trống với file PDF).
+    pub office: Option<String>,
+}
+
+/// Đuôi file mở được ở thẻ Xem file: PDF + Word / Excel / PowerPoint.
+pub fn view_extensions() -> Vec<&'static str> {
+    let mut v = vec![".pdf"];
+    v.extend(office::all_extensions());
+    v
 }
 
 fn file_name(p: &Path) -> String {
@@ -124,21 +177,49 @@ pub fn start_open(
         return Err("Đường dẫn quá dài.".into());
     }
     let p = PathBuf::from(path);
-    if let Some(e) = check_pdf(&p) {
+    let app = OfficeApp::for_path(&p);
+    let bad = match app {
+        Some(_) => office::check_office(&p),
+        None => check_pdf(&p).map(|e| {
+            if p.is_file() && !e.contains("quá lớn") && !e.contains("mạng") {
+                "Chỉ mở được file PDF, Word, Excel, PowerPoint.".to_string()
+            } else {
+                e
+            }
+        }),
+    };
+    if let Some(e) = bad {
         return Err(e);
     }
     let viewer = Arc::clone(&state.viewer);
     state
         .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, _cancel| {
-            progress("Đang mở file...");
-            let r = svc.info(&p).map(|info| OpenedView {
-                id: viewer.remember(p.clone(), info.pages),
-                name: file_name(&p),
-                pages: info.pages,
-                ratios: info.ratios,
-            });
-            read_output(r.map_err(Error::other), "Đã mở file.")
+        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+            let r = (|| {
+                let temp = match app {
+                    Some(_) => Some(svc.convert_office(&p, cancel, progress)?),
+                    None => None,
+                };
+                progress("Đang mở file...");
+                let pdf = temp.as_ref().map_or(p.as_path(), |c| c.pdf.as_path());
+                let info = match svc.info(pdf) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        if let Some(t) = &temp {
+                            t.remove();
+                        }
+                        return Err(Error::Other(e));
+                    }
+                };
+                Ok(OpenedView {
+                    name: file_name(&p),
+                    pages: info.pages,
+                    ratios: info.ratios,
+                    office: temp.as_ref().map(|c| c.app.name().to_string()),
+                    id: viewer.remember(p.clone(), temp, info.pages),
+                })
+            })();
+            read_output(r, "Đã mở file.")
         })
 }
 
@@ -158,24 +239,40 @@ pub fn render_page(
             f.pages
         ));
     }
-    let img = svc.render(&f.path, page - 1, width)?;
+    let img = svc.render(&f.pdf, page - 1, width)?;
     Ok(view::bmp_data_url(&img))
+}
+
+/// File vừa chọn mà KHÔNG mở được trong app (ví dụ máy chưa có Office): nút "Mở bằng ứng dụng
+/// khác". Chỉ nhận file PDF / Word / Excel / PowerPoint có thật (không nhận file chạy được).
+pub fn openable_path(path: &str) -> Result<PathBuf, String> {
+    if path.len() > MAX_TEXT {
+        return Err("Đường dẫn quá dài.".into());
+    }
+    let p = PathBuf::from(path);
+    if let Some(e) = pctool_core::ocr::input::check_input_with(Some(&p), &view_extensions()) {
+        return Err(e);
+    }
+    Ok(p)
 }
 
 /// File đang xem, cho nút "Mở bằng ứng dụng khác".
 pub fn viewed_path(state: &AppState, id: u64) -> Result<PathBuf, String> {
     let f = state.viewer.get(id)?;
-    if f.path.is_file() {
-        Ok(f.path)
+    if f.original.is_file() {
+        Ok(f.original)
     } else {
         Err("Không thấy file nữa (đã bị xóa hoặc đổi tên).".into())
     }
 }
 
-/// Lưu ảnh trang (một trang hoặc mọi trang) cạnh file PDF.
+/// Lưu ảnh trang (một trang hoặc mọi trang) cạnh file người dùng mở.
 pub struct SaveImagesFix {
     svc: Arc<dyn ViewerServices>,
-    path: PathBuf,
+    /// PDF để dựng trang.
+    pdf: PathBuf,
+    /// File người dùng mở (đặt tên + chỗ lưu ảnh).
+    original: PathBuf,
     target: ImageTarget,
     created: Mutex<Option<PathBuf>>,
 }
@@ -194,21 +291,21 @@ impl Fix for SaveImagesFix {
         }
     }
     fn actions(&self) -> Vec<String> {
-        let name = file_name(&self.path);
+        let name = file_name(&self.original);
         let first = match self.target {
             ImageTarget::OnePage(i) => format!(
-                "Lưu trang {} của {name} thành ảnh PNG MỚI (tên-trang-{}.png) cạnh file PDF",
+                "Lưu trang {} của {name} thành ảnh PNG MỚI (tên-trang-{}.png) cạnh file đó",
                 i + 1,
                 i + 1
             ),
             ImageTarget::AllPages => format!(
-                "Lưu mọi trang của {name} thành ảnh PNG trong thư mục MỚI (tên-anh) cạnh file PDF"
+                "Lưu mọi trang của {name} thành ảnh PNG trong thư mục MỚI (tên-anh) cạnh file đó"
             ),
         };
         vec![
             first,
             "Ảnh PNG không nén nên khá nặng (khoảng 5 MB mỗi trang A4)".into(),
-            "File PDF giữ nguyên; không ghi đè file nào; lỗi hay bấm Dừng thì xóa ảnh làm dở"
+            "File gốc giữ nguyên; không ghi đè file nào; lỗi hay bấm Dừng thì xóa ảnh làm dở"
                 .into(),
         ]
     }
@@ -225,7 +322,7 @@ impl Fix for SaveImagesFix {
     ) -> Result<FixResult, Error> {
         let r = self
             .svc
-            .save_images(&self.path, self.target, cancel, progress)?;
+            .save_images(&self.pdf, &self.original, self.target, cancel, progress)?;
         *lock(&self.created) = r.files.first().cloned();
         Ok(FixResult::succeeded(r.summary()))
     }
@@ -255,7 +352,8 @@ pub fn preview_save(
     };
     let fix = SaveImagesFix {
         svc,
-        path: f.path,
+        pdf: f.pdf,
+        original: f.original,
         target,
         created: Mutex::new(None),
     };
@@ -294,8 +392,34 @@ mod tests {
                 rgb: vec![0; 6],
             })
         }
+        fn convert_office(
+            &self,
+            path: &Path,
+            cancel: &CancelToken,
+            _progress: &mut dyn FnMut(&str),
+        ) -> Result<Converted, Error> {
+            let root = path.parent().unwrap().join("xem-tam");
+            if file_name(path).contains("dung") {
+                cancel.cancel();
+                return Err(Error::Cancelled);
+            }
+            if file_name(path).contains("khong-office") {
+                return Err(Error::other("Máy chưa cài Microsoft Excel."));
+            }
+            // Bản giả: PDF tạm tên "<số trang>-trang.pdf" để `info` đếm được trang.
+            let dir = root.join(format!("{}", file_name(path).len()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let pdf = dir.join("4-trang.pdf");
+            std::fs::write(&pdf, b"%PDF").unwrap();
+            Ok(Converted {
+                app: OfficeApp::for_path(path).unwrap(),
+                dir,
+                pdf,
+            })
+        }
         fn save_images(
             &self,
+            _pdf: &Path,
             path: &Path,
             _target: ImageTarget,
             _cancel: &CancelToken,
@@ -411,5 +535,64 @@ mod tests {
         let (_, _, d) = open(&st, &file(&dir.0, "201-trang.pdf"));
         let big = d.unwrap()["id"].as_u64().unwrap();
         assert!(preview_save(&st, svc, big, None).is_err());
+    }
+    #[test]
+    fn office_files_open_through_temp_pdf() {
+        let dir = TempDir::new("viewer-office");
+        let st = state(&dir);
+        let x = dir.0.join("Bảng lương.xlsx");
+        std::fs::write(&x, b"PK").unwrap();
+        let (o, m, d) = open(&st, x.to_str().unwrap());
+        assert_eq!(o, "succeeded", "{m}");
+        let d = d.unwrap();
+        assert_eq!(d["office"], "Microsoft Excel");
+        assert_eq!(d["pages"], 4);
+        assert_eq!(d["name"], "Bảng lương.xlsx");
+        let id = d["id"].as_u64().unwrap();
+        let f = st.viewer.get(id).unwrap();
+        assert!(f.pdf.starts_with(dir.0.join("xem-tam")));
+        assert_eq!(
+            viewed_path(&st, id).unwrap(),
+            x,
+            "mở bằng app khác: file gốc"
+        );
+        let pv = preview_save(&st, Arc::new(FakeViewer), id, Some(1)).unwrap();
+        assert!(pv.actions[0].contains("Bảng lương.xlsx"));
+
+        // Mở file khác: PDF tạm cũ bị xóa.
+        let tmp_dir = f.temp.clone().unwrap().dir;
+        assert!(tmp_dir.is_dir());
+        open(&st, &file(&dir.0, "1-trang.pdf"));
+        assert!(!tmp_dir.exists());
+
+        // Máy không có Office / bấm Dừng: báo lỗi, không nhớ gì mới.
+        for (name, want) in [("khong-office.xlsx", "failed"), ("dung.docx", "cancelled")] {
+            let p = dir.0.join(name);
+            std::fs::write(&p, b"PK").unwrap();
+            let (o, m, _) = open(&st, p.to_str().unwrap());
+            assert_eq!(o, want, "{m}");
+        }
+        let txt = dir.0.join("a.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        let e = start_open(
+            &st,
+            RecordingSink::new(),
+            Arc::new(FakeViewer),
+            txt.to_str().unwrap(),
+        )
+        .unwrap_err();
+        assert!(e.contains("Word, Excel, PowerPoint"), "{e}");
+    }
+    #[test]
+    fn openable_path_only_accepts_documents() {
+        let dir = TempDir::new("viewer-ext");
+        let d = file(&dir.0, "a.docx");
+        assert!(openable_path(&d).is_ok());
+        let exe = file(&dir.0, "a.exe");
+        assert!(openable_path(&exe).is_err());
+        let bat = file(&dir.0, "a.docx.bat");
+        assert!(openable_path(&bat).is_err());
+        assert!(openable_path(dir.0.join("khong.pdf").to_str().unwrap()).is_err());
+        assert!(openable_path(&"a".repeat(3000)).is_err());
     }
 }
