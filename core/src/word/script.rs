@@ -299,16 +299,28 @@ for ($i = 0; $i -lt 20; $i++) {
 'ALIVE'
 "#;
 
+/// Hàm tìm tiến trình Office mới do lệnh tự động mở, cho chương trình `process`
+/// (`WINWORD`, `EXCEL`, `POWERPNT`: hằng số trong mã, không phải chữ người dùng nhập).
+pub fn find_own_fn(process: &str) -> String {
+    FIND_OWN_WORD_FN.replace("-Name WINWORD", &format!("-Name {process}"))
+}
+
 /// Đoạn lệnh đóng Word của PC Tool. `None` khi là Word dùng chung (không bao giờ đóng).
 /// Chỉ đóng khi tiến trình vẫn đúng là WINWORD.EXE, đúng giờ khởi động đã ghi, có `/Automation`.
 pub fn kill_script(owner: &WordOwner) -> Option<String> {
+    kill_script_for(owner, "WINWORD")
+}
+
+/// Như [`kill_script`] cho chương trình Office `process` (hằng số trong mã).
+pub fn kill_script_for(owner: &WordOwner, process: &str) -> Option<String> {
+    debug_assert!(process.chars().all(|c| c.is_ascii_uppercase()));
     let head = "$ErrorActionPreference = 'SilentlyContinue'\n";
     match owner {
         WordOwner::Shared => None,
         WordOwner::Own { pid, start_ticks } => Some(format!(
             r#"{head}$p = Get-Process -Id {pid}
 if (-not $p) {{ 'GONE'; exit 0 }}
-if ($p.ProcessName -ne 'WINWORD') {{ 'OTHER'; exit 0 }}
+if ($p.ProcessName -ne '{process}') {{ 'OTHER'; exit 0 }}
 $st = 0L
 try {{ $st = $p.StartTime.ToUniversalTime().Ticks }} catch {{ }}
 if ($st -ne {start_ticks}) {{ 'OTHER'; exit 0 }}
@@ -323,7 +335,8 @@ if ($cl -notmatch '(?i)[/-]automation') {{ 'OTHER'; exit 0 }}
                 .collect::<Vec<_>>()
                 .join(",");
             Some(format!(
-                "{head}{FIND_OWN_WORD_FN}\n$p = Find-PcToolWord @({list}) {since}\n{KILL_TAIL}"
+                "{head}{}\n$p = Find-PcToolWord @({list}) {since}\n{KILL_TAIL}",
+                find_own_fn(process)
             ))
         }
     }

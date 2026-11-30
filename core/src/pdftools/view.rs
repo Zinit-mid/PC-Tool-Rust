@@ -287,16 +287,18 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.write_all(bytes)
 }
 
-/// Lưu ảnh PNG của trang PDF thành file MỚI cạnh file gốc (không bao giờ đè).
+/// Lưu ảnh PNG các trang của PDF `path` thành file MỚI cạnh file `name_from` (file người dùng
+/// mở: chính file PDF, hoặc file Word / Excel / PowerPoint đã chuyển sang PDF tạm), không bao giờ đè.
 /// Lỗi / Dừng: xóa mọi ảnh lần này đã tạo (và thư mục mới nếu đã rỗng).
 pub fn save_images(
     pdfium: &Pdfium,
     path: &Path,
+    name_from: &Path,
     target: ImageTarget,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(&str),
 ) -> Result<SavedImages, Error> {
-    let full = full_path(path).unwrap_or_else(|| path.to_path_buf());
+    let full = full_path(name_from).unwrap_or_else(|| name_from.to_path_buf());
     let dir = full
         .parent()
         .map(Path::to_path_buf)
@@ -310,7 +312,7 @@ pub fn save_images(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let doc = open(pdfium, &full).map_err(Error::other)?;
+    let doc = open(pdfium, path).map_err(Error::other)?;
     let n = doc.pages().len().max(0) as usize;
     let mut made: Vec<PathBuf> = Vec::new();
     let mut folder: Option<PathBuf> = None;
@@ -511,7 +513,7 @@ mod tests {
         d.save_to_file(&path).unwrap();
         let none = &mut |_: &str| {};
         let c = CancelToken::new();
-        let one = save_images(p, &path, ImageTarget::OnePage(1), &c, none).unwrap();
+        let one = save_images(p, &path, &path, ImageTarget::OnePage(1), &c, none).unwrap();
         assert_eq!(one.files, [dir.join("Tài liệu-trang-2.png")]);
         let png = std::fs::read(&one.files[0]).unwrap();
         assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
@@ -519,11 +521,15 @@ mod tests {
             u32::from_be_bytes(png[16..20].try_into().unwrap()),
             SAVE_WIDTH
         );
-        let again = save_images(p, &path, ImageTarget::OnePage(1), &c, none).unwrap();
+        let again = save_images(p, &path, &path, ImageTarget::OnePage(1), &c, none).unwrap();
         assert_eq!(again.files, [dir.join("Tài liệu-trang-2 (2).png")]);
-        assert!(save_images(p, &path, ImageTarget::OnePage(3), &c, none).is_err());
+        assert!(save_images(p, &path, &path, ImageTarget::OnePage(3), &c, none).is_err());
+        // File Office đã chuyển sang PDF tạm: ảnh đặt cạnh file Office, theo tên file Office.
+        let office = dir.join("Bảng lương.xlsx");
+        let o = save_images(p, &path, &office, ImageTarget::OnePage(0), &c, none).unwrap();
+        assert_eq!(o.files, [dir.join("Bảng lương-trang-1.png")]);
 
-        let all = save_images(p, &path, ImageTarget::AllPages, &c, none).unwrap();
+        let all = save_images(p, &path, &path, ImageTarget::AllPages, &c, none).unwrap();
         assert_eq!(all.folder.clone().unwrap(), dir.join("Tài liệu-anh"));
         assert_eq!(all.files.len(), 3);
         assert!(all.files[2].ends_with("trang-003.png"));
@@ -531,7 +537,7 @@ mod tests {
         // Bấm Dừng giữa chừng: không còn ảnh / thư mục dở.
         let stop = CancelToken::new();
         let mut k = 0;
-        let r = save_images(p, &path, ImageTarget::AllPages, &stop, &mut |_| {
+        let r = save_images(p, &path, &path, ImageTarget::AllPages, &stop, &mut |_| {
             k += 1;
             if k == 2 {
                 stop.cancel();

@@ -90,6 +90,7 @@ pub const COMMANDS: &[&str] = &[
     "mo_file_xem",
     "xem_trang",
     "mo_file_xem_bang_app",
+    "mo_file_bang_app",
     "xem_truoc_luu_anh",
     "tong_quan",
     "thong_tin_bac_si",

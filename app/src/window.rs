@@ -960,10 +960,20 @@ fn xem_truoc_tach_ghep(
 
 // ---------------------------------------------------------------- Xem file
 
-/// Hộp chọn file để xem.
+/// Hộp chọn file để xem: PDF, Word, Excel, PowerPoint.
 #[tauri::command]
 async fn chon_file_xem(app: AppHandle) -> Result<Option<String>, String> {
-    path_text(pdf_filter(app.dialog().file().set_title("Mở file để xem")).blocking_pick_file())
+    let exts: Vec<&str> = viewer::view_extensions()
+        .into_iter()
+        .map(|e| e.trim_start_matches('.'))
+        .collect();
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Mở file để xem")
+        .add_filter("PDF, Word, Excel, PowerPoint", &exts)
+        .blocking_pick_file();
+    path_text(picked)
 }
 
 #[tauri::command]
@@ -998,6 +1008,12 @@ async fn xem_trang(
 #[tauri::command]
 fn mo_file_xem_bang_app(state: State<'_, AppState>, ma: u64) -> Result<(), String> {
     log::open_in_explorer(&viewer::viewed_path(&state, ma)?)
+}
+
+/// File vừa chọn mà không xem được trong app: mở bằng ứng dụng mặc định.
+#[tauri::command]
+fn mo_file_bang_app(duong_dan: String) -> Result<(), String> {
+    log::open_in_explorer(&viewer::openable_path(&duong_dan)?)
 }
 
 /// Lưu ảnh trang (`trang` = số trang) hoặc mọi trang (`trang` trống).
@@ -1244,6 +1260,8 @@ pub fn run() {
     let settings = Arc::new(SettingsService::open_default());
     let state = AppState::new(settings, Arc::new(RestorePointService::new()));
     let log_buffer = Arc::clone(&state.log);
+    // PDF tạm của lần xem file Word / Excel / PowerPoint trước (thư mục riêng của Tool PC).
+    pctool_core::office::clear_temp(&pctool_core::office::temp_root());
 
     let result = tauri::Builder::default()
         .manage(state)
@@ -1384,6 +1402,7 @@ pub fn run() {
             mo_file_xem,
             xem_trang,
             mo_file_xem_bang_app,
+            mo_file_bang_app,
             xem_truoc_luu_anh,
             tong_quan,
             thong_tin_bac_si,
