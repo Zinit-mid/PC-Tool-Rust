@@ -4,6 +4,7 @@
 //! Hàm xóa ([`clean`]) chỉ dùng trong crate: bên ngoài phải đi qua `CleanupFix` + FixExecutor.
 
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use super::fs_util::{self, ATTR_READONLY};
 use crate::framework::{CancelToken, Error, logger};
@@ -30,7 +31,12 @@ pub struct CleanupItem {
     pub kind: JunkKind,
     /// Có chọn sẵn để dọn không.
     pub selected: bool,
+    /// Chỉ dọn file sửa lần cuối cách đây ít nhất bấy lâu (0 = mọi file).
+    pub min_age: Duration,
 }
+
+/// Thư mục Temp: chỉ xóa file cũ hơn 1 ngày (file mới có thể là app đang chạy / đang giải nén).
+pub const TEMP_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl CleanupItem {
     pub fn files(
@@ -46,7 +52,14 @@ impl CleanupItem {
             paths: paths.into_iter().collect(),
             kind: JunkKind::Files,
             selected: true,
+            min_age: Duration::ZERO,
         }
+    }
+
+    /// Như [`CleanupItem::files`] nhưng chỉ dọn file cũ hơn `age`.
+    pub fn older_than(mut self, age: Duration) -> Self {
+        self.min_age = age;
+        self
     }
 }
 
@@ -210,15 +223,17 @@ pub fn build_items() -> Vec<CleanupItem> {
         CleanupItem::files(
             "temp-user",
             "File tạm của người dùng",
-            "%TEMP% của tài khoản hiện tại",
+            "%TEMP% của tài khoản hiện tại (chỉ file cũ hơn 1 ngày, không đụng file .exe)",
             [std::env::temp_dir()],
-        ),
+        )
+        .older_than(TEMP_MIN_AGE),
         CleanupItem::files(
             "temp-windows",
             "File tạm của Windows",
-            r"C:\Windows\Temp",
+            r"C:\Windows\Temp (chỉ file cũ hơn 1 ngày, không đụng file .exe)",
             [win.join("Temp")],
-        ),
+        )
+        .older_than(TEMP_MIN_AGE),
         CleanupItem::files(
             "windows-update-cache",
             "Cache Windows Update đã tải",
@@ -260,6 +275,7 @@ pub fn build_items() -> Vec<CleanupItem> {
             kind: JunkKind::RecycleBin,
             // Mất vĩnh viễn nên KHÔNG chọn sẵn.
             selected: false,
+            min_age: Duration::ZERO,
         },
     ]
 }
@@ -319,6 +335,16 @@ fn for_each_file(
     on_file: &mut dyn FnMut(&Path, u64),
 ) -> Result<(), Error> {
     let thumb_only = item.kind == JunkKind::ThumbnailCache;
+    let now = SystemTime::now();
+    // File chạy được (.exe, .dll, .bat...) KHÔNG BAO GIỜ bị dọn; file mới hơn `min_age` cũng bỏ qua.
+    let old_enough = |meta: &std::fs::Metadata| {
+        item.min_age.is_zero()
+            || meta
+                .modified()
+                .ok()
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|age| age >= item.min_age)
+    };
     for root in &item.paths {
         cancel.check()?;
         if !junk_root_ok(root) {
@@ -330,10 +356,12 @@ fn for_each_file(
             cancel,
             &|_, _| true,
             &mut |path, meta| {
-                let wanted = !thumb_only
+                let wanted = (!thumb_only
                     || path
                         .file_name()
-                        .is_some_and(|n| is_thumb_cache(&n.to_string_lossy()));
+                        .is_some_and(|n| is_thumb_cache(&n.to_string_lossy())))
+                    && !super::is_program_file(path)
+                    && old_enough(meta);
                 if wanted {
                     on_file(path, meta.len());
                 }
@@ -651,6 +679,72 @@ mod tests {
                     "{s}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn clean_never_deletes_program_files() {
+        let t = TestDir::new("junk-exe");
+        let keep = [
+            t.file("app.exe", 100, 0),
+            t.file("sub/Tool.EXE", 100, 0),
+            t.file("sub/setup.msi", 100, 0),
+            t.file("lib.dll", 100, 0),
+            t.file("chay.bat", 100, 0),
+        ];
+        let gone = t.file("sub/rac.tmp", 50, 0);
+        let s = scan(&item(&t), &FakeBin::default(), &CancelToken::new()).unwrap();
+        assert_eq!(
+            s,
+            ScanSize {
+                bytes: 50,
+                files: 1
+            }
+        );
+        let r = clean(
+            &item(&t),
+            ScanSize::default(),
+            &FakeBin::default(),
+            false,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(r.deleted_files, 1);
+        assert!(!gone.exists());
+        for k in &keep {
+            assert!(k.exists(), "{}", k.display());
+        }
+    }
+
+    #[test]
+    fn clean_with_min_age_keeps_new_files() {
+        use crate::cleanup::fs_util::test_support::set_modified;
+        let t = TestDir::new("junk-age");
+        let old = t.file("cu.tmp", 10, 0); // 2 ngày trước
+        let fresh = t.file("moi.tmp", 10, 0);
+        set_modified(&fresh, SystemTime::now() - Duration::from_secs(3600));
+        let future = t.file("tuong-lai.tmp", 10, 0);
+        set_modified(&future, SystemTime::now() + Duration::from_secs(86_400));
+        let it = item(&t).older_than(TEMP_MIN_AGE);
+        let r = clean(
+            &it,
+            ScanSize::default(),
+            &FakeBin::default(),
+            false,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(r.deleted_files, 1);
+        assert!(!old.exists());
+        assert!(fresh.exists() && future.exists());
+    }
+
+    #[test]
+    fn temp_items_only_clean_files_older_than_one_day() {
+        let items = build_items();
+        for id in ["temp-user", "temp-windows"] {
+            let i = items.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(i.min_age, TEMP_MIN_AGE, "{id}");
         }
     }
 

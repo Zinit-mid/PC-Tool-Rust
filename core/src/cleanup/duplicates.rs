@@ -70,7 +70,7 @@ fn name_has_prefix(p: &Path) -> bool {
 }
 
 /// Tìm file trùng (cùng dung lượng, rồi so SHA256). CHỈ ĐỌC.
-/// Bỏ qua: file < 1 KB, file/thư mục ẩn hoặc hệ thống, liên kết, thư mục `_PCTool_…`.
+/// Bỏ qua: file < 1 KB, file chạy được (.exe, .dll, .bat...), file/thư mục ẩn hoặc hệ thống, liên kết, thư mục `_PCTool_…`.
 pub fn scan(root: &Path, cancel: &CancelToken) -> Result<Vec<DuplicateGroup>, Error> {
     scan_with(root, cancel, &|p| crate::sha256::hex_of_file(p))
 }
@@ -88,7 +88,12 @@ pub fn scan_with(
         cancel,
         &|p, meta| !name_has_prefix(p) && !fs_util::is_hidden_or_system(meta),
         &mut |p, meta| {
-            if !fs_util::is_hidden_or_system(meta) && meta.len() >= MIN_BYTES {
+            // File chạy được (.exe, .dll...) không bao giờ coi là "trùng": bản sao app để ở
+            // nhiều nơi thường là cố ý.
+            if !fs_util::is_hidden_or_system(meta)
+                && meta.len() >= MIN_BYTES
+                && !super::is_program_file(p)
+            {
                 all.push(entry_of(p, meta));
             }
             all.len() < MAX_FILES
@@ -608,6 +613,22 @@ mod tests {
         let h = t.file("b.bin", 2048, 7);
         crate::cleanup::fs_util::test_support::set_hidden(&h);
         assert!(scan(&t.path, &CancelToken::new()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scan_never_lists_program_files_as_duplicates() {
+        let t = TestDir::new("dup-exe");
+        t.file("a/app.exe", 2048, 7);
+        t.file("b/app.exe", 2048, 7);
+        t.file("a/lib.DLL", 2048, 8);
+        t.file("b/lib.DLL", 2048, 8);
+        t.file("a/chay.bat", 2048, 9);
+        t.file("b/chay.bat", 2048, 9);
+        assert!(scan(&t.path, &CancelToken::new()).unwrap().is_empty());
+        // File thường cùng nội dung vẫn được tìm thấy.
+        t.file("a/anh.jpg", 2048, 3);
+        t.file("b/anh.jpg", 2048, 3);
+        assert_eq!(scan(&t.path, &CancelToken::new()).unwrap().len(), 1);
     }
 
     #[test]
