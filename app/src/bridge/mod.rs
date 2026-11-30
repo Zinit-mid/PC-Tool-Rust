@@ -20,6 +20,7 @@ pub mod settings;
 pub mod uninstall;
 pub mod update;
 pub mod video;
+pub mod viewer;
 pub mod word;
 
 use std::path::PathBuf;
@@ -49,6 +50,8 @@ pub struct AppState {
     pub update: Arc<Mutex<Option<update::PendingUpdate>>>,
     /// Kết quả quét máy in gần nhất (nút sửa chỉ gửi số thứ tự máy in).
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
+    /// File đang mở ở thẻ Xem file.
+    pub viewer: Arc<viewer::ViewerState>,
 }
 
 impl AppState {
@@ -64,6 +67,7 @@ impl AppState {
             word_result: Arc::new(Mutex::new(None)),
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
+            viewer: Arc::new(viewer::ViewerState::new()),
         }
     }
 }

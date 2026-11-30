@@ -27,6 +27,7 @@ use crate::bridge::settings::{self, ChangeResult, SettingChange, SettingsView};
 use crate::bridge::uninstall::{self, RealUninstall, UninstallServices};
 use crate::bridge::update::{self as app_update, RealUpdate, UpdateServices};
 use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoStatus};
+use crate::bridge::viewer::{self, RealViewer, ViewerServices};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, overview,
@@ -52,6 +53,7 @@ struct Services {
     ocr: Arc<dyn OcrServices>,
     word: Arc<dyn WordServices>,
     pdftools: Arc<dyn PdfToolServices>,
+    viewer: Arc<dyn ViewerServices>,
     doctor: Arc<dyn DoctorServices>,
     update: Arc<dyn UpdateServices>,
     /// PowerShell cho màn Máy in.
@@ -956,6 +958,59 @@ fn xem_truoc_tach_ghep(
     pdftools::preview(&state, Arc::clone(&services.pdftools), &viec)
 }
 
+// ---------------------------------------------------------------- Xem file
+
+/// Hộp chọn file để xem.
+#[tauri::command]
+async fn chon_file_xem(app: AppHandle) -> Result<Option<String>, String> {
+    path_text(pdf_filter(app.dialog().file().set_title("Mở file để xem")).blocking_pick_file())
+}
+
+#[tauri::command]
+fn mo_file_xem(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+) -> Result<u64, String> {
+    viewer::start_open(&state, sink(&app), Arc::clone(&services.viewer), &duong_dan)
+}
+
+/// Ảnh một trang (chạy ngoài luồng giao diện).
+#[tauri::command]
+async fn xem_trang(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma: u64,
+    trang: usize,
+    rong: u32,
+) -> Result<String, String> {
+    let v = Arc::clone(&state.viewer);
+    let svc = Arc::clone(&services.viewer);
+    tauri::async_runtime::spawn_blocking(move || {
+        viewer::render_page(&v, svc.as_ref(), ma, trang, rong)
+    })
+    .await
+    .map_err(|e| format!("Lỗi dựng trang: {e}"))?
+}
+
+/// Mở file đang xem bằng ứng dụng mặc định của Windows.
+#[tauri::command]
+fn mo_file_xem_bang_app(state: State<'_, AppState>, ma: u64) -> Result<(), String> {
+    log::open_in_explorer(&viewer::viewed_path(&state, ma)?)
+}
+
+/// Lưu ảnh trang (`trang` = số trang) hoặc mọi trang (`trang` trống).
+#[tauri::command]
+fn xem_truoc_luu_anh(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma: u64,
+    trang: Option<usize>,
+) -> Result<FixPreview, String> {
+    viewer::preview_save(&state, Arc::clone(&services.viewer), ma, trang)
+}
+
 // ---------------------------------------------------------------- Tổng quan + Bác sĩ máy tính
 
 /// Ô "Tình trạng nhanh" ở Trang chủ (chỉ đọc).
@@ -1203,6 +1258,7 @@ pub fn run() {
             ocr: Arc::new(RealOcr),
             word: Arc::new(RealWord),
             pdftools: Arc::new(RealPdfTools),
+            viewer: Arc::new(RealViewer),
             doctor: Arc::new(RealDoctor::new()),
             update: Arc::new(RealUpdate),
             printer: Arc::new(PowerShellRunner::new(Duration::from_secs(180))),
@@ -1324,6 +1380,11 @@ pub fn run() {
             chon_nhieu_pdf,
             dem_trang_pdf,
             xem_truoc_tach_ghep,
+            chon_file_xem,
+            mo_file_xem,
+            xem_trang,
+            mo_file_xem_bang_app,
+            xem_truoc_luu_anh,
             tong_quan,
             thong_tin_bac_si,
             quet_bac_si,

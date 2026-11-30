@@ -4,5 +4,6 @@
 
 pub mod ops;
 pub mod pages;
+pub mod view;
 
 pub use ops::{MergeItem, PdfJob, PdfOutcome, page_count, run};

@@ -272,3 +272,41 @@ details.nb-entry summary { cursor: pointer; }
 /* Dải báo có bản mới */
 .update-banner { padding: 8px 16px; background: #e7f0fd; border-bottom: 1px solid #9fb8e3; }
 .update-banner .row { margin: 0; }
+
+/* Thẻ Xem file: dải ảnh nhỏ bên trái, trang lớn bên phải. */
+.viewer { display: flex; gap: 10px; height: 72vh; min-height: 320px; }
+.viewer:focus { outline: none; }
+.viewer-thumbs {
+  flex: 0 0 150px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: 6px;
+}
+.viewer-thumb {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 3px;
+  background: #f8fafc;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.viewer-thumb.active { border-color: var(--accent); color: var(--navy); font-weight: 600; }
+.viewer-thumb .ph { width: 100%; background: #e5e7eb; }
+.viewer-thumb img { display: block; width: 100%; height: auto; border: 1px solid #d1d5db; }
+.viewer-main {
+  flex: 1 1 auto;
+  overflow: auto;
+  background: #cbd5e1;
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: 12px;
+  text-align: center;
+}
+.viewer-main img { background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); max-width: none; }
+.viewer-page-input { width: 64px; text-align: center; }
