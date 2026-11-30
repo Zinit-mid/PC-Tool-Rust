@@ -2477,6 +2477,7 @@ function renderPdf(container) {
     { name: "Đọc chữ (OCR)", render: (c) => renderOcr(c) },
     { name: "Word ↔ PDF", render: (c) => renderWord(c) },
     { name: "Tách / Ghép PDF", render: (c) => renderPdfTools(c) },
+    { name: "Xem file", render: (c) => renderViewer(c) },
   ]);
   container.prepend(statusBox);
   container.append(jobs);
@@ -2958,6 +2959,221 @@ function renderPdf(container) {
         confirmHint()),
       local,
       el("div", { class: "row" }, openDir));
+  }
+
+  function renderViewer(c) {
+    const local = el("div", {});
+    let doc = null; // {id, name, pages, ratios}
+    let page = 1;
+    let zoom = 0; // 0 = vừa bề rộng khung; còn lại là tỉ lệ (1 = 100%).
+    let drawSeq = 0;
+    const cache = new Map(); // "trang@rộng" -> data URL, giữ vài trang gần nhất
+    const CACHE_MAX = 6;
+
+    const openBtn = el("button", { type: "button", class: "primary" }, "Mở file...");
+    const nameText = el("span", { class: "mono" }, "Chưa mở file nào.");
+    const prevBtn = el("button", { type: "button", title: "Trang trước (←)" }, "◀ Trước");
+    const nextBtn = el("button", { type: "button", title: "Trang sau (→)" }, "Sau ▶");
+    const pageBox = el("input", { type: "number", min: "1", class: "viewer-page-input", "aria-label": "Số trang" });
+    const pageTotal = el("span", {}, "/ 0");
+    const outBtn = el("button", { type: "button", title: "Thu nhỏ" }, "−");
+    const inBtn = el("button", { type: "button", title: "Phóng to" }, "+");
+    const fitBtn = el("button", { type: "button" }, "Vừa khung");
+    const zoomText = el("span", {}, "Vừa khung");
+    const extBtn = el("button", { type: "button" }, "Mở bằng ứng dụng khác");
+    const saveOneBtn = el("button", { type: "button" }, "Lưu trang này thành ảnh");
+    const saveAllBtn = el("button", { type: "button" }, "Lưu mọi trang thành ảnh");
+    const openDir = el("button", { type: "button", hidden: true }, "Mở thư mục ảnh");
+    const thumbs = el("div", { class: "viewer-thumbs", "aria-label": "Các trang" });
+    const mainImg = el("img", { alt: "" });
+    const mainMsg = el("div", { class: "hint" }, "Bấm \"Mở file...\" để chọn file PDF.");
+    const main = el("div", { class: "viewer-main" }, mainMsg, mainImg);
+    const box = el("div", { class: "viewer", tabindex: "0" }, thumbs, main);
+    mainImg.hidden = true;
+    let busyFlag = false;
+
+    function buttons() {
+      const none = !doc;
+      openBtn.disabled = busyFlag;
+      prevBtn.disabled = none || page <= 1;
+      nextBtn.disabled = none || page >= doc.pages;
+      pageBox.disabled = outBtn.disabled = inBtn.disabled = fitBtn.disabled = none;
+      extBtn.disabled = saveOneBtn.disabled = saveAllBtn.disabled = none || busyFlag;
+    }
+    const busy = (b) => { busyFlag = b; buttons(); };
+
+    /** Bề rộng ảnh cần dựng (điểm ảnh thật của màn hình). */
+    function targetWidth() {
+      const avail = Math.max(main.clientWidth - 28, 200);
+      const css = zoom === 0 ? avail : Math.round(800 * zoom);
+      return { css, px: Math.min(4000, Math.round(css * (window.devicePixelRatio || 1))) };
+    }
+
+    async function pageImage(p, px) {
+      const key = p + "@" + px;
+      if (cache.has(key)) return cache.get(key);
+      const url = await invoke("xem_trang", { ma: doc.id, trang: p, rong: px });
+      cache.set(key, url);
+      while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+      return url;
+    }
+
+    async function draw() {
+      if (!doc) return;
+      const seq = ++drawSeq;
+      pageBox.value = String(page);
+      buttons();
+      thumbs.querySelectorAll(".viewer-thumb").forEach((t, i) => t.classList.toggle("active", i + 1 === page));
+      const active = thumbs.children[page - 1];
+      if (active) active.scrollIntoView({ block: "nearest" });
+      zoomText.textContent = zoom === 0 ? "Vừa khung" : Math.round(zoom * 100) + "%";
+      const { css, px } = targetWidth();
+      try {
+        const url = await pageImage(page, px);
+        if (seq !== drawSeq) return;
+        mainImg.src = url;
+        mainImg.style.width = css + "px";
+        mainImg.hidden = false;
+        mainMsg.textContent = "";
+        main.scrollTop = 0;
+        // Dựng sẵn trang sau cho lật nhanh.
+        if (page < doc.pages) pageImage(page + 1, px).catch(() => {});
+      } catch (e) {
+        if (seq !== drawSeq) return;
+        mainImg.hidden = true;
+        mainMsg.textContent = errorText(e);
+      }
+    }
+
+    function go(p) {
+      if (!doc) return;
+      const n = Math.min(Math.max(1, Math.round(p) || 1), doc.pages);
+      if (n !== page) { page = n; draw(); } else { pageBox.value = String(page); }
+    }
+
+    // Ảnh nhỏ: chỉ dựng khi cuộn tới, lần lượt từng ảnh.
+    let observer = null;
+    const thumbQueue = [];
+    let thumbRunning = false;
+    async function runThumbs() {
+      if (thumbRunning) return;
+      thumbRunning = true;
+      while (thumbQueue.length) {
+        const { id, p, holder } = thumbQueue.shift();
+        if (!doc || doc.id !== id) continue;
+        try {
+          const url = await invoke("xem_trang", { ma: id, trang: p, rong: Math.round(130 * (window.devicePixelRatio || 1)) });
+          if (doc && doc.id === id) holder.replaceChildren(el("img", { src: url, alt: "Trang " + p }));
+        } catch (e) { /* để ô xám */ }
+      }
+      thumbRunning = false;
+    }
+    function buildThumbs() {
+      if (observer) observer.disconnect();
+      thumbQueue.length = 0;
+      const id = doc.id;
+      observer = new IntersectionObserver((entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          observer.unobserve(en.target);
+          const p = Number(en.target.dataset.page);
+          thumbQueue.push({ id, p, holder: en.target.querySelector(".holder") });
+        }
+        runThumbs();
+      }, { root: thumbs, rootMargin: "200px" });
+      fill(thumbs, doc.ratios.map((r, i) => {
+        const holder = el("div", { class: "holder" }, el("div", { class: "ph", style: "aspect-ratio: 1 / " + (r || 1.414) }));
+        const t = el("button", { type: "button", class: "viewer-thumb", "data-page": String(i + 1),
+          onClick: () => go(i + 1) }, holder, "Trang " + (i + 1));
+        observer.observe(t);
+        return t;
+      }));
+    }
+
+    openBtn.addEventListener("click", async () => {
+      let p;
+      try { p = await invoke("chon_file_xem"); } catch (e) {
+        await showMessage("Không mở được hộp chọn", errorText(e));
+        return;
+      }
+      if (!p) return;
+      busy(true);
+      fill(local);
+      openDir.hidden = true;
+      const done = await runRead("mo_file_xem", { duongDan: p }, local, "Mở file");
+      busy(false);
+      if (!done || !done.data) return;
+      fill(local);
+      doc = done.data;
+      cache.clear();
+      page = 1;
+      zoom = 0;
+      nameText.textContent = doc.name + " (" + doc.pages + " trang)";
+      pageTotal.textContent = "/ " + doc.pages;
+      pageBox.max = String(doc.pages);
+      buildThumbs();
+      draw();
+      box.focus();
+    });
+    prevBtn.addEventListener("click", () => go(page - 1));
+    nextBtn.addEventListener("click", () => go(page + 1));
+    pageBox.addEventListener("change", () => go(Number(pageBox.value)));
+    const zooms = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+    function currentZoom() {
+      return zoom === 0 ? targetWidth().css / 800 : zoom;
+    }
+    inBtn.addEventListener("click", () => {
+      const z = currentZoom();
+      zoom = zooms.find((x) => x > z + 0.01) || zooms[zooms.length - 1];
+      draw();
+    });
+    outBtn.addEventListener("click", () => {
+      const z = currentZoom();
+      zoom = [...zooms].reverse().find((x) => x < z - 0.01) || zooms[0];
+      draw();
+    });
+    fitBtn.addEventListener("click", () => { zoom = 0; draw(); });
+    box.addEventListener("keydown", (e) => {
+      if (!doc || e.target === pageBox) return;
+      const k = e.key;
+      if (k === "ArrowRight" || k === "PageDown") { go(page + 1); e.preventDefault(); }
+      else if (k === "ArrowLeft" || k === "PageUp") { go(page - 1); e.preventDefault(); }
+      else if (k === "Home") { go(1); e.preventDefault(); }
+      else if (k === "End") { go(doc.pages); e.preventDefault(); }
+    });
+    let resizeTimer = null;
+    new ResizeObserver(() => {
+      if (!doc || zoom !== 0) return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(draw, 250);
+    }).observe(main);
+    extBtn.addEventListener("click", () => {
+      invoke("mo_file_xem_bang_app", { ma: doc.id }).catch((e) => showMessage("Không mở được", errorText(e)));
+    });
+    async function saveImages(trang) {
+      openDir.hidden = true;
+      const done = await previewAndRun("xem_truoc_luu_anh", { ma: doc.id, trang }, local, busy);
+      if (done && done.outcome === "succeeded") openDir.hidden = false;
+    }
+    saveOneBtn.addEventListener("click", () => saveImages(page));
+    saveAllBtn.addEventListener("click", () => saveImages(null));
+    openDir.addEventListener("click", () => {
+      invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e)));
+    });
+    buttons();
+
+    c.append(el("div", { class: "card" },
+      el("h3", {}, "Xem file PDF"),
+      el("div", { class: "row" }, openBtn, nameText),
+      el("div", { class: "row" }, prevBtn, pageBox, pageTotal, nextBtn,
+        el("span", {}, "  Cỡ:"), outBtn, zoomText, inBtn, fitBtn),
+      box,
+      el("p", { class: "hint" }, "Phím ← → (hoặc PageUp / PageDown) để lật trang. Trang hiện dạng ảnh: chưa bôi đen, chép hay tìm chữ được; " +
+        "cần chép chữ thì dùng thẻ Đọc chữ (OCR)."),
+      el("div", { class: "row" }, extBtn, saveOneBtn, saveAllBtn, openDir),
+      el("p", { class: "hint" }, "Lưu ảnh tạo file PNG MỚI cạnh file PDF (một trang: tên-trang-N.png; mọi trang: thư mục tên-anh, tối đa 200 trang). " +
+        "Ảnh không nén nên khá nặng.")),
+    local);
   }
 
   refreshStatus();
