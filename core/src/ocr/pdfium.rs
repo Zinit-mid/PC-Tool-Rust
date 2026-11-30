@@ -119,7 +119,7 @@ pub(crate) fn load_for_tests(lib: &Path) -> Result<&'static Pdfium, String> {
     bind(lib)
 }
 
-fn open_error(e: PdfiumError) -> String {
+pub(crate) fn open_error(e: PdfiumError) -> String {
     match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
             "File PDF có mật khẩu. Tool PC không mở file có mật khẩu; hãy bỏ mật khẩu bằng phần mềm của bạn rồi thử lại."
