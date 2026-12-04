@@ -135,6 +135,9 @@ pub(crate) struct FfmpegRun<'a> {
     pub media_seconds: f64,
     /// Ví dụ "Đang ghép video".
     pub label: &'a str,
+    /// Đang dùng bộ mã hóa phần cứng: tham số bằng CPU để tự chạy lại nếu lần đầu lỗi
+    /// (driver card cũ, card bận...). CHƯA gồm file kết quả.
+    pub cpu_fallback: Option<Vec<String>>,
 }
 
 impl FfmpegRun<'_> {
@@ -142,6 +145,25 @@ impl FfmpegRun<'_> {
     /// Lỗi hoặc dừng: file kết quả dở bị xóa.
     pub fn run(
         &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<Result<(), String>, Error> {
+        let first = self.run_with(&self.args, progress, cancel)?;
+        match (&first, &self.cpu_fallback) {
+            (Err(msg), Some(cpu)) => {
+                logger::warn(&format!(
+                    "Mã hóa bằng card đồ họa lỗi, chạy lại bằng CPU. Lỗi: {msg}"
+                ));
+                progress("Mã hóa bằng card đồ họa lỗi, đang chạy lại bằng CPU...");
+                self.run_with(cpu, progress, cancel)
+            }
+            _ => Ok(first),
+        }
+    }
+
+    fn run_with(
+        &self,
+        base_args: &[String],
         progress: &mut dyn FnMut(&str),
         cancel: &CancelToken,
     ) -> Result<Result<(), String>, Error> {
@@ -153,7 +175,7 @@ impl FfmpegRun<'_> {
             )));
         }
         let progress_file = temp_file("PCTool-tien-do", ".txt");
-        let mut args = self.args.clone();
+        let mut args = base_args.to_vec();
         args.extend([
             "-progress".to_string(),
             progress_file.to_string_lossy().into_owned(),
@@ -337,6 +359,85 @@ pub(crate) fn finalize(temp: &Path, wanted: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ffmpeg giả cho chạy lại bằng CPU: lệnh có `h264_nvenc` thì lỗi; lệnh khác tạo file kết quả.
+    struct HwFailRunner {
+        calls: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl ProcessRunner for HwFailRunner {
+        fn run(
+            &self,
+            _program: &str,
+            args: &[&str],
+            _timeout: Duration,
+            _cancel: &CancelToken,
+        ) -> Result<ProcessOutput, Error> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|s| s.to_string()).collect());
+            let hw = args.contains(&"h264_nvenc");
+            if !hw {
+                std::fs::write(args.last().unwrap(), b"video").unwrap();
+            }
+            Ok(ProcessOutput {
+                exit_code: if hw { 1 } else { 0 },
+                output: String::new(),
+                error: if hw {
+                    "No NVENC capable devices found".into()
+                } else {
+                    String::new()
+                },
+                timed_out: false,
+            })
+        }
+        fn run_in(
+            &self,
+            program: &str,
+            args: &[&str],
+            _dir: &Path,
+            timeout: Duration,
+            cancel: &CancelToken,
+        ) -> Result<ProcessOutput, Error> {
+            self.run(program, args, timeout, cancel)
+        }
+    }
+
+    #[test]
+    fn hardware_failure_retries_with_cpu() {
+        let dir = std::env::temp_dir().join(format!("pctool-hwfb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("ket-qua.mp4");
+        let _ = std::fs::remove_file(&out);
+        let r = HwFailRunner {
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let run = FfmpegRun {
+            runner: &r,
+            ffmpeg: Path::new("ffmpeg"),
+            args: s(&["-i", "a.mp4", "-c:v", "h264_nvenc"]),
+            output: &out,
+            media_seconds: 1.0,
+            label: "Đang cắt video",
+            cpu_fallback: Some(s(&["-i", "a.mp4", "-c:v", "libx264"])),
+        };
+        let mut seen = Vec::new();
+        let res = run
+            .run(&mut |t: &str| seen.push(t.to_string()), &CancelToken::new())
+            .unwrap();
+        assert_eq!(res, Ok(()));
+        let calls = r.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].contains(&"libx264".to_string()));
+        assert!(
+            seen.iter().any(|t| t.contains("chạy lại bằng CPU")),
+            "{seen:?}"
+        );
+        assert!(out.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::cleanup::fs_util::test_support::TestDir;
     use crate::video::test_support::{ProbeJson, info};
 

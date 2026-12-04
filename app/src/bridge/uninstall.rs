@@ -14,7 +14,7 @@ use pctool_core::uninstall::{
     AppActivity, AppActivityScanner, InstallPathGuard, InstalledProgram, LeftoverFolder,
     LeftoverMoveFix, LeftoverRoots, LeftoverScanner, ProgramDates, ProgramIcon, ProgramList,
     StopAppFix, StoreApp, StoreAppFix, StoreAppPolicy, UninstallFix, UninstallPolicy,
-    UninstallVerdict, scan_installed_programs, scan_store_apps,
+    UninstallVerdict, scan_installed_programs, scan_store_apps, suggest_bloat,
 };
 use serde::Serialize;
 
@@ -60,6 +60,10 @@ impl ProgramEntry {
 pub trait UninstallServices: Send + Sync {
     /// Chạy các đoạn PowerShell CHỈ ĐỌC cố định của lõi (danh sách, tiến trình đang chạy).
     fn scripts(&self) -> Arc<dyn ScriptRunner>;
+    /// Danh sách chương trình đọc thẳng Registry (nhanh). `None` = dùng PowerShell.
+    fn native_programs(&self) -> Option<Vec<InstalledProgram>> {
+        None
+    }
     fn uninstall_fix(&self, p: InstalledProgram) -> Result<Box<dyn Fix>, String>;
     fn store_fix(&self, a: StoreApp) -> Result<Box<dyn Fix>, String>;
     fn stop_fix(&self, p: InstalledProgram, a: AppActivity) -> Result<Box<dyn Fix>, String>;
@@ -78,6 +82,9 @@ pub struct RealUninstall;
 impl UninstallServices for RealUninstall {
     fn scripts(&self) -> Arc<dyn ScriptRunner> {
         Arc::new(PowerShellRunner::default())
+    }
+    fn native_programs(&self) -> Option<Vec<InstalledProgram>> {
+        pctool_core::uninstall::read_installed_programs_registry()
     }
     fn uninstall_fix(&self, p: InstalledProgram) -> Result<Box<dyn Fix>, String> {
         Ok(Box::new(UninstallFix::for_this_pc(p)?))
@@ -120,6 +127,8 @@ pub struct ProgramRow {
     pub is_store: bool,
     /// Gỡ được từ PC Tool không; không thì `reason` nói vì sao.
     pub allowed: bool,
+    /// App rác / quảng cáo cài sẵn (theo danh sách Win11Debloat): nút "Tick app rác gợi ý".
+    pub bloat: bool,
     pub reason: String,
     pub warning: Option<String>,
 }
@@ -163,6 +172,7 @@ fn row(index: usize, e: &ProgramEntry) -> ProgramRow {
         version,
         kind,
         is_store,
+        bloat: matches!(e, ProgramEntry::Store(a) if suggest_bloat(a)),
         allowed: v.allowed,
         reason: v.reason,
         warning: v.warning,
@@ -175,7 +185,19 @@ pub fn load_list(
     run: &dyn ScriptRunner,
     cancel: &CancelToken,
 ) -> Result<(Vec<ProgramEntry>, Option<String>), Error> {
-    let programs = scan_installed_programs(run, cancel)?;
+    load_list_with(run, None, cancel)
+}
+
+/// Như [`load_list`]; `native` là danh sách đã đọc thẳng Registry (có thì không gọi PowerShell).
+pub fn load_list_with(
+    run: &dyn ScriptRunner,
+    native: Option<Vec<InstalledProgram>>,
+    cancel: &CancelToken,
+) -> Result<(Vec<ProgramEntry>, Option<String>), Error> {
+    let programs = match native {
+        Some(list) => list,
+        None => scan_installed_programs(run, cancel)?,
+    };
     let mut list: Vec<ProgramEntry> = ProgramList::dedupe(&programs)
         .into_iter()
         .map(ProgramEntry::Program)
@@ -201,23 +223,28 @@ pub fn start_load(
 ) -> Result<u64, String> {
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Đọc danh sách phần mềm",
+        move |progress, cancel| {
             progress("Đang đọc danh sách chương trình đã cài...");
-            let result = load_list(svc.scripts().as_ref(), cancel).map(|(list, warning)| {
-                let rows: Vec<ProgramRow> =
-                    list.iter().enumerate().map(|(i, e)| row(i, e)).collect();
-                scans.put(token, ScanData::Programs(list));
-                ProgramListView {
-                    token,
-                    allowed_count: rows.iter().filter(|r| r.allowed).count(),
-                    rows,
-                    warning,
-                }
-            });
+            let native = svc.native_programs();
+            let result =
+                load_list_with(svc.scripts().as_ref(), native, cancel).map(|(list, warning)| {
+                    let rows: Vec<ProgramRow> =
+                        list.iter().enumerate().map(|(i, e)| row(i, e)).collect();
+                    scans.put(token, ScanData::Programs(list));
+                    ProgramListView {
+                        token,
+                        allowed_count: rows.iter().filter(|r| r.allowed).count(),
+                        rows,
+                        warning,
+                    }
+                });
             read_output(result, "Đã tải danh sách.")
-        })
+        },
+    )
 }
 
 /// Icon gốc của một dòng trong danh sách gỡ.
@@ -437,11 +464,17 @@ pub fn start_leftovers(
     let p = program(state, token, index)?;
     let scans = Arc::clone(&state.scans);
     let new_token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Quét tàn dư",
+        move |progress, cancel| {
             progress(&format!("Đang tìm thư mục còn sót của {}...", p.name));
-            let result = scan_installed_programs(svc.scripts().as_ref(), cancel)
+            let now = match svc.native_programs() {
+                Some(list) => Ok(list),
+                None => scan_installed_programs(svc.scripts().as_ref(), cancel),
+            };
+            let result = now
                 .and_then(|now| LeftoverScanner::scan(&p, &now, &svc.leftover_roots(), cancel))
                 .map(|folders| {
                     let view = LeftoverView {
@@ -466,7 +499,8 @@ pub fn start_leftovers(
                     view
                 });
             read_output(result, "Quét tàn dư xong.")
-        })
+        },
+    )
 }
 
 /// Nút "Chuyển tàn dư": dùng đúng kết quả "Quét tàn dư" lần `token`.

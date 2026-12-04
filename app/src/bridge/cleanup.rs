@@ -109,9 +109,11 @@ pub fn start_junk_scan(
 ) -> Result<u64, String> {
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Quét rác",
+        move |progress, cancel| {
             let result = scan_junk(&items, bin.as_ref(), progress, cancel).map(|(kept, rows)| {
                 let total: u64 = rows.iter().map(|r| r.bytes).sum();
                 scans.put(token, ScanData::Junk(kept));
@@ -122,7 +124,8 @@ pub fn start_junk_scan(
                 }
             });
             read_output(result, "Quét xong.")
-        })
+        },
+    )
 }
 
 /// Nút "Dọn": giao diện gửi mã quét và mã các mục đã chọn.
@@ -234,9 +237,11 @@ pub fn start_duplicate_scan(
     let root = folder_guard::check(path)?;
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Tìm file trùng",
+        move |progress, cancel| {
             progress(&format!("Đang tìm file trùng trong {root}..."));
             let result = duplicates::scan(Path::new(&root), cancel).map(|groups| {
                 let view = duplicate_view(token, &root, &groups);
@@ -244,7 +249,8 @@ pub fn start_duplicate_scan(
                 view
             });
             read_output(result, "Quét file trùng xong.")
-        })
+        },
+    )
 }
 
 fn keep_rule(keep_newest: bool) -> KeepRule {
@@ -332,9 +338,11 @@ pub fn start_organize_plan(
     let root = folder_guard::check(path)?;
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Xem file để sắp xếp",
+        move |progress, cancel| {
             progress(&format!("Đang xem các file trong {root}..."));
             let result = cancel.check().map(|()| {
                 let plan = organize::plan(Path::new(&root), SystemTime::now());
@@ -343,7 +351,8 @@ pub fn start_organize_plan(
                 view
             });
             read_output(result, "Đã có gợi ý sắp xếp.")
-        })
+        },
+    )
 }
 
 /// Nút "Sắp xếp theo loại": dùng đúng gợi ý của lần xem `token`.

@@ -39,6 +39,10 @@ pub trait VideoServices: Send + Sync {
     fn runner(&self) -> Arc<dyn ProcessRunner>;
     fn install_fix(&self) -> Result<Box<dyn Fix>, String>;
     fn open_url(&self, url: &str) -> Result<(), String>;
+    /// Dò và dùng bộ mã hóa phần cứng (card đồ họa) khi phải mã hóa lại. Test để `false`.
+    fn hardware_encoder(&self) -> bool {
+        false
+    }
 }
 
 pub struct RealVideo;
@@ -55,6 +59,9 @@ impl VideoServices for RealVideo {
     }
     fn open_url(&self, url: &str) -> Result<(), String> {
         pctool_core::installer::browser::open_in_browser(url)
+    }
+    fn hardware_encoder(&self) -> bool {
+        true
     }
 }
 
@@ -225,9 +232,11 @@ pub fn start_info(
 ) -> Result<u64, String> {
     let p = video_path(path)?;
     let t = tools(svc.as_ref())?;
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Đọc thông số video",
+        move |progress, cancel| {
             progress("Đang đọc thông số video...");
             let result =
                 probe(svc.runner().as_ref(), &t.ffprobe, &p, cancel).map(|m| VideoInfoView {
@@ -237,7 +246,8 @@ pub fn start_info(
                     end_text: fmt_seconds(m.duration),
                 });
             read_output(result, "Đã đọc thông số.")
-        })
+        },
+    )
 }
 
 /// Nút "Cắt". Lõi kiểm tra file và thời gian gõ vào.
@@ -254,7 +264,8 @@ pub fn preview_cut(
     check_text(end, "Điểm kết thúc")?;
     let p = video_path(path)?;
     let place = save_place(save_to)?;
-    let mut fix = VideoCutFix::new(tools(svc)?, &p, start, end, lossless, svc.runner())?;
+    let mut fix = VideoCutFix::new(tools(svc)?, &p, start, end, lossless, svc.runner())?
+        .with_hardware_encoder(svc.hardware_encoder());
     if let Some(place) = place {
         fix = fix.save_to(&place)?;
     }
@@ -430,7 +441,8 @@ pub fn preview_merge(
     else {
         return Err(SCAN_EXPIRED.into());
     };
-    let mut fix = VideoMergeFix::new(tools(svc)?, &inputs, lossless, settings, svc.runner())?;
+    let mut fix = VideoMergeFix::new(tools(svc)?, &inputs, lossless, settings, svc.runner())?
+        .with_hardware_encoder(svc.hardware_encoder());
     if let Some(place) = place {
         fix = fix.save_to(&place)?;
     }

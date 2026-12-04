@@ -100,11 +100,20 @@ fn run_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    hide_window(&mut command);
+    // Chế độ máy yếu: chương trình phụ nặng chạy ưu tiên thấp để máy và giao diện vẫn mượt.
+    let low = crate::perf::low_priority_children() && is_heavy_helper(program);
+    if low && program_stem(program) == "tesseract" {
+        // Tesseract 1 luồng (mặc định nó dùng mọi nhân CPU).
+        command.env("OMP_THREAD_LIMIT", "1");
+    }
+    set_creation_flags(&mut command, low);
 
     let mut child = command
         .spawn()
         .map_err(|e| Error::other(format!("Không khởi động được {program}: {e}")))?;
+    if low {
+        crate::perf::win::set_eco_qos(&child);
+    }
 
     let stdout = read_in_background(child.stdout.take());
     let stderr = read_in_background(child.stderr.take());
@@ -169,15 +178,49 @@ fn collect(rx: &mpsc::Receiver<String>) -> String {
     rx.recv_timeout(DRAIN_WAIT).unwrap_or_default()
 }
 
+/// Tên chương trình không có thư mục và đuôi, chữ thường: `C:\x\FFmpeg.EXE` → `ffmpeg`.
+fn program_stem(program: &str) -> String {
+    let name = program.rsplit(['\\', '/']).next().unwrap_or(program);
+    let name = name.to_ascii_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_string()
+}
+
+/// Chương trình phụ nặng (giống danh sách của bản C#): khi Chế độ máy yếu bật thì chạy ưu tiên
+/// "dưới bình thường". DISM / robocopy / oscdimg do PowerShell gọi tự thừa hưởng ưu tiên này.
+/// Không hạ các lệnh nhỏ (taskkill, icacls...) hay curl đo mạng.
+pub fn is_heavy_helper(program: &str) -> bool {
+    matches!(
+        program_stem(program).as_str(),
+        "ffmpeg"
+            | "ffprobe"
+            | "tesseract"
+            | "powershell"
+            | "pwsh"
+            | "dism"
+            | "robocopy"
+            | "oscdimg"
+    )
+}
+
 #[cfg(windows)]
-fn hide_window(command: &mut Command) {
+fn set_creation_flags(command: &mut Command, low_priority: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    command.creation_flags(if low_priority {
+        CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    } else {
+        CREATE_NO_WINDOW
+    });
 }
 
 #[cfg(not(windows))]
-fn hide_window(_command: &mut Command) {}
+fn set_creation_flags(_command: &mut Command, _low_priority: bool) {}
+
+#[cfg(windows)]
+fn hide_window(command: &mut Command) {
+    set_creation_flags(command, false);
+}
 
 /// Dừng chương trình và các tiến trình con của nó (giống `Kill(entireProcessTree: true)`).
 fn kill_tree(child: &mut Child) {
@@ -254,6 +297,20 @@ mod tests {
     }
 
     #[test]
+    fn heavy_helpers_are_recognised_by_name_only() {
+        assert!(is_heavy_helper(r"C:\ffmpeg\bin\FFmpeg.EXE"));
+        assert!(is_heavy_helper(
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        ));
+        assert!(is_heavy_helper("powershell.exe"));
+        assert!(is_heavy_helper("/usr/bin/ffprobe"));
+        assert!(!is_heavy_helper(r"C:\Windows\System32\taskkill.exe"));
+        assert!(!is_heavy_helper("curl.exe"));
+        assert!(!is_heavy_helper(r"C:\ffmpeg-tools\x.exe"));
+        assert_eq!(program_stem(r"C:\A\Tesseract.exe"), "tesseract");
+    }
+
+    #[test]
     fn windows_path_is_under_system_root() {
         let p = windows_path(r"System32\taskkill.exe");
         assert!(p.is_absolute() || cfg!(not(windows)), "{p:?}");
@@ -327,6 +384,51 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{r:?}");
         assert!(!r.output.trim().is_empty());
         assert!(!r.timed_out);
+    }
+
+    /// Chế độ máy yếu: PowerShell chạy ưu tiên "dưới bình thường"; tắt thì về bình thường.
+    #[cfg(windows)]
+    #[test]
+    fn low_end_mode_lowers_helper_priority() {
+        use crate::perf::{WorkPlan, set_plan};
+        let ps = windows_path(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+            .to_string_lossy()
+            .into_owned();
+        let ask = || {
+            SystemProcessRunner
+                .run(
+                    &ps,
+                    &[
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "(Get-Process -Id $PID).PriorityClass",
+                    ],
+                    Duration::from_secs(60),
+                    &CancelToken::new(),
+                )
+                .unwrap()
+                .output
+                .trim()
+                .to_string()
+        };
+        set_plan(WorkPlan {
+            low_end: true,
+            low_priority_children: true,
+            ..WorkPlan::FALLBACK
+        });
+        let low = ask();
+        set_plan(WorkPlan::FALLBACK);
+        let normal = ask();
+        // Tiến trình con thừa hưởng ưu tiên của tiến trình test: máy CI có thể đã chạy sẵn ở
+        // mức "BelowNormal", khi đó lần chạy thường cũng ra BelowNormal. Chỉ cần lần chạy ở
+        // Chế độ máy yếu không cao hơn "BelowNormal", và lần thường không thấp hơn nó.
+        assert!(matches!(low.as_str(), "BelowNormal" | "Idle"), "máy yếu: {low}");
+        if normal == "Normal" {
+            assert_eq!(low, "BelowNormal");
+        } else {
+            assert!(matches!(normal.as_str(), "BelowNormal" | "Idle"), "thường: {normal}");
+        }
     }
 
     #[cfg(windows)]

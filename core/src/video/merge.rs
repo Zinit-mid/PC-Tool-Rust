@@ -6,13 +6,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::framework::{CancelToken, Error, Fix, FixResult};
+use crate::framework::{CancelToken, Error, Fix, FixResult, logger};
 use crate::system::ProcessRunner;
 
-use super::encode::{EncodeSettings, Target, h264_aac_args, lossless_problems, merge_filter};
+use super::encode::{
+    EncodeSettings, HW_NOTE, Target, VideoEncoder, encode_args, h264_aac_args, lossless_problems,
+    merge_filter, pick_encoder,
+};
 use super::info::{
-    MAX_MERGE_FILES, check_video, concat_list_text, extension_of, file_name, full_path,
-    chosen_output, human_duration, stem, unique_path,
+    MAX_MERGE_FILES, check_video, chosen_output, concat_list_text, extension_of, file_name,
+    full_path, human_duration, stem, unique_path,
 };
 use super::job::{
     Expect, FfmpegRun, FfmpegTools, base_tolerance, finalize, remove_own_file, temp_file,
@@ -51,6 +54,8 @@ pub struct VideoMergeFix {
     settings: EncodeSettings,
     output: PathBuf,
     created: Mutex<Option<PathBuf>>,
+    /// Lúc chạy thì dò bộ mã hóa phần cứng (card đồ họa) và dùng nếu được.
+    hardware_encoder: bool,
 }
 
 impl VideoMergeFix {
@@ -90,7 +95,14 @@ impl VideoMergeFix {
             settings,
             output,
             created: Mutex::new(None),
+            hardware_encoder: false,
         })
+    }
+
+    /// Bật dò bộ mã hóa phần cứng lúc chạy (giao diện bật; test để tắt cho dễ đoán).
+    pub fn with_hardware_encoder(mut self, on: bool) -> Self {
+        self.hardware_encoder = on;
+        self
     }
 
     /// Lưu vào nơi người dùng chọn (nút "Chọn nơi lưu..."). Đuôi file giữ theo kiểu ghép,
@@ -119,6 +131,17 @@ impl VideoMergeFix {
         target: &Target,
         output: &Path,
     ) -> Vec<String> {
+        self.build_reencode_args_with(infos, target, output, None)
+    }
+
+    /// Như [`Self::build_reencode_args`] nhưng chọn bộ mã hóa (`None` = CPU).
+    pub fn build_reencode_args_with(
+        &self,
+        infos: &[MediaInfo],
+        target: &Target,
+        output: &Path,
+        enc: Option<&VideoEncoder>,
+    ) -> Vec<String> {
         let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-n"]
             .iter()
             .map(|s| s.to_string())
@@ -130,7 +153,7 @@ impl VideoMergeFix {
         a.push("-filter_complex".into());
         a.push(merge_filter(infos, target));
         a.extend(["-map", "[v]", "-map", "[a]"].iter().map(|s| s.to_string()));
-        a.extend(h264_aac_args());
+        a.extend(enc.map(encode_args).unwrap_or_else(h264_aac_args));
         a.push(output.to_string_lossy().into_owned());
         a
     }
@@ -247,7 +270,7 @@ impl Fix for VideoMergeFix {
 
     fn actions(&self) -> Vec<String> {
         let order: Vec<String> = self.inputs.iter().map(|p| file_name(p)).collect();
-        vec![
+        let mut list = vec![
             format!("Ghép {} file theo thứ tự: {}", self.inputs.len(), order.join(" → ")),
             "Trước khi ghép: đọc thông số từng file (mã hình, kích thước, tốc độ khung hình, tiếng)".into(),
             if self.lossless {
@@ -260,7 +283,11 @@ impl Fix for VideoMergeFix {
             },
             format!("Lưu thành file mới: {}. File gốc giữ nguyên; không ghi đè file nào", self.output.display()),
             "Làm xong sẽ đọc lại file mới để kiểm tra tổng thời lượng, có hình và có tiếng. Lỗi hoặc bấm Dừng thì xóa file tạm và file làm dở".into(),
-        ]
+        ];
+        if self.hardware_encoder && !self.lossless {
+            list.push(HW_NOTE.into());
+        }
+        list
     }
 
     fn requires_restore_point(&self) -> bool {
@@ -289,6 +316,7 @@ impl Fix for VideoMergeFix {
 
         progress("Đang ghép video (có thể mất lâu)...");
         let mut list_file = None;
+        let mut cpu_fallback = None;
         let mut args = if self.lossless {
             let lf = temp_file("PCTool-concat", ".txt");
             if let Err(e) = std::fs::write(&lf, concat_list_text(&self.inputs)) {
@@ -304,7 +332,19 @@ impl Fix for VideoMergeFix {
                 .target
                 .clone()
                 .unwrap_or_else(|| self.settings.target(&infos[0]));
-            self.build_reencode_args(&infos, &target, &temp)
+            let enc = if self.hardware_encoder {
+                let e = pick_encoder(self.runner.as_ref(), &self.tools.ffmpeg, cancel)?;
+                logger::info(&format!("Mã hóa video sẽ dùng: {}", e.title));
+                Some(e)
+            } else {
+                None
+            };
+            if enc.as_ref().is_some_and(|e| e.hardware) {
+                let mut cpu = self.build_reencode_args(&infos, &target, &temp);
+                cpu.pop();
+                cpu_fallback = Some(cpu);
+            }
+            self.build_reencode_args_with(&infos, &target, &temp, enc.as_ref())
         };
         args.pop(); // tên file kết quả do FfmpegRun thêm vào cuối
 
@@ -315,6 +355,7 @@ impl Fix for VideoMergeFix {
             output: &temp,
             media_seconds: total,
             label: "Đang ghép video",
+            cpu_fallback,
         };
         let ran = run.run(progress, cancel);
         if let Some(lf) = &list_file {
@@ -477,8 +518,14 @@ mod tests {
         assert!(fix.output_path().to_string_lossy().ends_with(".mp4"));
         let r = || ok_runner(2);
         assert!(
-            VideoMergeFix::new(tools(), std::slice::from_ref(&a), true, EncodeSettings::default(), r())
-                .is_err()
+            VideoMergeFix::new(
+                tools(),
+                std::slice::from_ref(&a),
+                true,
+                EncodeSettings::default(),
+                r()
+            )
+            .is_err()
         );
         assert!(
             VideoMergeFix::new(

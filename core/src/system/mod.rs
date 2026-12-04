@@ -3,6 +3,7 @@
 
 pub mod powershell;
 pub mod process;
+pub mod registry;
 
 pub use powershell::{PowerShellOutput, PowerShellRunner, ScriptRunner};
 pub use process::{ProcessOutput, ProcessRunner, SystemProcessRunner};

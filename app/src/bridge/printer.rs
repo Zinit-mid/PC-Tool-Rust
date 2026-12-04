@@ -53,9 +53,11 @@ pub fn start_scan(
     run: Arc<dyn ScriptRunner>,
 ) -> Result<u64, String> {
     let slot = Arc::clone(&state.printer);
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Quét máy in",
+        move |progress, cancel| {
             progress("Đang quét máy in (dịch vụ in, driver, kết nối, hàng đợi)...");
             let result = printer::scan(run.as_ref(), cancel).map(|report| {
                 *lock(&slot) = Some(report.clone());
@@ -66,7 +68,8 @@ pub fn start_scan(
                 }
             });
             read_output(result, "Đã quét máy in.")
-        })
+        },
+    )
 }
 
 /// Tên máy in theo số thứ tự trong kết quả quét gần nhất.

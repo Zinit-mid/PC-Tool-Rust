@@ -74,6 +74,43 @@ function applySettings(view) {
   document.getElementById("top-status").textContent = status.join(" · ");
 }
 
+/** Công tắc "Máy yếu" ở thanh trên. */
+function applyLowEnd(v) {
+  document.getElementById("low-end").value = v.mode;
+  document.getElementById("low-end-state").textContent =
+    (v.active ? "đang BẬT" : "đang tắt") + (v.tier ? " · máy " + v.tier : "");
+  document.getElementById("low-end-label").title = v.detail +
+    "\nKhi bật: FFmpeg, Tesseract, PowerShell chạy ưu tiên thấp, quét ổ ở chế độ nền, ít luồng hơn để máy không đơ.";
+}
+
+async function setupLowEnd() {
+  const box = document.getElementById("low-end");
+  box.addEventListener("change", async () => {
+    try {
+      applyLowEnd(await invoke("doi_may_yeu", { cheDo: box.value }));
+    } catch (e) {
+      await showMessage("Không đổi được", errorText(e));
+    }
+  });
+  const refresh = async () => {
+    try {
+      const v = await invoke("may_yeu");
+      applyLowEnd(v);
+      return v.tier !== "";
+    } catch (e) {
+      return true;
+    }
+  };
+  // Cấu hình máy đọc ở nền lúc mở app (vài giây): hỏi lại vài lần cho tới khi có.
+  if (!(await refresh())) {
+    let tries = 0;
+    const timer = setInterval(async () => {
+      tries++;
+      if ((await refresh()) || tries >= 20) clearInterval(timer);
+    }, 3000);
+  }
+}
+
 async function changeSetting(ten, giaTri) {
   const r = await invoke("doi_cai_dat", { thayDoi: { ten, giaTri } });
   applySettings(r.view);
@@ -219,8 +256,8 @@ function appBadge(name, icon) {
 }
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "netspeed", "defender"] },
-  { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "installer", "uninstall"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender"] },
+  { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Khác", items: ["settings"] },
 ];
@@ -231,6 +268,8 @@ const PAGES = {
   notebook: { name: "Sổ tay lỗi", desc: "Lỗi đã biết và cách sửa (chữ để đọc), AI dùng khi giải thích.", render: renderNotebook },
   printer: { name: "Máy in", desc: "Quét lỗi máy in, gợi ý và hướng dẫn sửa, dọn lệnh in kẹt.", render: renderPrinter },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
+  devtest: { name: "Test phím, chuột, loa", desc: "Bấm thử từng phím, nút chuột, con lăn; nghe loa trái / phải.", render: renderDeviceTest },
+  startup: { name: "Khởi động cùng Windows", desc: "App tự chạy khi bật máy: tắt bớt cho máy lên nhanh (bật lại được).", render: renderStartup },
   netspeed: { name: "Tốc độ mạng", desc: "Đo tốc độ tải về, tải lên và ping (máy chủ Cloudflare).", render: renderNetSpeed },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
@@ -1476,6 +1515,9 @@ function renderUninstall(container) {
   const showAll = el("input", { type: "checkbox", id: "un-all" });
   const tickAll = el("input", { type: "checkbox", id: "un-tick-all" });
   const uninstallBtn = el("button", { type: "button" }, "Gỡ các mục đã tick");
+  const bloatBtn = el("button", { type: "button",
+    title: "Tick sẵn app quảng cáo / cài sẵn ít dùng (theo danh sách Win11Debloat). Xem lại trước khi gỡ." },
+  "Tick app rác gợi ý");
   const activityBtn = el("button", { type: "button" }, "Xem đang chạy");
   const stopBtn = el("button", { type: "button" }, "Dừng chương trình");
   const leftoverBtn = el("button", { type: "button" }, "Quét tàn dư");
@@ -1488,6 +1530,7 @@ function renderUninstall(container) {
     const row = selected !== null && list ? list.rows[selected] : null;
     const program = row && !row.isStore;
     loadBtn.disabled = b;
+    bloatBtn.disabled = b || !list;
     uninstallBtn.disabled = b || ticked.size === 0;
     activityBtn.disabled = b || !program;
     leftoverBtn.disabled = b || !program;
@@ -1630,6 +1673,17 @@ function renderUninstall(container) {
     draw();
     busy(running);
   });
+  bloatBtn.addEventListener("click", () => {
+    if (!list) return;
+    const found = list.rows.filter((r) => r.bloat && r.allowed);
+    for (const r of found) ticked.add(r.index);
+    search.value = "";
+    draw();
+    busy(running);
+    jobs.replaceChildren(el("div", { class: found.length ? "note warn" : "note ok" }, found.length
+      ? "Đã tick " + found.length + " app gợi ý. Xem lại danh sách, bỏ tick app bạn còn dùng rồi mới bấm \"Gỡ các mục đã tick\"."
+      : "Không thấy app rác nào trong danh sách gợi ý."));
+  });
   uninstallBtn.addEventListener("click", async () => {
     const done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: [...ticked] }, jobs, busy);
     if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
@@ -1653,11 +1707,249 @@ function renderUninstall(container) {
       el("div", { class: "row" }, loadBtn, search,
         el("label", { for: "un-all" }, showAll, " Hiện cả mục không gỡ được"),
         el("label", { for: "un-tick-all" }, tickAll, " Chọn hết")),
-      el("div", { class: "row" }, uninstallBtn),
+      el("div", { class: "row" }, uninstallBtn, bloatBtn),
       el("div", { class: "row" }, selText),
       el("div", { class: "row" }, activityBtn, stopBtn, leftoverBtn, moveBtn),
       confirmHint()),
     jobs, info, extra, tableBox);
+}
+
+// ---------- Trang Khởi động cùng Windows ----------
+
+function renderStartup(container) {
+  const jobs = el("div", {});
+  const info = el("div", {});
+  const tableBox = el("div", {}, el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để bắt đầu (chỉ đọc, mất vài giây)."));
+  let list = null;
+  let running = false;
+
+  const loadBtn = el("button", { type: "button", class: "primary" }, "Đọc danh sách");
+  const search = el("input", { type: "text", id: "st-search", placeholder: "Gõ tên để lọc", autocomplete: "off" });
+  const busy = (b) => { running = b; loadBtn.disabled = b; draw(); };
+
+  function draw() {
+    if (!list) return;
+    const q = search.value.trim().toLocaleLowerCase();
+    const rows = list.rows.filter((r) => q === "" || r.name.toLocaleLowerCase().includes(q) ||
+      r.command.toLocaleLowerCase().includes(q));
+    tableBox.replaceChildren(el("table", { class: "findings" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Tên"), el("th", {}, "Nơi đặt"), el("th", {}, "Trạng thái"),
+        el("th", {}, "Lệnh chạy"), el("th", {}, ""))),
+      el("tbody", {}, rows.map((r) => el("tr", { class: r.enabled ? null : "blocked" },
+        el("td", {}, r.name),
+        el("td", {}, r.place),
+        el("td", {}, r.enabled ? "Đang bật" : "Đã tắt"),
+        el("td", { class: "mono" }, r.command),
+        el("td", {}, el("button", { type: "button", disabled: running,
+          onClick: () => toggle(r) }, r.enabled ? "Tắt" : "Bật lại")))))));
+  }
+
+  async function load() {
+    busy(true);
+    list = null;
+    info.replaceChildren();
+    jobs.replaceChildren();
+    tableBox.replaceChildren();
+    const done = await runRead("quet_khoi_dong", {}, jobs, "Đọc danh sách khởi động");
+    if (done && done.data) {
+      jobs.replaceChildren();
+      list = done.data;
+      info.replaceChildren(el("p", { class: "hint" }, list.rows.length + " mục, " + list.enabledCount +
+        " mục đang tự chạy khi bật máy. Tắt bớt app không cần giúp máy khởi động nhanh hơn."));
+    }
+    busy(false);
+  }
+
+  async function toggle(r) {
+    const done = await previewAndRun("xem_truoc_doi_khoi_dong", { maDs: list.token, dong: r.index, bat: !r.enabled },
+      jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+      jobs.append(el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để xem lại trạng thái mới."));
+    }
+  }
+
+  loadBtn.addEventListener("click", load);
+  search.addEventListener("input", draw);
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Khởi động cùng Windows"),
+      el("p", {}, "Danh sách app tự chạy khi bật máy: khóa Run trong Registry, thư mục Startup và tác vụ hẹn giờ " +
+        "chạy khi đăng nhập (không hiện tác vụ của chính Windows). \"Tắt\" chỉ đổi cờ bật/tắt giống Task Manager, " +
+        "không xóa gì; bấm \"Bật lại\" để hoàn tác. Có hiệu lực từ lần bật máy sau."),
+      el("div", { class: "row" }, loadBtn, search),
+      confirmHint()),
+    jobs, info, tableBox);
+}
+
+// ---------- Trang Test phím, chuột, loa ----------
+
+/** Bố cục bàn phím (khu chính). Mỗi phím: [chữ trên phím, mã KeyboardEvent.code, độ rộng]. */
+const KEY_ROWS = [
+  [["Esc", "Escape"], ["F1", "F1"], ["F2", "F2"], ["F3", "F3"], ["F4", "F4"], ["F5", "F5"], ["F6", "F6"],
+    ["F7", "F7"], ["F8", "F8"], ["F9", "F9"], ["F10", "F10"], ["F11", "F11"], ["F12", "F12"],
+    ["PrtSc", "PrintScreen"], ["ScrLk", "ScrollLock"], ["Pause", "Pause"]],
+  [["`", "Backquote"], ["1", "Digit1"], ["2", "Digit2"], ["3", "Digit3"], ["4", "Digit4"], ["5", "Digit5"],
+    ["6", "Digit6"], ["7", "Digit7"], ["8", "Digit8"], ["9", "Digit9"], ["0", "Digit0"], ["-", "Minus"],
+    ["=", "Equal"], ["Backspace", "Backspace", 2], ["Ins", "Insert"], ["Home", "Home"], ["PgUp", "PageUp"]],
+  [["Tab", "Tab", 1.5], ["Q", "KeyQ"], ["W", "KeyW"], ["E", "KeyE"], ["R", "KeyR"], ["T", "KeyT"], ["Y", "KeyY"],
+    ["U", "KeyU"], ["I", "KeyI"], ["O", "KeyO"], ["P", "KeyP"], ["[", "BracketLeft"], ["]", "BracketRight"],
+    ["\\", "Backslash", 1.5], ["Del", "Delete"], ["End", "End"], ["PgDn", "PageDown"]],
+  [["Caps", "CapsLock", 1.75], ["A", "KeyA"], ["S", "KeyS"], ["D", "KeyD"], ["F", "KeyF"], ["G", "KeyG"],
+    ["H", "KeyH"], ["J", "KeyJ"], ["K", "KeyK"], ["L", "KeyL"], [";", "Semicolon"], ["'", "Quote"],
+    ["Enter", "Enter", 2.25]],
+  [["Shift", "ShiftLeft", 2.25], ["Z", "KeyZ"], ["X", "KeyX"], ["C", "KeyC"], ["V", "KeyV"], ["B", "KeyB"],
+    ["N", "KeyN"], ["M", "KeyM"], [",", "Comma"], [".", "Period"], ["/", "Slash"], ["Shift", "ShiftRight", 2.75],
+    ["↑", "ArrowUp"]],
+  [["Ctrl", "ControlLeft", 1.25], ["Win", "MetaLeft", 1.25], ["Alt", "AltLeft", 1.25], ["Space", "Space", 6.25],
+    ["Alt", "AltRight", 1.25], ["Menu", "ContextMenu", 1.25], ["Ctrl", "ControlRight", 1.25],
+    ["←", "ArrowLeft"], ["↓", "ArrowDown"], ["→", "ArrowRight"]],
+];
+
+const MOUSE_BUTTONS = [["Chuột trái", 0], ["Nút giữa (bấm con lăn)", 1], ["Chuột phải", 2],
+  ["Nút bên (lùi)", 3], ["Nút bên (tiến)", 4]];
+
+function renderDeviceTest(container) {
+  // --- Bàn phím ---
+  const caps = new Map();
+  const pressed = new Set();
+  const others = new Set();
+  const keyStatus = el("p", {});
+  const otherText = el("p", { class: "hint" });
+  const kb = el("div", { class: "kb" }, KEY_ROWS.map((row) => el("div", { class: "kb-row" }, row.map(([label, code, w]) => {
+    const cap = el("span", { class: "kb-key", title: code }, label);
+    cap.style.flexGrow = String(w || 1);
+    caps.set(code, cap);
+    return cap;
+  }))));
+  const total = caps.size;
+  function keySummary() {
+    keyStatus.textContent = pressed.size === total
+      ? "Đã bấm đủ " + total + "/" + total + " phím. Bàn phím ổn."
+      : "Đã bấm " + pressed.size + "/" + total + " phím. Phím nào bấm mà không đổi màu là có thể bị liệt.";
+    otherText.textContent = others.size ? "Phím khác đã nhận: " + [...others].join(", ") : "";
+  }
+  const onKey = (e) => {
+    if (app.page !== "devtest") return;
+    // Trong ô nhập chữ thì để gõ bình thường.
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
+    e.preventDefault();
+    const code = e.code || e.key;
+    const cap = caps.get(code);
+    if (cap) {
+      pressed.add(code);
+      cap.classList.add("on");
+    } else if (code) {
+      others.add(code);
+    }
+    keySummary();
+  };
+  // PrtSc thường chỉ báo khi nhả phím.
+  const onKeyUp = (e) => { if (e.code === "PrintScreen") onKey(e); };
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("keyup", onKeyUp);
+  const stopKeys = () => {
+    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keyup", onKeyUp);
+  };
+  // Rời trang thì gỡ bộ nghe phím (trang mới thay nội dung #page).
+  const observer = new MutationObserver(() => {
+    if (!container.isConnected) { stopKeys(); observer.disconnect(); }
+  });
+  observer.observe(document.getElementById("page"), { childList: true });
+  const keyReset = el("button", { type: "button", onClick: () => {
+    pressed.clear(); others.clear();
+    for (const c of caps.values()) c.classList.remove("on");
+    keySummary();
+  } }, "Làm lại");
+  keySummary();
+
+  // --- Chuột ---
+  const clicks = new Map(MOUSE_BUTTONS.map(([, b]) => [b, 0]));
+  let dbl = 0, wheelUp = 0, wheelDown = 0;
+  const mouseStatus = el("p", {});
+  const counts = el("div", { class: "row" });
+  function mouseSummary() {
+    counts.replaceChildren(...MOUSE_BUTTONS.map(([label, b]) =>
+      el("span", { class: "mouse-count" + (clicks.get(b) ? " on" : "") }, label + ": " + clicks.get(b))),
+    el("span", { class: "mouse-count" + (dbl ? " on" : "") }, "Bấm đúp: " + dbl),
+    el("span", { class: "mouse-count" + (wheelUp ? " on" : "") }, "Lăn lên: " + wheelUp),
+    el("span", { class: "mouse-count" + (wheelDown ? " on" : "") }, "Lăn xuống: " + wheelDown));
+    const missing = [];
+    if (!clicks.get(0)) missing.push("chuột trái");
+    if (!clicks.get(2)) missing.push("chuột phải");
+    if (wheelUp + wheelDown === 0) missing.push("con lăn");
+    mouseStatus.textContent = missing.length === 0
+      ? "Chuột trái, phải và con lăn đều nhận. Nút giữa và nút bên chỉ cần nếu chuột có."
+      : "Chưa thấy: " + missing.join(", ") + ".";
+  }
+  const pad = el("div", { class: "mouse-pad", tabindex: "0" }, "Bấm các nút chuột và lăn con lăn trong ô này");
+  pad.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    if (clicks.has(e.button)) clicks.set(e.button, clicks.get(e.button) + 1);
+    mouseSummary();
+  });
+  // Nút bên (lùi/tiến) không được làm trình duyệt lùi trang.
+  pad.addEventListener("mouseup", (e) => e.preventDefault());
+  pad.addEventListener("auxclick", (e) => e.preventDefault());
+  pad.addEventListener("contextmenu", (e) => e.preventDefault());
+  pad.addEventListener("dblclick", (e) => { e.preventDefault(); dbl++; mouseSummary(); });
+  pad.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (e.deltaY < 0) wheelUp++; else if (e.deltaY > 0) wheelDown++;
+    mouseSummary();
+  }, { passive: false });
+  const mouseReset = el("button", { type: "button", onClick: () => {
+    for (const k of clicks.keys()) clicks.set(k, 0);
+    dbl = wheelUp = wheelDown = 0;
+    mouseSummary();
+  } }, "Làm lại");
+  mouseSummary();
+
+  // --- Loa ---
+  let audio = null;
+  const speakerNote = el("p", { class: "hint" });
+  function beep(pan, label) {
+    try {
+      audio = audio || new AudioContext();
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      const panner = audio.createStereoPanner();
+      osc.frequency.value = 440;
+      panner.pan.value = pan;
+      const t = audio.currentTime;
+      // Tăng / giảm nhỏ dần 20 ms cho khỏi tiếng "bụp".
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.4, t + 0.02);
+      gain.gain.setValueAtTime(0.4, t + 0.98);
+      gain.gain.linearRampToValueAtTime(0, t + 1);
+      osc.connect(gain).connect(panner).connect(audio.destination);
+      osc.start(t);
+      osc.stop(t + 1.05);
+      speakerNote.textContent = "Đang phát: " + label + ". Nghe thấy đúng bên là loa ổn.";
+    } catch (e) {
+      speakerNote.textContent = "Không phát được tiếng: " + errorText(e);
+    }
+  }
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Bàn phím"),
+      el("p", {}, "Bấm lần lượt từng phím. Phím nhận được sẽ đổi màu. Phím Fn, phím đa phương tiện và một số phím " +
+        "laptop không báo cho app nên có thể không đổi màu dù vẫn tốt."),
+      kb, keyStatus, otherText, el("div", { class: "row" }, keyReset)),
+    el("div", { class: "card" },
+      el("h3", {}, "Chuột / touchpad"),
+      pad, counts, mouseStatus, el("div", { class: "row" }, mouseReset)),
+    el("div", { class: "card" },
+      el("h3", {}, "Loa / tai nghe"),
+      el("p", {}, "Bấm từng nút và nghe: tiếng \"bíp\" 1 giây phải phát ra đúng bên. Không nghe thấy gì: kiểm tra âm lượng, " +
+        "dây cắm và thiết bị phát trong Cài đặt âm thanh của Windows."),
+      el("div", { class: "row" },
+        el("button", { type: "button", onClick: () => beep(-1, "loa TRÁI") }, "Loa trái"),
+        el("button", { type: "button", onClick: () => beep(1, "loa PHẢI") }, "Loa phải"),
+        el("button", { type: "button", onClick: () => beep(0, "cả hai loa") }, "Cả hai")),
+      speakerNote));
 }
 
 // ---------- Trang Cắt / ghép video ----------
@@ -3305,6 +3597,7 @@ async function start() {
   applySettings(view);
 
   loadSpecTicker();
+  setupLowEnd();
 
   document.getElementById("home-button").addEventListener("click", () => showPage(null));
   document.getElementById("open-log-dir").addEventListener("click", () => {

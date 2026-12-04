@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::framework::{CancelToken, Error, Fix, FixResult};
+use crate::framework::{CancelToken, Error, Fix, FixResult, logger};
 use crate::system::ProcessRunner;
 
-use super::encode::h264_aac_args;
+use super::encode::{HW_NOTE, VideoEncoder, encode_args, h264_aac_args, pick_encoder};
 use super::info::{
     check_video, chosen_output, extension_of, file_name, fmt_seconds, full_path, human_duration,
     parse_time, stem, unique_path,
@@ -31,6 +31,8 @@ pub struct VideoCutFix {
     lossless: bool,
     output: PathBuf,
     created: Mutex<Option<PathBuf>>,
+    /// Lúc chạy thì dò bộ mã hóa phần cứng (card đồ họa) và dùng nếu được.
+    hardware_encoder: bool,
 }
 
 impl VideoCutFix {
@@ -67,7 +69,14 @@ impl VideoCutFix {
             lossless,
             output,
             created: Mutex::new(None),
+            hardware_encoder: false,
         })
+    }
+
+    /// Bật dò bộ mã hóa phần cứng lúc chạy (giao diện bật; test để tắt cho dễ đoán).
+    pub fn with_hardware_encoder(mut self, on: bool) -> Self {
+        self.hardware_encoder = on;
+        self
     }
 
     /// Tên file kết quả dự kiến (nếu lúc chạy tên này đã có thì lấy "(2)", "(3)"...).
@@ -89,6 +98,11 @@ impl VideoCutFix {
 
     /// Tham số ffmpeg, ghi ra `output`.
     pub fn build_args_to(&self, output: &Path) -> Vec<String> {
+        self.build_args_with(output, None)
+    }
+
+    /// Như [`Self::build_args_to`] nhưng chọn bộ mã hóa (`None` = CPU).
+    pub fn build_args_with(&self, output: &Path, enc: Option<&VideoEncoder>) -> Vec<String> {
         let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-n", "-ss"]
             .iter()
             .map(|s| s.to_string())
@@ -105,7 +119,7 @@ impl VideoCutFix {
                     .map(|s| s.to_string()),
             );
         } else {
-            a.extend(h264_aac_args());
+            a.extend(enc.map(encode_args).unwrap_or_else(h264_aac_args));
         }
         a.push(output.to_string_lossy().into_owned());
         a
@@ -123,7 +137,7 @@ impl Fix for VideoCutFix {
     }
 
     fn actions(&self) -> Vec<String> {
-        vec![
+        let mut list = vec![
             format!(
                 "Cắt đoạn từ {} giây, dài {} giây, từ file {}",
                 fmt_seconds(self.start),
@@ -140,7 +154,11 @@ impl Fix for VideoCutFix {
                 self.output.display()
             ),
             "Làm xong sẽ đọc lại file mới để kiểm tra có hình, có tiếng và đúng độ dài. Lỗi hoặc bấm Dừng thì xóa file làm dở".into(),
-        ]
+        ];
+        if self.hardware_encoder && !self.lossless {
+            list.push(HW_NOTE.into());
+        }
+        list
     }
 
     fn requires_restore_point(&self) -> bool {
@@ -179,8 +197,20 @@ impl Fix for VideoCutFix {
         }
 
         let temp = temp_output_for(&self.output);
-        let mut args = self.build_args_to(&temp);
+        let enc = if self.hardware_encoder && !self.lossless {
+            let e = pick_encoder(self.runner.as_ref(), &self.tools.ffmpeg, cancel)?;
+            logger::info(&format!("Mã hóa video sẽ dùng: {}", e.title));
+            Some(e)
+        } else {
+            None
+        };
+        let mut args = self.build_args_with(&temp, enc.as_ref());
         args.pop(); // tên file kết quả do FfmpegRun thêm vào cuối
+        let cpu_fallback = enc.filter(|e| e.hardware).map(|_| {
+            let mut a = self.build_args_with(&temp, None);
+            a.pop();
+            a
+        });
         progress("Đang cắt video...");
         let run = FfmpegRun {
             runner: self.runner.as_ref(),
@@ -189,6 +219,7 @@ impl Fix for VideoCutFix {
             output: &temp,
             media_seconds: self.duration,
             label: "Đang cắt video",
+            cpu_fallback,
         };
         if let Err(msg) = run.run(progress, cancel)? {
             return Ok(FixResult::failed(msg));

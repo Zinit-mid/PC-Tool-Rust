@@ -57,6 +57,24 @@ body {
 .ticker-track span { display: inline-block; white-space: pre; }
 @keyframes ticker-run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .top-status { color: #dcebff; }
+.low-end { color: #fff; display: flex; align-items: center; gap: 6px; }
+.low-end select { padding: 2px 4px; }
+.low-end-state { font-size: 12px; color: #dcebff; }
+
+/* Trang Test phím, chuột, loa */
+.kb { display: flex; flex-direction: column; gap: 4px; max-width: 900px; user-select: none; }
+.kb-row { display: flex; gap: 4px; }
+.kb-key {
+  flex: 1 1 0; min-width: 0; padding: 8px 2px; text-align: center; font-size: 12px;
+  border: 1px solid #b6ccf5; border-radius: 4px; background: #f5f8fe; overflow: hidden;
+}
+.kb-key.on { background: #16a34a; color: #fff; border-color: #15803d; }
+.mouse-pad {
+  height: 140px; display: flex; align-items: center; justify-content: center; user-select: none;
+  border: 2px dashed #93b4ec; border-radius: 8px; background: #f5f8fe; color: #475569; margin-bottom: 8px;
+}
+.mouse-count { padding: 4px 8px; border-radius: 4px; background: #eef2f7; }
+.mouse-count.on { background: #dcfce7; color: #14532d; }
 
 .back-bar {
   display: flex;

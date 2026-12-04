@@ -278,9 +278,11 @@ pub fn start_read(
     let opts = options(mode, 0)?;
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Đọc chữ (OCR)",
+        move |progress, cancel| {
             let result = svc.read(&p, &opts, cancel, progress).map(|r| {
                 let v = view(token, &p, &r);
                 scans.put(
@@ -293,7 +295,8 @@ pub fn start_read(
                 v
             });
             read_output(result, "Đã đọc xong.")
-        })
+        },
+    )
 }
 
 fn stored(state: &AppState, token: u64) -> Result<(PathBuf, OcrReport), String> {
@@ -329,9 +332,11 @@ pub fn start_reocr(
     }
     let pages = pages.to_vec();
     let scans = Arc::clone(&state.scans);
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "OCR lại trang",
+        move |progress, cancel| {
             let r = svc.reocr(&path, &mut report, &pages, &opts, cancel, progress);
             let result = r.map(|()| {
                 let v = view(token, &path, &report);
@@ -339,7 +344,8 @@ pub fn start_reocr(
                 v
             });
             read_output(result, "Đã OCR lại.")
-        })
+        },
+    )
 }
 
 // ---------------------------------------------------------------- Lưu

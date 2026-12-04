@@ -205,27 +205,188 @@ pub fn merge_filter(infos: &[MediaInfo], t: &Target) -> String {
     f
 }
 
-/// Tham số mã hóa H.264/AAC dùng chung cho cắt và ghép.
-pub fn h264_aac_args() -> Vec<String> {
-    [
-        "-c:v",
-        "libx264",
-        "-crf",
-        "20",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p",
+/// Bộ mã hóa video dùng khi PHẢI mã hóa lại. Tăng tốc phần cứng (card NVIDIA / Intel / AMD)
+/// nhanh và nhẹ CPU hơn nhiều. Viết lại từ PCTool.Core/Video/VideoEncoder.cs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoEncoder {
+    pub name: &'static str,
+    /// Tên dễ hiểu, ví dụ "card NVIDIA (NVENC)".
+    pub title: String,
+    /// Tham số phần hình (bắt đầu bằng `-c:v`).
+    pub video_args: Vec<String>,
+    pub hardware: bool,
+}
+
+fn strings(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+impl VideoEncoder {
+    /// Mã hóa bằng CPU (libx264, nhanh vừa phải). `threads` = 0 để FFmpeg tự chọn.
+    pub fn software(threads: u32) -> Self {
+        let mut a = strings(&["-c:v", "libx264", "-crf", "20", "-preset", "veryfast"]);
+        if threads > 0 {
+            a.push("-threads".into());
+            a.push(threads.to_string());
+        }
+        a.extend(strings(&["-pix_fmt", "yuv420p"]));
+        Self {
+            name: "libx264",
+            title: if threads > 0 {
+                format!("CPU ({threads} luồng)")
+            } else {
+                "CPU".into()
+            },
+            video_args: a,
+            hardware: false,
+        }
+    }
+
+    /// Thứ tự thử: NVIDIA, Intel, AMD. Chất lượng đặt gần tương đương CRF 20 của libx264.
+    pub fn hardware_candidates() -> Vec<Self> {
+        let hw = |name, title: &str, args: &[&str]| Self {
+            name,
+            title: title.into(),
+            video_args: strings(args),
+            hardware: true,
+        };
+        vec![
+            hw(
+                "h264_nvenc",
+                "card NVIDIA (NVENC)",
+                &[
+                    "-c:v",
+                    "h264_nvenc",
+                    "-preset",
+                    "p4",
+                    "-rc",
+                    "vbr",
+                    "-cq",
+                    "23",
+                    "-b:v",
+                    "0",
+                    "-pix_fmt",
+                    "yuv420p",
+                ],
+            ),
+            hw(
+                "h264_qsv",
+                "Intel Quick Sync",
+                &[
+                    "-c:v",
+                    "h264_qsv",
+                    "-global_quality",
+                    "23",
+                    "-pix_fmt",
+                    "nv12",
+                ],
+            ),
+            hw(
+                "h264_amf",
+                "card AMD (AMF)",
+                &[
+                    "-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "22",
+                    "-qp_p", "24", "-pix_fmt", "yuv420p",
+                ],
+            ),
+        ]
+    }
+}
+
+/// Câu hiện trong hộp xác nhận khi có thể dùng card đồ họa.
+pub const HW_NOTE: &str = "Nếu card đồ họa (NVIDIA / Intel / AMD) mã hóa được thì dùng card cho nhanh và đỡ nặng CPU; card lỗi thì tự chạy lại bằng CPU";
+
+/// Tham số mã hóa H.264/AAC (hình theo `enc`, tiếng AAC 160k, mp4 mở nhanh trên web).
+pub fn encode_args(enc: &VideoEncoder) -> Vec<String> {
+    let mut a = enc.video_args.clone();
+    a.extend(strings(&[
         "-c:a",
         "aac",
         "-b:a",
         "160k",
         "-movflags",
         "+faststart",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect()
+    ]));
+    a
+}
+
+/// Tham số mã hóa bằng CPU, số luồng theo Chế độ máy yếu (máy yếu chừa 1 luồng cho Windows).
+pub fn h264_aac_args() -> Vec<String> {
+    encode_args(&VideoEncoder::software(
+        crate::perf::current_plan().ffmpeg_threads,
+    ))
+}
+
+/// Tham số mã hóa thử 0,2 giây hình đen ra "null" (không ghi file nào).
+pub fn probe_args(e: &VideoEncoder) -> Vec<String> {
+    let mut a = strings(&[
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=256x256:d=0.2",
+    ]);
+    a.extend(e.video_args.iter().cloned());
+    a.extend(strings(&["-frames:v", "5", "-f", "null", "-"]));
+    a
+}
+
+static HW_CACHE: std::sync::Mutex<Vec<(std::path::PathBuf, Option<VideoEncoder>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Dò bộ mã hóa phần cứng dùng được THẬT trên máy (FFmpeg bản Gyan có sẵn cả 3 bộ, nhưng chỉ
+/// chạy được khi có đúng card). Kết quả nhớ trong phiên. `None` = dùng CPU.
+pub fn find_hardware(
+    runner: &dyn crate::system::ProcessRunner,
+    ffmpeg: &std::path::Path,
+    cancel: &crate::framework::CancelToken,
+) -> Result<Option<VideoEncoder>, crate::framework::Error> {
+    let mut cache = HW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, known)) = cache.iter().find(|(p, _)| p == ffmpeg) {
+        return Ok(known.clone());
+    }
+    let mut found = None;
+    for e in VideoEncoder::hardware_candidates() {
+        let args = probe_args(&e);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        match runner.run(
+            &ffmpeg.to_string_lossy(),
+            &refs,
+            std::time::Duration::from_secs(20),
+            cancel,
+        ) {
+            Ok(r) if r.exit_code == 0 && !r.timed_out => {
+                found = Some(e);
+                break;
+            }
+            Ok(_) => {}
+            Err(crate::framework::Error::Cancelled) => {
+                return Err(crate::framework::Error::Cancelled);
+            }
+            // Không chạy được ffmpeg: thôi dò, dùng CPU.
+            Err(_) => break,
+        }
+    }
+    cache.push((ffmpeg.to_path_buf(), found.clone()));
+    Ok(found)
+}
+
+/// Chọn bộ mã hóa: phần cứng nếu có, không thì CPU với số luồng theo Chế độ máy yếu.
+pub fn pick_encoder(
+    runner: &dyn crate::system::ProcessRunner,
+    ffmpeg: &std::path::Path,
+    cancel: &crate::framework::CancelToken,
+) -> Result<VideoEncoder, crate::framework::Error> {
+    Ok(find_hardware(runner, ffmpeg, cancel)?
+        .unwrap_or_else(|| VideoEncoder::software(crate::perf::current_plan().ffmpeg_threads)))
+}
+
+#[cfg(test)]
+pub(crate) fn clear_hw_cache() {
+    HW_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// So từng file với file đầu: nếu khác thông số thì ghép nhanh sẽ lỗi hình/tiếng.
@@ -516,5 +677,128 @@ mod tests {
         m.video = None;
         let files = named(vec![info(&ProbeJson::default()), m]);
         assert_eq!(lossless_problems(&files), ["File 2 (2.mp4) không có hình."]);
+    }
+}
+
+#[cfg(test)]
+mod encoder_tests {
+    use super::*;
+    use crate::framework::{CancelToken, Error};
+    use crate::system::{ProcessOutput, ProcessRunner};
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// ffmpeg giả: bộ mã hóa trong `works` chạy được, bộ khác lỗi.
+    struct EncRunner {
+        works: Option<&'static str>,
+        calls: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl ProcessRunner for EncRunner {
+        fn run(
+            &self,
+            _program: &str,
+            args: &[&str],
+            _timeout: Duration,
+            _cancel: &CancelToken,
+        ) -> Result<ProcessOutput, Error> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|s| s.to_string()).collect());
+            let ok = self.works.is_some_and(|w| args.contains(&w));
+            Ok(ProcessOutput {
+                exit_code: if ok { 0 } else { 1 },
+                output: String::new(),
+                error: String::new(),
+                timed_out: false,
+            })
+        }
+        fn run_in(
+            &self,
+            program: &str,
+            args: &[&str],
+            _dir: &Path,
+            timeout: Duration,
+            cancel: &CancelToken,
+        ) -> Result<ProcessOutput, Error> {
+            self.run(program, args, timeout, cancel)
+        }
+    }
+
+    #[test]
+    fn software_args_keep_old_quality_and_add_threads() {
+        assert_eq!(
+            encode_args(&VideoEncoder::software(0)),
+            [
+                "-c:v",
+                "libx264",
+                "-crf",
+                "20",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+                "-movflags",
+                "+faststart"
+            ]
+        );
+        let t = VideoEncoder::software(3);
+        assert_eq!(t.title, "CPU (3 luồng)");
+        assert!(t.video_args.windows(2).any(|w| w == ["-threads", "3"]));
+        assert!(!t.hardware);
+    }
+
+    #[test]
+    fn candidates_are_nvidia_intel_amd_and_probe_writes_nothing() {
+        let names: Vec<_> = VideoEncoder::hardware_candidates()
+            .iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["h264_nvenc", "h264_qsv", "h264_amf"]);
+        let a = probe_args(&VideoEncoder::hardware_candidates()[0]);
+        assert_eq!(&a[a.len() - 3..], ["-f", "null", "-"]);
+        assert!(a.contains(&"h264_nvenc".to_string()));
+    }
+
+    #[test]
+    fn first_working_encoder_is_used_and_remembered() {
+        clear_hw_cache();
+        let r = EncRunner {
+            works: Some("h264_qsv"),
+            calls: Mutex::new(Vec::new()),
+        };
+        let ff = Path::new(r"C:\thu\ffmpeg-qsv.exe");
+        let e = pick_encoder(&r, ff, &CancelToken::new()).unwrap();
+        assert_eq!(e.name, "h264_qsv");
+        assert!(e.hardware);
+        assert_eq!(r.calls.lock().unwrap().len(), 2, "NVENC lỗi rồi tới QSV");
+        pick_encoder(&r, ff, &CancelToken::new()).unwrap();
+        assert_eq!(
+            r.calls.lock().unwrap().len(),
+            2,
+            "lần sau dùng kết quả đã nhớ"
+        );
+    }
+
+    #[test]
+    fn no_card_means_cpu() {
+        let r = EncRunner {
+            works: None,
+            calls: Mutex::new(Vec::new()),
+        };
+        let e = pick_encoder(
+            &r,
+            Path::new(r"C:\thu\ffmpeg-khong-card.exe"),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(e.name, "libx264");
+        assert_eq!(r.calls.lock().unwrap().len(), 3);
     }
 }

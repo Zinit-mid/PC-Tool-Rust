@@ -58,6 +58,8 @@ pub enum ScanData {
         scan: Box<DoctorScan>,
         ai: Option<AiOutcome>,
     },
+    /// Danh sách mục khởi động cùng Windows (đúng thứ tự giao diện đang hiện).
+    Startup(Vec<pctool_core::startup::StartupItem>),
     /// Thư mục còn sót của một chương trình đã gỡ.
     Leftovers {
         program_name: String,
