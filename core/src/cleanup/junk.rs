@@ -386,6 +386,8 @@ pub fn scan(
             ScanSize::default()
         }));
     }
+    // Máy yếu: đọc đĩa ở chế độ nền của Windows để máy không đơ khi quét.
+    let _io = crate::perf::BackgroundIoScope::when_low_end();
     let mut size = ScanSize::default();
     for_each_file(item, cancel, &mut |_, len| {
         size.bytes += len;

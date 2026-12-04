@@ -87,12 +87,15 @@ pub fn start_read(
     reader: Arc<dyn HardwareReader>,
     now: fn() -> i64,
 ) -> Result<u64, String> {
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Đọc thông số phần cứng",
+        move |progress, cancel| {
             progress("Đang đọc thông số máy...");
             read_output(read(reader.as_ref(), now(), cancel), "Đã đọc thông số máy.")
-        })
+        },
+    )
 }
 
 #[cfg(test)]

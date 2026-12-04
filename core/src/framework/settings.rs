@@ -29,6 +29,8 @@ pub struct SettingsData {
     pub log_retention_days: i32,
     /// Luôn true: không cho tắt hộp xác nhận (an toàn cho người nhà).
     pub confirm_before_fix: bool,
+    /// Chế độ máy yếu: "auto" (bật khi máy Yếu), "on", "off". Giống bản C#.
+    pub low_end_mode: String,
 }
 
 impl SettingsData {
@@ -43,6 +45,9 @@ impl SettingsData {
             self.log_retention_days = 30;
         }
         self.confirm_before_fix = true;
+        if crate::perf::LowEndMode::parse(&self.low_end_mode).is_none() {
+            self.low_end_mode = "auto".into();
+        }
         self
     }
 }
@@ -57,6 +62,7 @@ impl Default for SettingsData {
             defender_off_minutes: 30,
             log_retention_days: 30,
             confirm_before_fix: true,
+            low_end_mode: "auto".into(),
         }
     }
 }
@@ -116,6 +122,14 @@ impl SettingsService {
 
     pub fn defender_off_minutes(&self) -> i32 {
         lock(&self.data).defender_off_minutes
+    }
+
+    pub fn low_end_mode(&self) -> crate::perf::LowEndMode {
+        crate::perf::LowEndMode::parse(&lock(&self.data).low_end_mode).unwrap_or_default()
+    }
+
+    pub fn set_low_end_mode(&self, mode: crate::perf::LowEndMode) -> bool {
+        self.update(|d| d.low_end_mode = mode.code().into())
     }
 
     /// Đăng ký nhận báo khi cài đặt thay đổi.
@@ -292,6 +306,25 @@ mod tests {
         assert!(text.contains("\"dryRunDefault\": true"));
         assert!(text.contains("\"confirmBeforeFix\": true"));
         assert!(text.contains("\"schemaVersion\": 1"));
+    }
+
+    #[test]
+    fn low_end_mode_defaults_to_auto_and_is_saved() {
+        use crate::perf::LowEndMode;
+        let t = TempDir::new("lowend");
+        t.write(r#"{"schemaVersion":1,"lowEndMode":"nhanh"}"#);
+        let s = SettingsService::open(t.file());
+        assert_eq!(s.low_end_mode(), LowEndMode::Auto);
+        assert!(s.set_low_end_mode(LowEndMode::Off));
+        assert!(
+            fs::read_to_string(t.file())
+                .unwrap()
+                .contains("\"lowEndMode\": \"off\"")
+        );
+        assert_eq!(
+            SettingsService::open(t.file()).low_end_mode(),
+            LowEndMode::Off
+        );
     }
 
     #[test]

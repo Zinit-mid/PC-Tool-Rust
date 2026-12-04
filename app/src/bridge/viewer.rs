@@ -192,9 +192,11 @@ pub fn start_open(
         return Err(e);
     }
     let viewer = Arc::clone(&state.viewer);
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Mở file xem",
+        move |progress, cancel| {
             let r = (|| {
                 let temp = match app {
                     Some(_) => Some(svc.convert_office(&p, cancel, progress)?),
@@ -220,7 +222,8 @@ pub fn start_open(
                 })
             })();
             read_output(r, "Đã mở file.")
-        })
+        },
+    )
 }
 
 /// Ảnh một trang (số trang đếm từ 1) rộng khoảng `width` điểm ảnh, dạng `data:image/bmp;base64,...`.

@@ -7,6 +7,7 @@ use super::text::{
 };
 use crate::framework::{CancelToken, Error};
 use crate::system::ScriptRunner;
+use crate::system::registry::{Hive, RegKey};
 
 /// Một mục trong "Programs and Features" (khóa Uninstall của Registry).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,6 +82,75 @@ pub fn scan_installed_programs(
         )));
     }
     parse_installed_programs(&r.output)
+}
+
+/// Ba nhánh Registry giống [`INSTALLED_PROGRAMS_SCRIPT`]: (nhánh, đường dẫn, 32-bit).
+const UNINSTALL_ROOTS: [(Hive, &str, bool); 3] = [
+    (
+        Hive::LocalMachine,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        false,
+    ),
+    (
+        Hive::LocalMachine,
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        true,
+    ),
+    (
+        Hive::CurrentUser,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        false,
+    ),
+];
+
+/// Đọc THẲNG Registry bằng API Windows (nhanh hơn nhiều so với PowerShell, nhất là máy yếu).
+/// Cùng dữ liệu, cùng quy tắc như [`INSTALLED_PROGRAMS_SCRIPT`]. `None` nếu không mở được nhánh
+/// nào (máy lạ, không phải Windows): khi đó dùng PowerShell như cũ.
+pub fn read_installed_programs_registry() -> Option<Vec<InstalledProgram>> {
+    let mut list = Vec::new();
+    let mut opened = false;
+    for (hive, path, wow64) in UNINSTALL_ROOTS {
+        let Some(root) = RegKey::open(hive, path) else {
+            continue;
+        };
+        opened = true;
+        for key in root.subkeys() {
+            let Some(k) = root.open_sub(&key) else {
+                continue;
+            };
+            let name = k.text("DisplayName").trim().to_string();
+            if name.is_empty() || key.is_empty() {
+                continue;
+            }
+            let num = |n: &str| k.value(n).and_then(|v| v.number()).unwrap_or(0);
+            list.push(InstalledProgram {
+                hive: hive.short().into(),
+                wow64,
+                key,
+                name,
+                version: k.text("DisplayVersion"),
+                publisher: k.text("Publisher"),
+                uninstall_string: k.text("UninstallString").trim().to_string(),
+                quiet_uninstall_string: k.text("QuietUninstallString").trim().to_string(),
+                install_location: k
+                    .text("InstallLocation")
+                    .trim()
+                    .trim_matches('"')
+                    .to_string(),
+                size_kb: num("EstimatedSize"),
+                is_system_component: num("SystemComponent") == 1,
+                parent_key: k.text("ParentKeyName"),
+                is_msi: num("WindowsInstaller") == 1,
+                display_icon: k.text("DisplayIcon").trim().to_string(),
+                install_date: k.text("InstallDate").trim().to_string(),
+            });
+        }
+    }
+    if !opened {
+        return None;
+    }
+    list.sort_by(|a, b| cmp_ci(&a.name, &b.name));
+    Some(list)
 }
 
 /// Đọc JSON do [`INSTALLED_PROGRAMS_SCRIPT`] in ra. Bỏ mục không tên/không khóa, xếp theo tên.
@@ -405,6 +475,37 @@ impl ProgramList {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Đọc Registry trực tiếp phải ra đúng danh sách như đoạn PowerShell cũ (chạy thật trên CI).
+    #[cfg(windows)]
+    #[test]
+    fn registry_reader_matches_powershell() {
+        let ps = crate::system::PowerShellRunner::default();
+        let old = scan_installed_programs(&ps, &CancelToken::new()).unwrap();
+        let new = read_installed_programs_registry().expect("phải đọc được Registry");
+        let keys = |l: &[InstalledProgram]| {
+            let mut k: Vec<String> = l
+                .iter()
+                .map(|p| format!("{}|{}|{}|{}", p.hive, p.wow64, p.key, p.name))
+                .collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&new), keys(&old));
+        let differ: Vec<&str> = new
+            .iter()
+            .filter(|n| old.iter().find(|o| o.same_entry(n)) != Some(*n))
+            .map(|n| n.name.as_str())
+            .collect();
+        // Giá trị kiểu lạ (REG_MULTI_SZ...) PowerShell đổi chữ khác một chút: cho lệch tối đa 2 mục.
+        assert!(differ.len() <= 2, "khác nhau: {differ:?}");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn registry_reader_is_none_off_windows() {
+        assert!(read_installed_programs_registry().is_none());
+    }
     use crate::system::PowerShellOutput;
 
     /// Chương trình mẫu (giống hàm `P(...)` của UninstallTests.cs).

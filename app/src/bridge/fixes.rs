@@ -116,9 +116,10 @@ pub fn confirm(
     // Chế độ an toàn đọc lại ngay lúc chạy (không tin giá trị lúc xem trước).
     let options = state.settings.build_options(dry_run, true);
     let executor = Arc::clone(&state.executor);
+    let task = fix.title().to_string();
     state
         .jobs
-        .start(sink, JobKind::ChangesPc, move |progress, cancel| {
+        .start_timed(sink, JobKind::ChangesPc, &task, move |progress, cancel| {
             JobOutput::from(executor.run(fix.as_ref(), options, progress, cancel))
         })
 }

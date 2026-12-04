@@ -16,6 +16,14 @@
   <header class="top">
     <span class="brand">Tool PC</span>
     <div class="ticker" title="Cấu hình máy (rê chuột vào để dừng)"><div id="spec-track" class="ticker-track"></div></div>
+    <label class="low-end" id="low-end-label" title="Đang đọc cấu hình máy...">Máy yếu:
+      <select id="low-end">
+        <option value="auto">Tự động</option>
+        <option value="on">Luôn bật</option>
+        <option value="off">Tắt</option>
+      </select>
+      <span id="low-end-state" class="low-end-state"></span>
+    </label>
     <span id="top-status" class="top-status"></span>
   </header>
 

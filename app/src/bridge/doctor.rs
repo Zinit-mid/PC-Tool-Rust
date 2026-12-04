@@ -200,9 +200,11 @@ pub fn start_scan(
 ) -> Result<u64, String> {
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Bác sĩ: quét máy",
+        move |progress, cancel| {
             let scanner = svc.scanner();
             let scan = scanner.scan(
                 &mut |p| {
@@ -231,7 +233,8 @@ pub fn start_scan(
                 },
             );
             read_output(Ok(view), msg)
-        })
+        },
+    )
 }
 
 fn stored(state: &AppState, token: u64) -> Result<(Box<DoctorScan>, Option<AiOutcome>), String> {

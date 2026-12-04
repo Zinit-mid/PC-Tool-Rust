@@ -93,9 +93,11 @@ pub fn start_page_counts(
     for p in &paths {
         text(p, "Đường dẫn")?;
     }
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Đếm trang PDF",
+        move |progress, cancel| {
             let mut out = Vec::with_capacity(paths.len());
             for (i, p) in paths.iter().enumerate() {
                 if cancel.is_cancelled() {
@@ -112,7 +114,8 @@ pub fn start_page_counts(
                 });
             }
             read_output(Ok(out), "Đã đọc số trang.")
-        })
+        },
+    )
 }
 
 // ---------------------------------------------------------------- Việc tách / ghép

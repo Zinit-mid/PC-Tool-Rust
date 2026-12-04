@@ -1,7 +1,7 @@
 //! Nhật ký thao tác: hiển thị trong app (qua `subscribe`) và ghi ra file
 //! `%ProgramData%\PCTool\logs\pctool-yyyyMMdd.log` để xem lại.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,9 @@ use super::{local_time, paths};
 type Listener = Arc<dyn Fn(&str) + Send + Sync>;
 
 static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
-static FILE_GATE: Mutex<()> = Mutex::new(());
+/// File nhật ký đang mở (giữ mở thay vì mở/đóng mỗi dòng: nhanh hơn nhiều trên ổ HDD).
+/// Sang ngày mới (tên file khác) thì đóng file cũ, mở file mới.
+static OPEN_FILE: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
 
 pub fn info(message: &str) {
     write("INFO", message);
@@ -62,13 +64,24 @@ fn write(level: &str, message: &str) {
 }
 
 fn append(dir: &Path, date_stamp: &str, line: &str) -> std::io::Result<()> {
-    let _gate = lock(&FILE_GATE);
-    fs::create_dir_all(dir)?;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file_in(dir, date_stamp))?;
-    writeln!(f, "{line}")
+    let path = file_in(dir, date_stamp);
+    let mut open = lock(&OPEN_FILE);
+    if open.as_ref().map(|(p, _)| p != &path).unwrap_or(true) {
+        *open = None;
+        fs::create_dir_all(dir)?;
+        let f = OpenOptions::new().create(true).append(true).open(&path)?;
+        *open = Some((path, f));
+    }
+    let Some((_, f)) = open.as_mut() else {
+        return Ok(());
+    };
+    // Một lần ghi cho cả dòng để hai luồng không chen chữ vào nhau.
+    let r = f.write_all(format!("{line}\n").as_bytes());
+    if r.is_err() {
+        // File bị xóa / ổ lỗi: lần sau mở lại.
+        *open = None;
+    }
+    r
 }
 
 #[cfg(test)]
@@ -102,6 +115,29 @@ mod tests {
 
         let text = fs::read_to_string(file_in(&dir, "20260101")).unwrap();
         assert_eq!(text.lines().collect::<Vec<_>>(), ["dòng 1", "dòng 2"]);
+        *lock(&OPEN_FILE) = None;
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_day_switches_to_a_new_file() {
+        let dir = std::env::temp_dir().join(format!("pctool-log-day-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        append(&dir, "20260101", "ngày 1").unwrap();
+        append(&dir, "20260102", "ngày 2").unwrap();
+        append(&dir, "20260102", "ngày 2b").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(file_in(&dir, "20260101")).unwrap(),
+            "ngày 1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(file_in(&dir, "20260102")).unwrap(),
+            "ngày 2\nngày 2b\n"
+        );
+        // Thả file đang mở để xóa được thư mục thử trên Windows.
+        *lock(&OPEN_FILE) = None;
         let _ = fs::remove_dir_all(&dir);
     }
 

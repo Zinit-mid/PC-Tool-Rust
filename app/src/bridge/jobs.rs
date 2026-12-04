@@ -211,6 +211,32 @@ impl Jobs {
         Ok(id)
     }
 
+    /// Như [`Jobs::start`] và ghi thêm một dòng đo `[ĐO] task: ...` vào nhật ký khi xong
+    /// (để so số đo trên máy yếu). Lỗi / bị dừng thì dòng đo có `[LỖI/DỪNG]`.
+    pub fn start_timed<F>(
+        self: &Arc<Self>,
+        sink: Arc<dyn EventSink>,
+        kind: JobKind,
+        task: &str,
+        work: F,
+    ) -> Result<u64, String>
+    where
+        F: FnOnce(&mut dyn FnMut(&str), &CancelToken) -> JobOutput + Send + 'static,
+    {
+        let task = task.to_string();
+        self.start(sink, kind, move |progress, cancel| {
+            let mut timer = pctool_core::perf::PerfTimer::start(&task);
+            let out = work(progress, cancel);
+            if !matches!(
+                out.result.outcome,
+                FixOutcome::Succeeded | FixOutcome::Simulated
+            ) {
+                timer.fail();
+            }
+            out
+        })
+    }
+
     /// Bấm Dừng. Trả `false` nếu việc đã xong hoặc không có.
     pub fn cancel(&self, id: u64) -> bool {
         match lock(&self.running).get(&id) {

@@ -206,14 +206,17 @@ pub fn start(
     now: fn() -> i64,
 ) -> Result<u64, String> {
     let safe_mode = state.settings.safe_mode();
-    state
-        .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Tình trạng máy",
+        move |progress, cancel| {
             read_output(
                 read(&sources, safe_mode, now(), progress, cancel),
                 "Đã đọc tình trạng nhanh.",
             )
-        })
+        },
+    )
 }
 
 #[cfg(test)]

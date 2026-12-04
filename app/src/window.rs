@@ -30,8 +30,8 @@ use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoSt
 use crate::bridge::viewer::{self, RealViewer, ViewerServices};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
-    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, netspeed,
-    overview, printer,
+    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, lowend,
+    netspeed, overview, printer, startup,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -62,6 +62,8 @@ struct Services {
     printer_drivers: printer::DriverDeps,
     /// Đo tốc độ mạng (curl.exe + Cloudflare).
     netspeed: Arc<netspeed::NetSpeedDeps>,
+    /// Trang Khởi động cùng Windows.
+    startup: Arc<dyn startup::StartupServices>,
 }
 
 /// Gửi sự kiện việc chạy nền lên cửa sổ (tên sự kiện "viec").
@@ -87,6 +89,10 @@ fn ping() -> &'static str {
 fn bao_san_sang(app: AppHandle, self_test: State<'_, SelfTest>, ok: bool, loi: Option<String>) {
     if ok {
         logger::info("Giao diện đã sẵn sàng.");
+        pctool_core::perf::PerfTimer::record(
+            "Mở app (tới lúc giao diện sẵn sàng)",
+            pctool_core::perf::PerfTimer::since_process_start(),
+        );
     } else {
         logger::error(&format!(
             "Giao diện báo lỗi khi mở: {}",
@@ -114,6 +120,40 @@ fn doi_cai_dat(
     thay_doi: SettingChange,
 ) -> Result<ChangeResult, String> {
     settings::change(&state.settings, thay_doi)
+}
+
+/// Công tắc "Máy yếu" ở thanh trên: trạng thái hiện tại.
+#[tauri::command]
+fn may_yeu(state: State<'_, AppState>) -> lowend::LowEndView {
+    lowend::view(&state.settings)
+}
+
+/// Đổi công tắc "Máy yếu": "auto" / "on" / "off".
+#[tauri::command]
+fn doi_may_yeu(state: State<'_, AppState>, che_do: String) -> Result<lowend::LowEndView, String> {
+    lowend::change(&state.settings, &che_do)
+}
+
+/// Trang Khởi động: đọc danh sách (chỉ đọc). Kết quả đến qua sự kiện "viec".
+#[tauri::command]
+fn quet_khoi_dong(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+) -> Result<u64, String> {
+    startup::start_scan(&state, sink(&app), Arc::clone(&services.startup))
+}
+
+/// Trang Khởi động: xem trước Tắt / Bật lại một dòng.
+#[tauri::command]
+fn xem_truoc_doi_khoi_dong(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_ds: u64,
+    dong: usize,
+    bat: bool,
+) -> Result<FixPreview, String> {
+    startup::preview_toggle(&state, services.startup.as_ref(), ma_ds, dong, bat)
 }
 
 #[tauri::command]
@@ -1279,8 +1319,17 @@ fn show_startup_error() {
 }
 
 pub fn run() {
+    // Mốc 0 để đo thời gian mở app.
+    pctool_core::perf::PerfTimer::since_process_start();
     let self_test = std::env::args().any(|a| a == SELF_TEST_ARG);
     let settings = Arc::new(SettingsService::open_default());
+    // Đọc cấu hình máy ở nền (PowerShell mất vài giây) rồi bật / tắt Chế độ máy yếu.
+    {
+        let settings = Arc::clone(&settings);
+        std::thread::spawn(move || {
+            lowend::init(&settings, &PowerShellRunner::new(Duration::from_secs(30)));
+        });
+    }
     let state = AppState::new(settings, Arc::new(RestorePointService::new()));
     let log_buffer = Arc::clone(&state.log);
     // PDF tạm của lần xem file Word / Excel / PowerPoint trước (thư mục riêng của Tool PC).
@@ -1321,6 +1370,7 @@ pub fn run() {
                     pctool_core::netspeed::HistoryStore::default_path(),
                 ),
             )),
+            startup: Arc::new(startup::RealStartup),
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -1348,6 +1398,10 @@ pub fn run() {
             ping,
             bao_san_sang,
             lay_cai_dat,
+            may_yeu,
+            doi_may_yeu,
+            quet_khoi_dong,
+            xem_truoc_doi_khoi_dong,
             doi_cai_dat,
             lay_nhat_ky,
             mo_thu_muc_nhat_ky,

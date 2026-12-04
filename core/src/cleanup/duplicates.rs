@@ -69,9 +69,36 @@ fn name_has_prefix(p: &Path) -> bool {
     })
 }
 
-/// Tìm file trùng (cùng dung lượng, rồi so SHA256). CHỈ ĐỌC.
+/// Đọc bấy nhiêu byte ở đầu và ở cuối file để lọc nhanh trước khi băm cả file.
+pub const PARTIAL_BYTES: u64 = 64 * 1024;
+
+/// SHA256 của 64 KB đầu + 64 KB cuối (file nhỏ hơn 128 KB thì cả file). Rẻ hơn nhiều so với băm
+/// cả file: hai file khác nhau gần như luôn khác ở đầu hoặc cuối (ảnh, video có phần đầu riêng).
+pub fn partial_hash(path: &Path, len: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let mut h = crate::sha256::Sha256::new();
+    let mut buf = vec![0u8; PARTIAL_BYTES as usize];
+    let head = len.min(PARTIAL_BYTES) as usize;
+    f.read_exact(&mut buf[..head])?;
+    h.update(&buf[..head]);
+    if len > 2 * PARTIAL_BYTES {
+        f.seek(SeekFrom::Start(len - PARTIAL_BYTES))?;
+        f.read_exact(&mut buf)?;
+        h.update(&buf);
+    } else if len > PARTIAL_BYTES {
+        let rest = (len - PARTIAL_BYTES) as usize;
+        f.read_exact(&mut buf[..rest])?;
+        h.update(&buf[..rest]);
+    }
+    Ok(crate::sha256::to_hex(&h.finish()))
+}
+
+/// Tìm file trùng. CHỈ ĐỌC. Lọc 3 tầng cho nhanh (giống bản C#): cùng dung lượng → cùng 64 KB
+/// đầu + cuối → mới băm SHA256 cả file.
 /// Bỏ qua: file < 1 KB, file chạy được (.exe, .dll, .bat...), file/thư mục ẩn hoặc hệ thống, liên kết, thư mục `_PCTool_…`.
 pub fn scan(root: &Path, cancel: &CancelToken) -> Result<Vec<DuplicateGroup>, Error> {
+    let _io = crate::perf::BackgroundIoScope::when_low_end();
     scan_with(root, cancel, &|p| crate::sha256::hex_of_file(p))
 }
 
@@ -110,8 +137,21 @@ pub fn scan_with(
         if files.len() < 2 {
             continue;
         }
+        // Tầng 2: file lớn hơn 128 KB thì lọc bằng phần đầu + cuối trước.
+        let candidates: Vec<Vec<FileEntry>> = if len > 2 * PARTIAL_BYTES {
+            let mut by_part: BTreeMap<String, Vec<FileEntry>> = BTreeMap::new();
+            for f in files {
+                cancel.check()?;
+                if let Ok(h) = partial_hash(&f.path, len) {
+                    by_part.entry(h).or_default().push(f);
+                }
+            }
+            by_part.into_values().filter(|g| g.len() >= 2).collect()
+        } else {
+            vec![files]
+        };
         let mut by_hash: BTreeMap<String, Vec<FileEntry>> = BTreeMap::new();
-        for f in files {
+        for f in candidates.into_iter().flatten() {
             cancel.check()?;
             // File đang mở/khóa: bỏ qua.
             if let Ok(h) = hash(&f.path) {
@@ -593,6 +633,66 @@ mod tests {
         assert_eq!(g.keep().path, old);
         assert_eq!(g.extras()[0].path, copy);
         assert_eq!(g.wasted_bytes(), 2048);
+    }
+
+    /// Tầng 2 (64 KB đầu + cuối): file to khác phần cuối bị loại mà không phải băm cả file;
+    /// file chỉ khác ở GIỮA vẫn được băm đầy đủ nên không bị nhận nhầm là trùng.
+    #[test]
+    fn large_files_use_head_and_tail_filter_before_full_hash() {
+        use std::sync::Mutex;
+        let t = TestDir::new("dup-3tang");
+        let size = 300 * 1024;
+        let mut base = vec![5u8; size];
+        let write = |rel: &str, data: &[u8]| std::fs::write(t.join(rel), data).unwrap();
+        write("a.bin", &base);
+        write("b.bin", &base);
+        base[size - 1] = 6;
+        write("khac-cuoi.bin", &base);
+        base[size - 1] = 5;
+        base[size / 2] = 9;
+        write("khac-giua.bin", &base);
+
+        let hashed = Mutex::new(Vec::new());
+        let groups = scan_with(&t.path, &CancelToken::new(), &|p| {
+            hashed
+                .lock()
+                .unwrap()
+                .push(p.file_name().unwrap().to_string_lossy().into_owned());
+            crate::sha256::hex_of_file(p)
+        })
+        .unwrap();
+
+        assert_eq!(groups.len(), 1);
+        let names: Vec<_> = groups[0]
+            .files
+            .iter()
+            .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a.bin", "b.bin"]);
+        let mut hashed = hashed.into_inner().unwrap();
+        hashed.sort();
+        assert_eq!(
+            hashed,
+            ["a.bin", "b.bin", "khac-giua.bin"],
+            "khac-cuoi.bin bị loại ở tầng 2"
+        );
+    }
+
+    #[test]
+    fn partial_hash_covers_small_medium_and_large_files() {
+        let t = TestDir::new("dup-partial");
+        for (name, n) in [("nho", 1000usize), ("vua", 100 * 1024), ("to", 200 * 1024)] {
+            let p = t.join(name);
+            std::fs::write(&p, vec![1u8; n]).unwrap();
+            let h = partial_hash(&p, n as u64).unwrap();
+            if n <= 2 * PARTIAL_BYTES as usize {
+                assert_eq!(
+                    h,
+                    crate::sha256::hex_of_file(&p).unwrap(),
+                    "{name}: cả file"
+                );
+            }
+        }
     }
 
     #[cfg(windows)]
