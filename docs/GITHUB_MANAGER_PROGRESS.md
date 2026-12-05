@@ -1,0 +1,23 @@
+# Tiến độ GitHub Manager
+
+Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f613c25232a4dc03d340bd810e00582c`.
+
+## Đã viết
+
+- `core/src/github_manager/` chứa mô hình, xác thực Windows Credential Manager, gọi GitHub chỉ đọc và phân trang.
+- `app/src/window.rs`, `command_list.rs`, `app/capabilities/main.json` nối IPC. `app/ui/app.js` thêm mục Quản lý GitHub với chọn tài khoản, danh sách kho và nhóm dữ liệu.
+- Hiện đọc Artifacts, Actions, Cache, Releases và tài sản, Branches, Tags, Packages và phiên bản package. Danh sách kho có tìm trên trang, cột dung lượng Git và hiển thị hạn mức API.
+
+- Báo cáo xem trước Cache đọc các trang, kiểm tra số mục và ID trùng, giữ cache mới nhất, cache nhánh mặc định và dữ liệu không rõ, có nút Dừng.
+
+## Kiểm chứng
+
+- Linux: kiểm tra cú pháp JavaScript và định dạng các tệp Rust đã sửa. `cargo fmt --all --check` báo định dạng có sẵn trong `core/src/system/process.rs`. Clippy có một cảnh báo có sẵn trong `core/src/perf/machine.rs`. Chạy kiểm thử workspace với quyền mở socket loopback cho test AI hiện có.
+- Biên dịch chéo: chạy `cargo check --workspace --locked --target x86_64-pc-windows-gnu` với GNU windres và bộ tiền xử lý cài cục bộ.
+- Chưa thử PAT thật, Windows Credential Manager và WebView2 trên Windows 10/11.
+
+## Còn lại
+
+- Tổng quan nhiều kho và phân loại theo danh mục, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
+- Policy engine, Dry Run cho các nhóm khác, xác nhận lại dữ liệu/quyền, backup có checksum, thực thi từng ID, hủy/tạm dừng, nhật ký và xuất, lịch tự động, quản trị kho và phục hồi theo phạm vi API.
+- Mock HTTP nhiều tình huống, kiểm thử an toàn với repo thử nghiệm được cấp quyền và kiểm thử đóng gói/updater Windows. CI hiện có tạo EXE, manifest SHA-256 và phát hành theo số lượt chạy khi `main` đạt CI.

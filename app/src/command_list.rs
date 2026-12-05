@@ -2,6 +2,15 @@
 // và cho test kiểm tra file capabilities. Thêm lệnh mới: thêm ở đây VÀ trong capabilities/main.json.
 pub const COMMANDS: &[&str] = &[
     "ping",
+    "github_accounts",
+    "github_connect",
+    "github_check_account",
+    "github_token_settings",
+    "github_disconnect",
+    "github_repositories",
+    "github_inventory",
+    "github_packages",
+    "github_preview_caches",
     "bao_san_sang",
     "lay_cai_dat",
     "doi_cai_dat",

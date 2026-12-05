@@ -1,0 +1,228 @@
+//! Đọc GitHub REST API cho trang Quản lý GitHub.
+
+use serde::{Deserialize, Serialize};
+
+#[cfg(any(windows, test))]
+mod cache_preview;
+#[cfg(any(windows, test))]
+mod response;
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::{
+    accounts, check_account, connect, disconnect, inventory, list_packages, list_repositories,
+    preview_caches,
+};
+
+#[derive(Deserialize, Serialize)]
+pub struct Account {
+    pub id: u64,
+    pub login: String,
+}
+
+#[derive(Serialize)]
+pub struct AccountStatus {
+    pub login: String,
+    pub expires_at: Option<String>,
+    pub scopes: Option<String>,
+    pub remaining: Option<u32>,
+    pub reset: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Repository {
+    pub id: u64,
+    pub full_name: String,
+    pub private: bool,
+    pub archived: bool,
+    pub default_branch: String,
+    pub size: Option<u64>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct RepositoryPage {
+    pub repositories: Vec<Repository>,
+    pub next: Option<u32>,
+    pub remaining: Option<u32>,
+    pub reset: Option<u64>,
+}
+
+#[cfg(any(windows, test))]
+const REPOSITORIES: &str =
+    "https://api.github.com/user/repos?per_page=100&sort=full_name&direction=asc";
+
+#[cfg(any(windows, test))]
+fn next_page(link: &str, path_expected: &str, page: u32) -> Option<u32> {
+    link.split(',').find_map(|entry| {
+        let (url, params) = entry.trim().split_once('>')?;
+        if !params.split(';').any(|p| p.trim() == r#"rel="next""#) {
+            return None;
+        }
+        let (path, query) = url.strip_prefix('<')?.split_once('?')?;
+        if path != path_expected {
+            return None;
+        }
+        let next: u32 = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("page="))?
+            .parse()
+            .ok()?;
+        (page.checked_add(1) == Some(next)).then_some(next)
+    })
+}
+
+#[cfg(any(windows, test))]
+fn valid_token(token: &str) -> bool {
+    (20..=255).contains(&token.len())
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pagination_accepts_only_next_page_on_github() {
+        let link =
+            format!("<{REPOSITORIES}&page=2>; rel=\"next\", <{REPOSITORIES}&page=5>; rel=\"last\"");
+        assert_eq!(
+            next_page(&link, "https://api.github.com/user/repos", 1),
+            Some(2)
+        );
+        assert_eq!(
+            next_page(&link, "https://api.github.com/user/repos", 2),
+            None
+        );
+        assert_eq!(
+            next_page(
+                &link.replace("api.github.com", "example.com"),
+                "https://api.github.com/user/repos",
+                1
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn blocks_curl_config_injection() {
+        assert!(valid_token("github_pat_abcdefghijklmnopqrstuvwxyz"));
+        assert!(!valid_token("github_pat_abcdefghijklmn\"\nurl = evil"));
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InventoryKind {
+    Artifacts,
+    Runs,
+    Caches,
+    Releases,
+    Branches,
+    Tags,
+}
+
+#[derive(Serialize)]
+pub struct InventoryPage {
+    pub rows: Vec<InventoryRow>,
+    pub next: Option<u32>,
+    pub remaining: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct InventoryRow {
+    pub id: Option<String>,
+    pub name: String,
+    pub bytes: Option<u64>,
+    pub date: Option<String>,
+    pub detail: Option<String>,
+    pub assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct ReleaseAsset {
+    pub id: u64,
+    pub name: String,
+    pub size: Option<u64>,
+    pub download_count: Option<u64>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageType {
+    Container,
+    Npm,
+    Nuget,
+    Maven,
+    Rubygems,
+    Docker,
+}
+
+#[cfg(any(windows, test))]
+impl PackageType {
+    fn api_name(self) -> &'static str {
+        match self {
+            Self::Container => "container",
+            Self::Npm => "npm",
+            Self::Nuget => "nuget",
+            Self::Maven => "maven",
+            Self::Rubygems => "rubygems",
+            Self::Docker => "docker",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PackagePage {
+    pub entries: Vec<PackageEntry>,
+    pub next: Option<u32>,
+    pub remaining: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct PackageEntry {
+    pub id: String,
+    pub name: String,
+    pub created_at: Option<String>,
+    pub detail: Option<String>,
+    pub repository: Option<String>,
+}
+
+#[cfg(any(windows, test))]
+fn package_segment(name: &str) -> Option<String> {
+    use std::fmt::Write;
+    if name.is_empty()
+        || name.len() > 512
+        || matches!(name, "." | "..")
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").expect("writing to String does not fail");
+        }
+    }
+    Some(encoded)
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    #[test]
+    fn package_names_are_encoded_as_one_segment() {
+        assert_eq!(package_segment("@org/name"), Some("%40org%2Fname".into()));
+        assert_eq!(package_segment("a?b#c%2F"), Some("a%3Fb%23c%252F".into()));
+        assert_eq!(package_segment(".."), None);
+        assert_eq!(package_segment("a\r\nb"), None);
+        assert_eq!(PackageType::Nuget.api_name(), "nuget");
+    }
+}

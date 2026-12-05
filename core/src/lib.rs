@@ -4,6 +4,7 @@ pub mod cleanup;
 pub mod defender;
 pub mod doctor;
 pub mod framework;
+pub mod github_manager;
 pub mod hardware;
 pub mod installer;
 pub mod netspeed;

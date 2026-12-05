@@ -259,7 +259,7 @@ const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
-  { title: "Khác", items: ["settings"] },
+  { title: "Khác", items: ["github", "settings"] },
 ];
 
 const PAGES = {
@@ -277,6 +277,7 @@ const PAGES = {
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Đọc chữ (OCR), chuyển Word ↔ PDF, tách / ghép / xoay trang PDF.", render: renderPdf },
+  github: { name: "Quản lý GitHub", desc: "Kết nối tài khoản và kiểm tra dữ liệu kho mã.", render: renderGithub },
   settings: { name: "Cài đặt", desc: "Chế độ an toàn, Defender, nhật ký, cập nhật.", render: renderSettings },
 };
 
@@ -1715,6 +1716,254 @@ function renderUninstall(container) {
 }
 
 // ---------- Trang Khởi động cùng Windows ----------
+
+function renderGithub(container) {
+  const status = el("p", { role: "status", class: "hint" });
+  const accounts = el("select", { "aria-label": "Tài khoản GitHub" });
+  const token = el("input", { type: "password", "aria-label": "Token GitHub", maxlength: 255,
+    placeholder: "Token truy cập cá nhân", autocomplete: "off", spellcheck: "false" });
+  const search = el("input", { type: "search", "aria-label": "Lọc kho mã trên trang",
+    placeholder: "Lọc kho mã trên trang" });
+  const repositoryView = el("div", {});
+  const inventoryView = el("div", {});
+  const packageView = el("div", {});
+  const groups = [
+    ["artifacts", "Artifacts"], ["runs", "Lượt chạy Actions"], ["caches", "Cache"],
+    ["releases", "Bản phát hành"], ["branches", "Nhánh"], ["tags", "Thẻ"],
+  ];
+  const kind = el("select", { "aria-label": "Nhóm dữ liệu" },
+    groups.map(([value, label]) => el("option", { value }, label)));
+  let repoPage = 1;
+  let inventoryPage = 1;
+  let repository = null;
+  let busy = false;
+
+  const button = (label, action) => el("button", { type: "button", onClick: () => run(action) }, label);
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    accounts.disabled = kind.disabled = true;
+    container.setAttribute("aria-busy", "true");
+    status.className = "hint";
+    status.textContent = "Đang xử lý…";
+    try {
+      status.textContent = await action() || "";
+    } catch (error) {
+      status.className = "note bad";
+      status.textContent = errorText(error);
+    } finally {
+      busy = false;
+      accounts.disabled = kind.disabled = false;
+      container.setAttribute("aria-busy", "false");
+    }
+  }
+
+  async function refreshAccounts(selected = "") {
+    const profiles = await invoke("github_accounts");
+    accounts.replaceChildren(el("option", { value: "" }, "Chọn tài khoản"),
+      ...profiles.map(({ id, login }) => el("option", { value: id }, login)));
+    accounts.value = String(selected || (profiles.length === 1 ? profiles[0].id : ""));
+  }
+
+  function account() {
+    if (!accounts.value) throw "Hãy chọn tài khoản GitHub.";
+    return Number(accounts.value);
+  }
+
+  function resetViews() {
+    repository = null;
+    repoPage = 1;
+    inventoryPage = 1;
+    repositoryView.replaceChildren();
+    inventoryView.replaceChildren();
+    packageView.replaceChildren();
+  }
+
+  function table(headings, rows) {
+    if (!rows.length) return el("p", { class: "hint" }, "Không có mục phù hợp.");
+    return el("table", { class: "findings" },
+      el("thead", {}, el("tr", {}, headings.map((title) => el("th", { scope: "col" }, title)))),
+      el("tbody", {}, rows.map((row) => el("tr", {}, row.map((cell) => el("td", {}, cell))))));
+  }
+
+  const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "Chưa xác định";
+  const number = new Intl.NumberFormat("vi-VN");
+
+  function navigation(page, next, load) {
+    return el("div", { class: "row" },
+      page > 1 ? button("Trang trước", () => load(page - 1)) : null,
+      el("span", {}, "Trang " + page),
+      next ? button("Trang sau", () => load(next)) : null);
+  }
+
+  async function loadRepos(page) {
+    const data = await invoke("github_repositories", { account: account(), page });
+    repoPage = page;
+    repository = null;
+    inventoryView.replaceChildren();
+    const list = el("div", {});
+    function draw() {
+      const filter = search.value.trim().toLocaleLowerCase();
+      const rows = data.repositories.filter(({ full_name }) => full_name.toLocaleLowerCase().includes(filter));
+      list.replaceChildren(table(["Kho mã", "Trạng thái", "Nhánh mặc định", "Dung lượng Git (KB)", "Cập nhật"],
+        rows.map((repo) => [
+          button(repo.full_name, () => openRepository(repo.full_name)),
+          [repo.private ? "Riêng tư" : "Công khai", repo.archived ? "Đã lưu trữ" : null].filter(Boolean).join(" · "),
+          repo.default_branch, repo.size == null ? "Chưa xác định" : number.format(repo.size), date(repo.updated_at),
+        ])));
+    }
+    search.oninput = draw;
+    draw();
+    repositoryView.replaceChildren(el("div", { class: "card" }, search, list, navigation(page, data.next, loadRepos)));
+    const quota = data.remaining == null ? "Chưa xác định" : number.format(data.remaining);
+    return "Lượt gọi API còn lại: " + quota +
+      (data.reset ? " · Đặt lại: " + date(data.reset * 1000) : "");
+  }
+
+  async function openRepository(name) {
+    repository = name;
+    inventoryPage = 1;
+    inventoryView.replaceChildren(el("div", { class: "card" },
+      el("h3", {}, name),
+      el("div", { class: "row" }, kind, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
+      el("div", { class: "github-cache-preview" }),
+      el("div", { class: "github-inventory-result" })));
+    cachePreviewControls();
+    return loadInventory(1);
+  }
+
+  async function loadInventory(page) {
+    const result = inventoryView.querySelector(".github-inventory-result");
+    const group = kind.value;
+    const data = await invoke("github_inventory", { account: account(), repository, kind: group, page });
+    inventoryPage = page;
+    result.replaceChildren(
+      table(["Tên", "ID / SHA", "Dung lượng", group === "caches" ? "Truy cập gần nhất" : "Thời điểm", "Chi tiết"],
+        data.rows.map((row) => [row.assets.length ? el("details", {},
+          el("summary", {}, row.name),
+          el("ul", {}, row.assets.map((asset) => el("li", {},
+            asset.name + " · " + (asset.size == null ? "Chưa xác định" : number.format(asset.size) + " byte") +
+            (asset.download_count == null ? "" : " · " + number.format(asset.download_count) + " lượt tải")))))
+          : row.name, row.id || "Chưa xác định",
+          row.bytes == null ? "Chưa xác định" : number.format(row.bytes) + " byte",
+          date(row.date), row.detail || "Chưa xác định"])),
+      navigation(page, data.next, loadInventory));
+    return data.remaining == null ? "" : "Lượt gọi API còn lại: " + number.format(data.remaining);
+  }
+
+  function cachePreviewControls() {
+    const box = inventoryView.querySelector(".github-cache-preview");
+    box.replaceChildren();
+    if (kind.value !== "caches") return;
+    const days = el("input", { type: "number", value: 30, min: 1, max: 3650, required: true });
+    const keep = el("input", { type: "number", value: 5, min: 1, max: 10000, required: true });
+    const report = el("div", {});
+    const form = el("form", { class: "row", onSubmit: (event) => {
+      event.preventDefault();
+      run(async () => {
+        report.replaceChildren();
+        const done = await runRead("github_preview_caches", {
+          account: account(), repository, days: days.valueAsNumber, keep: keep.valueAsNumber,
+        }, report, "Xem trước cache GitHub");
+        if (done?.data) draw(done.data, 1);
+      });
+    } }, el("label", {}, "Số ngày kể từ lần truy cập cuối ", days),
+    el("label", {}, "Giữ tối thiểu số cache mới nhất ", keep),
+    el("button", { type: "submit" }, "Xem trước cache"));
+    box.append(form, report);
+
+    function draw(data, page) {
+      const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
+      const visible = data.entries.slice((page - 1) * 50, page * 50);
+      report.replaceChildren(
+        el("p", { class: "hint" }, number.format(data.review_count) + " mục cần xem xét trong " +
+          data.repository + ". Dung lượng các mục này: " +
+          (data.review_bytes == null ? "Chưa xác định" : number.format(data.review_bytes) + " byte") + "."),
+        table(["Khóa cache", "ID", "Nhánh", "Truy cập gần nhất", "Kết quả xem trước"],
+          visible.map((entry) => [entry.key, entry.id, entry.reference || "Chưa xác định",
+            date(entry.last_accessed_at), entry.reason])),
+        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next)));
+    }
+  }
+
+  function openPackages() {
+    const organization = el("input", { type: "text", maxlength: 100, autocomplete: "off",
+      "aria-label": "Tên tổ chức", placeholder: "Tổ chức (để trống nếu là cá nhân)" });
+    const type = el("select", { "aria-label": "Loại package" },
+      [["container", "Container"], ["npm", "npm"], ["nuget", "NuGet"],
+        ["maven", "Maven"], ["rubygems", "RubyGems"], ["docker", "Docker"]]
+        .map(([value, label]) => el("option", { value }, label)));
+    const results = el("div", {});
+    packageView.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Packages"),
+      el("div", { class: "row" }, organization, type, button("Đọc danh sách", () => {
+        const scope = { account: account(), organization: organization.value.trim() || null, kind: type.value };
+        return read(scope, null, 1);
+      })), results));
+
+    async function read(scope, packageName, page) {
+      const data = await invoke("github_packages", { ...scope, package: packageName, page });
+      results.replaceChildren(
+        el("h4", {}, (scope.organization || "Tài khoản cá nhân") + " · " + scope.kind +
+          (packageName ? " · " + packageName : "")),
+        packageName ? button("Về danh sách package", () => read(scope, null, 1)) : null,
+        table([packageName ? "Phiên bản" : "Package", "ID", "Ngày tạo", "Chi tiết", "Kho liên kết"],
+          data.entries.map((entry) => [
+            packageName ? entry.name : button(entry.name, () => read(scope, entry.name, 1)),
+            entry.id, date(entry.created_at), entry.detail || "Chưa xác định", entry.repository || "Chưa xác định",
+          ])),
+        navigation(page, data.next, (next) => read(scope, packageName, next)));
+      return data.remaining == null ? "" : "Lượt gọi API còn lại: " + number.format(data.remaining);
+    }
+  }
+
+  kind.addEventListener("change", () => {
+    inventoryPage = 1;
+    cachePreviewControls();
+    inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
+    run(() => loadInventory(1));
+  });
+  accounts.addEventListener("change", resetViews);
+  const form = el("form", { class: "row", onSubmit: (event) => {
+    event.preventDefault();
+    run(async () => {
+      const pending = invoke("github_connect", { token: token.value.trim() });
+      token.value = "";
+      const profile = await pending;
+      resetViews();
+      await refreshAccounts(profile.id);
+      return "Đã kết nối " + profile.login + ".";
+    });
+  } }, token, el("button", { class: "primary", type: "submit" }, "Kết nối"));
+
+  container.append(el("div", { class: "card" }, el("h3", {}, "Kết nối tài khoản"),
+    form,
+    button("Mở trang tạo token GitHub", () => invoke("github_token_settings")),
+    el("p", { class: "hint" }, "Dùng PAT fine-grained hoặc Classic. Token được lưu trong Windows Credential Manager."),
+    el("div", { class: "row" }, accounts, button("Đọc kho mã", () => loadRepos(repoPage)),
+      button("Packages", () => { account(); openPackages(); }),
+      button("Kiểm tra kết nối", async () => {
+        const profile = await invoke("github_check_account", { account: account() });
+        return [
+          "Đã kết nối " + profile.login,
+          "Hết hạn: " + (profile.expires_at || "Chưa xác định"),
+          profile.scopes ? "Quyền Classic: " + profile.scopes : null,
+          profile.remaining == null ? null : "API còn lại: " + number.format(profile.remaining),
+          profile.reset ? "Đặt lại: " + date(profile.reset * 1000) : null,
+        ].filter(Boolean).join(" · ");
+      }),
+      button("Gỡ kết nối", async () => {
+        const id = account();
+        const label = accounts.selectedOptions[0].textContent;
+        if (!await showModal("Gỡ kết nối GitHub", [
+          el("p", {}, "Xóa token đã lưu trên máy cho " + label + "?"),
+        ], "Gỡ kết nối")) return "";
+        await invoke("github_disconnect", { account: id });
+        resetViews();
+        await refreshAccounts();
+        return "Đã xóa token đã lưu.";
+      }))), status, repositoryView, inventoryView, packageView);
+  run(() => refreshAccounts());
+}
 
 function renderStartup(container) {
   const jobs = el("div", {});

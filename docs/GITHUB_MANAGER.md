@@ -1,0 +1,13 @@
+# Quản lý GitHub
+
+Mở **Khác → Quản lý GitHub** trong Tool PC. Bấm **Mở trang tạo token GitHub** để tạo PAT. Với PAT fine-grained, chỉ cấp quyền cho các kho cần xem. Quyền Metadata dùng để đọc kho mã, Actions ở mức đọc dùng cho Artifacts, lượt chạy và Cache, Contents ở mức đọc dùng cho bản phát hành, nhánh và thẻ. Tổ chức có thể yêu cầu phê duyệt hoặc xác thực SSO. [Quyền fine-grained PAT theo endpoint](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
+
+Dán token vào **Kết nối tài khoản**. Tool PC kiểm tra tài khoản qua GitHub rồi lưu token theo ID tài khoản trong Windows Credential Manager. **Gỡ kết nối** xóa token trên máy. Có thể thu hồi token ở trang GitHub đã tạo token. Nút **Kiểm tra kết nối** hiển thị hạn mức, ngày hết hạn và quyền Classic khi GitHub cung cấp các thông tin đó.
+
+Chọn tài khoản, bấm **Đọc kho mã** rồi chọn một kho. Dùng **Trang trước** và **Trang sau** để đọc tiếp. Ô lọc áp dụng cho danh sách kho mã trên trang đang mở. Trong mỗi kho, chọn Artifacts, lượt chạy Actions, Cache, bản phát hành, nhánh hoặc thẻ. Mở rộng bản phát hành để xem tên tệp, dung lượng và lượt tải. Dung lượng Git của kho và dung lượng tệp hiển thị ở các cột riêng.
+
+Nút **Packages** đọc package và phiên bản theo tài khoản cá nhân hoặc tổ chức. Chọn loại package và bấm vào tên để xem phiên bản. Một số registry hoặc endpoint cần PAT Classic có quyền `read:packages`. [GitHub Packages REST](https://docs.github.com/en/rest/packages/packages)
+
+**Xem trước cache** đọc các trang cache của kho, rồi đánh dấu những mục lâu chưa truy cập và cần xem xét thêm. Mặc định là 30 ngày và giữ tối thiểu 5 cache mới nhất. Báo cáo giữ cache của nhánh mặc định, cache thiếu dữ liệu và cache trong kho đã lưu trữ. Nút **Dừng** dừng trước yêu cầu đọc tiếp theo.
+
+Phiên bản hiện tại phục vụ kiểm tra dữ liệu GitHub. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

@@ -1,0 +1,17 @@
+# GitHub Manager REST và Tauri IPC
+
+| Lệnh Tauri | GitHub REST hoặc tác vụ cục bộ |
+|---|---|
+| `github_token_settings` | Mở trang tạo PAT của GitHub bằng trình duyệt Windows |
+| `github_connect` | `GET /user`, lưu token theo ID GitHub |
+| `github_check_account` | `GET /user` bằng token đã lưu, đối chiếu ID và đọc header xác thực/hạn mức |
+| `github_accounts` | Đọc tên và ID từ Windows Credential Manager |
+| `github_disconnect` | Xóa mục Credential Manager của ID đã chọn |
+| `github_repositories` | `GET /user/repos` |
+| `github_inventory` | `GET /repos/{owner}/{repo}/actions/artifacts`, `/actions/runs`, `/actions/caches`, `/releases`, `/branches` hoặc `/tags` |
+| `github_packages` | `GET /user/packages` hoặc `GET /orgs/{org}/packages` và endpoint `versions` tương ứng |
+| `github_preview_caches` | Đọc kho và toàn bộ trang cache, phân loại trong tác vụ đọc có thể dừng |
+
+Backend tạo URL từ endpoint cố định và hai thành phần tên kho đã kiểm tra, đọc số trang kế tiếp từ tiêu đề Link và dựng lại URL cho request tiếp theo. Mỗi lượt lấy tối đa 100 mục. Giới hạn API dựa trên header thật do GitHub trả về. Giá trị thiếu được biểu diễn bằng null. [Phân trang GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)
+
+Rust gọi bản curl trong System32 với argv riêng và truyền header xác thực qua stdin. Tắt đọc cấu hình curl, sử dụng HTTPS và để curl trả về phản hồi chuyển hướng để báo lỗi. Lỗi gửi về giao diện dùng mã HTTP hay thông báo cố định. [Giới hạn GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)

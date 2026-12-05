@@ -10,6 +10,10 @@ use pctool_core::cleanup::{
 };
 use pctool_core::defender::{DefenderControl, DefenderService, local_utc_offset_secs};
 use pctool_core::framework::{CancelToken, RestorePointService, SettingsService, logger};
+use pctool_core::github_manager::{
+    self, Account, AccountStatus, InventoryKind, InventoryPage, PackagePage, PackageType,
+    RepositoryPage,
+};
 use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use pctool_core::system::{PowerShellRunner, ScriptRunner};
 use pctool_core::word::PowerShellWordRunner;
@@ -33,6 +37,98 @@ use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, lowend,
     netspeed, overview, printer, startup,
 };
+
+#[tauri::command]
+fn github_accounts() -> Result<Vec<Account>, String> {
+    github_manager::accounts()
+}
+
+#[tauri::command]
+async fn github_connect(token: String) -> Result<Account, String> {
+    tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
+        .await
+        .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
+}
+
+#[tauri::command]
+async fn github_check_account(account: u64) -> Result<AccountStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || github_manager::check_account(account))
+        .await
+        .map_err(|_| "Không chạy được tác vụ kiểm tra tài khoản.")?
+}
+
+#[tauri::command]
+fn github_token_settings() -> Result<(), String> {
+    pctool_core::installer::browser::open_in_browser("https://github.com/settings/tokens")
+}
+
+#[tauri::command]
+fn github_disconnect(account: u64) -> Result<(), String> {
+    github_manager::disconnect(account)
+}
+
+#[tauri::command]
+async fn github_repositories(account: u64, page: u32) -> Result<RepositoryPage, String> {
+    tauri::async_runtime::spawn_blocking(move || github_manager::list_repositories(account, page))
+        .await
+        .map_err(|_| "Không chạy được tác vụ đọc kho mã.")?
+}
+
+#[tauri::command]
+async fn github_inventory(
+    account: u64,
+    repository: String,
+    kind: InventoryKind,
+    page: u32,
+) -> Result<InventoryPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::inventory(account, &repository, kind, page)
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ đọc dữ liệu kho mã.")?
+}
+
+#[tauri::command]
+async fn github_packages(
+    account: u64,
+    organization: Option<String>,
+    kind: PackageType,
+    package: Option<String>,
+    page: u32,
+) -> Result<PackagePage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::list_packages(
+            account,
+            organization.as_deref(),
+            kind,
+            package.as_deref(),
+            page,
+        )
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ đọc Packages.")?
+}
+
+#[tauri::command]
+fn github_preview_caches(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    days: u16,
+    keep: usize,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước cache GitHub",
+        move |progress, cancel| {
+            let report =
+                github_manager::preview_caches(account, &repository, days, keep, progress, cancel);
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo cache.")
+        },
+    )
+}
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
 /// CI dùng để chứng minh WebView2 + giao diện + cầu nối chạy được.
@@ -1396,6 +1492,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ping,
+            github_accounts,
+            github_connect,
+            github_check_account,
+            github_token_settings,
+            github_disconnect,
+            github_repositories,
+            github_inventory,
+            github_packages,
+            github_preview_caches,
             bao_san_sang,
             lay_cai_dat,
             may_yeu,
