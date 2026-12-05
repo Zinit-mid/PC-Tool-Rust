@@ -1826,9 +1826,9 @@ function renderGithub(container) {
     inventoryView.replaceChildren(el("div", { class: "card" },
       el("h3", {}, name),
       el("div", { class: "row" }, kind, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
-      el("div", { class: "github-cache-preview" }),
+      el("div", { class: "github-cleanup-preview" }),
       el("div", { class: "github-inventory-result" })));
-    cachePreviewControls();
+    cleanupPreviewControls();
     return loadInventory(1);
   }
 
@@ -1851,37 +1851,55 @@ function renderGithub(container) {
     return data.remaining == null ? "" : "Lượt gọi API còn lại: " + number.format(data.remaining);
   }
 
-  function cachePreviewControls() {
-    const box = inventoryView.querySelector(".github-cache-preview");
+  function cleanupPreviewControls() {
+    const box = inventoryView.querySelector(".github-cleanup-preview");
     box.replaceChildren();
-    if (kind.value !== "caches") return;
-    const days = el("input", { type: "number", value: 30, min: 1, max: 3650, required: true });
-    const keep = el("input", { type: "number", value: 5, min: 1, max: 10000, required: true });
+    const group = kind.value;
+    if (!["caches", "runs", "artifacts"].includes(group)) return;
+    const scanningCache = group === "caches";
+    const scanningRuns = group === "runs";
+    const label = scanningCache ? "cache" : scanningRuns ? "lượt chạy Actions" : "artifacts";
+    const days = el("input", { type: "number", value: scanningCache || !scanningRuns ? 30 : 7,
+      min: 1, max: 3650, required: true });
+    const keep = el("input", { type: "number", value: scanningCache ? 5 : scanningRuns ? 10 : 2,
+      min: 1, max: 10000, required: true });
+    const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
+      placeholder: "Ví dụ 123, 456" });
     const report = el("div", {});
     const form = el("form", { class: "row", onSubmit: (event) => {
       event.preventDefault();
       run(async () => {
         report.replaceChildren();
-        const done = await runRead("github_preview_caches", {
-          account: account(), repository, days: days.valueAsNumber, keep: keep.valueAsNumber,
-        }, report, "Xem trước cache GitHub");
+        const policy = { days: days.valueAsNumber, keep: keep.valueAsNumber };
+        const args = { account: account(), repository };
+        const command = scanningCache ? "github_preview_caches" : "github_preview_actions";
+        const input = scanningCache
+          ? { ...args, ...policy }
+          : { ...args, options: { ...policy, kind: group, pinned: pinned.value } };
+        const done = await runRead(command, input, report, "Xem trước " + label);
         if (done?.data) draw(done.data, 1);
       });
-    } }, el("label", {}, "Số ngày kể từ lần truy cập cuối ", days),
-    el("label", {}, "Giữ tối thiểu số cache mới nhất ", keep),
-    el("button", { type: "submit" }, "Xem trước cache"));
+    } }, el("label", {}, scanningCache ? "Số ngày kể từ lần truy cập cuối " : "Số ngày kể từ ngày tạo ", days),
+    el("label", {}, scanningCache ? "Giữ cache mới nhất " :
+      scanningRuns ? "Giữ lượt thành công mỗi workflow " : "Giữ mỗi workflow và tên artifact ", keep),
+    scanningCache ? null : el("label", {}, "ID ghim cho lần xem trước này ", pinned),
+    el("button", { type: "submit" }, "Xem trước " + label));
     box.append(form, report);
 
     function draw(data, page) {
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
       const visible = data.entries.slice((page - 1) * 50, page * 50);
+      const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
+      const summary = number.format(data.review_count) + " mục cần xem xét trong " + data.repository + "." +
+        (scanningRuns ? "" : " Dung lượng các mục này: " + bytes(data.review_bytes) + ".");
+      const headings = scanningCache
+        ? ["Khóa cache", "ID", "Nhánh", "Truy cập gần nhất", "Kết quả xem trước"]
+        : ["Tên", "ID", "Ngày tạo", ...(scanningRuns ? [] : ["Dung lượng"]), "Kết quả xem trước"];
       report.replaceChildren(
-        el("p", { class: "hint" }, number.format(data.review_count) + " mục cần xem xét trong " +
-          data.repository + ". Dung lượng các mục này: " +
-          (data.review_bytes == null ? "Chưa xác định" : number.format(data.review_bytes) + " byte") + "."),
-        table(["Khóa cache", "ID", "Nhánh", "Truy cập gần nhất", "Kết quả xem trước"],
-          visible.map((entry) => [entry.key, entry.id, entry.reference || "Chưa xác định",
-            date(entry.last_accessed_at), entry.reason])),
+        el("p", { class: "hint" }, summary),
+        table(headings, visible.map((entry) => scanningCache
+          ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason]
+          : [entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason])),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next)));
     }
   }
@@ -1918,7 +1936,7 @@ function renderGithub(container) {
 
   kind.addEventListener("change", () => {
     inventoryPage = 1;
-    cachePreviewControls();
+    cleanupPreviewControls();
     inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
     run(() => loadInventory(1));
   });

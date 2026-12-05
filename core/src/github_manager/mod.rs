@@ -3,7 +3,14 @@
 use serde::{Deserialize, Serialize};
 
 #[cfg(any(windows, test))]
+mod actions_preview;
+#[cfg(any(windows, test))]
 mod cache_preview;
+
+#[cfg(any(windows, test))]
+pub use actions_preview::{ActionsPreview, ActionsPreviewKind};
+#[cfg(any(windows, test))]
+mod preview_scan;
 #[cfg(any(windows, test))]
 mod response;
 
@@ -12,8 +19,8 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    accounts, check_account, connect, disconnect, inventory, list_packages, list_repositories,
-    preview_caches,
+    ActionsPreviewOptions, accounts, check_account, connect, disconnect, inventory, list_packages,
+    list_repositories, preview_actions, preview_caches,
 };
 
 #[derive(Deserialize, Serialize)]

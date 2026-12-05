@@ -11,6 +11,7 @@ pub const COMMANDS: &[&str] = &[
     "github_inventory",
     "github_packages",
     "github_preview_caches",
+    "github_preview_actions",
     "bao_san_sang",
     "lay_cai_dat",
     "doi_cai_dat",

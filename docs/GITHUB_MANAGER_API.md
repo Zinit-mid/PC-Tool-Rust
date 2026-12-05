@@ -10,6 +10,7 @@
 | `github_repositories` | `GET /user/repos` |
 | `github_inventory` | `GET /repos/{owner}/{repo}/actions/artifacts`, `/actions/runs`, `/actions/caches`, `/releases`, `/branches` hoặc `/tags` |
 | `github_packages` | `GET /user/packages` hoặc `GET /orgs/{org}/packages` và endpoint `versions` tương ứng |
+| `github_preview_actions` | Đọc kho, lượt chạy và khi cần Artifacts. Báo cáo chính sách giữ theo workflow, tuổi và ID ghim. |
 | `github_preview_caches` | Đọc kho và toàn bộ trang cache, phân loại trong tác vụ đọc có thể dừng |
 
 Backend tạo URL từ endpoint cố định và hai thành phần tên kho đã kiểm tra, đọc số trang kế tiếp từ tiêu đề Link và dựng lại URL cho request tiếp theo. Mỗi lượt lấy tối đa 100 mục. Giới hạn API dựa trên header thật do GitHub trả về. Giá trị thiếu được biểu diễn bằng null. [Phân trang GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)

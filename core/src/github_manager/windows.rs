@@ -318,6 +318,72 @@ pub fn list_packages(
     })
 }
 
+fn scan_pages<T>(
+    base: &str,
+    endpoint: &str,
+    envelope: &str,
+    token: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &crate::framework::CancelToken,
+    id: impl Fn(&T) -> u64,
+) -> Result<Vec<T>, String>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let path = format!("{base}/{endpoint}");
+    let mut page = 1;
+    let mut scan = super::preview_scan::PreviewScan::default();
+    while !cancel.is_cancelled() {
+        let label = match endpoint {
+            "actions/runs" => "lượt chạy",
+            "actions/artifacts" => "artifacts",
+            _ => "cache",
+        };
+        progress(&format!("Đang đọc {label}, trang {page}…"));
+        let response = get(&format!("{path}?per_page=100&page={page}"), token)?;
+        let mut body: serde_json::Value = serde_json::from_str(&response.body)
+            .map_err(|_| "GitHub trả về dữ liệu xem trước không hợp lệ.")?;
+        let count = body["total_count"]
+            .as_u64()
+            .ok_or("GitHub không trả số mục.")?;
+        let batch: Vec<T> = serde_json::from_value(body[envelope].take())
+            .map_err(|_| "GitHub trả về danh sách xem trước không hợp lệ.")?;
+        let next = inventory_next(response.header("link"), &path, endpoint, page);
+        match scan.append(count, batch, next, &id)? {
+            Some(next) => page = next,
+            None => return Ok(scan.finish()),
+        }
+    }
+    Err("Đã dừng theo yêu cầu.".into())
+}
+
+fn read_preview<T>(
+    account: u64,
+    repository: &str,
+    days: u16,
+    keep: usize,
+    cancel: &crate::framework::CancelToken,
+    read: impl FnOnce(&str, &str, super::Repository, i64) -> Result<T, String>,
+) -> Result<T, crate::framework::Error> {
+    use crate::framework::Error;
+    if !(1..=3650).contains(&days) || !(1..=10000).contains(&keep) || !valid_repository(repository)
+    {
+        return Err(Error::other(
+            "Kho mã, số ngày hoặc số mục cần giữ không hợp lệ.",
+        ));
+    }
+    cancel.check()?;
+    let base = format!("https://api.github.com/repos/{repository}");
+    let cutoff = crate::hardware::unix_now() - i64::from(days) * 86_400;
+    let result = with_token(account, |token| {
+        let repo: super::Repository = serde_json::from_str(&get(&base, token)?.body)
+            .map_err(|_| "Thiếu thông tin kho mã.")?;
+        read(&base, token, repo, cutoff)
+    });
+    cancel.check()?;
+    result.map_err(Error::other)
+}
+
 pub fn preview_caches(
     account: u64,
     repository: &str,
@@ -326,73 +392,95 @@ pub fn preview_caches(
     progress: &mut dyn FnMut(&str),
     cancel: &crate::framework::CancelToken,
 ) -> Result<super::cache_preview::CachePreview, crate::framework::Error> {
-    use crate::framework::Error;
-    use serde::Deserialize;
-    use std::collections::HashSet;
-
-    #[derive(Deserialize)]
-    struct CacheList {
-        total_count: usize,
-        actions_caches: Vec<super::cache_preview::Cache>,
-    }
-
-    if !(1..=3650).contains(&days) || !(1..=10000).contains(&keep) || !valid_repository(repository)
-    {
-        return Err(Error::other(
-            "Kho mã, số ngày hoặc số cache cần giữ không hợp lệ.",
-        ));
-    }
-    cancel.check()?;
-    let base = format!("https://api.github.com/repos/{repository}");
-    let scan = with_token(account, |token| {
-        let repo: super::Repository = serde_json::from_str(&get(&base, token)?.body)
-            .map_err(|_| "Thiếu thông tin kho mã.")?;
-        let endpoint = format!("{base}/actions/caches");
-        let mut page = 1;
-        let mut total = None;
-        let mut seen = HashSet::new();
-        let mut caches = Vec::new();
-        while !cancel.is_cancelled() {
-            progress(&format!("Đang đọc cache trang {page}…"));
-            let response = get(&format!("{endpoint}?per_page=100&page={page}"), token)?;
-            let result: CacheList = serde_json::from_str(&response.body)
-                .map_err(|_| "GitHub trả về danh sách cache không hợp lệ.")?;
-            if result.total_count > 10000 {
-                return Err("Kho mã vượt giới hạn 10.000 cache cho một báo cáo.".into());
-            }
-            if *total.get_or_insert(result.total_count) != result.total_count
-                || result
-                    .actions_caches
-                    .iter()
-                    .any(|item| !seen.insert(item.id))
-            {
-                return Err("Danh sách cache đã thay đổi trong lúc quét. Hãy quét lại.".into());
-            }
-            caches.extend(result.actions_caches);
-            if caches.len() > result.total_count {
-                return Err("Danh sách cache đã thay đổi trong lúc quét. Hãy quét lại.".into());
-            }
-            let next = inventory_next(response.header("link"), &endpoint, "actions/caches", page);
-            match (caches.len() == result.total_count, next) {
-                (true, None) => return Ok((repo, caches)),
-                (false, Some(next)) => page = next,
-                _ => return Err("GitHub chưa trả đủ dữ liệu nhất quán. Hãy quét lại.".into()),
-            }
-        }
-        Ok((repo, caches))
-    });
-
-    cancel.check()?;
-    let (repo, caches) = scan.map_err(Error::other)?;
-    let cutoff = crate::hardware::unix_now() - i64::from(days) * 86_400;
-    Ok(super::cache_preview::preview(
-        repo.full_name,
-        &repo.default_branch,
-        repo.archived,
+    use super::cache_preview::{self, Cache};
+    read_preview(
+        account,
+        repository,
+        days,
         keep,
-        cutoff,
-        caches,
-    ))
+        cancel,
+        |base, token, repo, cutoff| {
+            let caches = scan_pages(
+                base,
+                "actions/caches",
+                "actions_caches",
+                token,
+                progress,
+                cancel,
+                |cache: &Cache| cache.id,
+            )?;
+            Ok(cache_preview::preview(
+                repo.full_name,
+                &repo.default_branch,
+                repo.archived,
+                keep,
+                cutoff,
+                caches,
+            ))
+        },
+    )
+}
+
+#[derive(serde::Deserialize)]
+pub struct ActionsPreviewOptions {
+    pub kind: super::ActionsPreviewKind,
+    pub days: u16,
+    pub keep: usize,
+    pub pinned: String,
+}
+
+pub fn preview_actions(
+    account: u64,
+    repository: &str,
+    options: ActionsPreviewOptions,
+    progress: &mut dyn FnMut(&str),
+    cancel: &crate::framework::CancelToken,
+) -> Result<super::ActionsPreview, crate::framework::Error> {
+    use super::actions_preview::{self, ActionsPreviewKind, Artifact, Run};
+    let pinned =
+        actions_preview::parse_pinned(&options.pinned).map_err(crate::framework::Error::other)?;
+    read_preview(
+        account,
+        repository,
+        options.days,
+        options.keep,
+        cancel,
+        |base, token, repo, cutoff| {
+            let runs = scan_pages(
+                base,
+                "actions/runs",
+                "workflow_runs",
+                token,
+                progress,
+                cancel,
+                |run: &Run| run.id,
+            )?;
+            Ok(match options.kind {
+                ActionsPreviewKind::Runs => {
+                    actions_preview::runs(&repo, options.keep, cutoff, &pinned, runs)
+                }
+                ActionsPreviewKind::Artifacts => {
+                    let artifacts = scan_pages(
+                        base,
+                        "actions/artifacts",
+                        "artifacts",
+                        token,
+                        progress,
+                        cancel,
+                        |asset: &Artifact| asset.id,
+                    )?;
+                    actions_preview::artifacts(
+                        &repo,
+                        options.keep,
+                        cutoff,
+                        &pinned,
+                        runs,
+                        artifacts,
+                    )
+                }
+            })
+        },
+    )
 }
 
 fn valid_repository(repository: &str) -> bool {
