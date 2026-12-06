@@ -26,13 +26,19 @@ mod package_preview;
 #[cfg(any(windows, test))]
 pub use package_preview::{PackagePreview, PackagePreviewOptions};
 
+#[cfg(any(windows, test))]
+mod release_backup;
+#[cfg(windows)]
+pub use release_backup::ReleaseBackup;
+
 #[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    ActionsPreviewOptions, accounts, check_account, connect, disconnect, inventory, list_packages,
-    list_repositories, preview_actions, preview_caches, preview_packages, preview_releases,
+    ActionsPreviewOptions, accounts, backup_release, check_account, connect, disconnect, inventory,
+    list_packages, list_repositories, preview_actions, preview_caches, preview_packages,
+    preview_releases,
 };
 
 #[cfg(any(windows, test))]

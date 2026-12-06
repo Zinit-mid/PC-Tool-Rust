@@ -13,8 +13,11 @@
 | `github_preview_actions` | Đọc kho, lượt chạy và khi cần Artifacts. Báo cáo chính sách giữ theo workflow, tuổi và ID ghim. |
 | `github_preview_releases` | Đọc các trang bản phát hành và đối chiếu Latest trước/sau lượt quét. |
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
+| `github_backup_release` | Chọn thư mục bằng hộp thoại Windows, tải metadata và các asset theo ID, cuối cùng ghi manifest cục bộ. |
 | `github_preview_caches` | Đọc kho và toàn bộ trang cache, phân loại trong tác vụ đọc có thể dừng |
 
 Backend tạo URL từ endpoint cố định và hai thành phần tên kho đã kiểm tra, đọc số trang kế tiếp từ tiêu đề Link và dựng lại URL cho request tiếp theo. Mỗi lượt lấy tối đa 100 mục. Giới hạn API dựa trên header thật do GitHub trả về. Giá trị thiếu được biểu diễn bằng null. [Phân trang GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)
 
 Rust gọi bản curl trong System32 với argv riêng và truyền header xác thực qua stdin. Tắt đọc cấu hình curl, sử dụng HTTPS và để curl trả về phản hồi chuyển hướng để báo lỗi. Lỗi gửi về giao diện dùng mã HTTP hay thông báo cố định. [Giới hạn GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+
+Sao lưu tệp dùng `GET /repos/{owner}/{repo}/releases/{id}/assets` để đọc danh sách, rồi `GET /repos/{owner}/{repo}/releases/assets/{asset_id}` với media type nhị phân. Nếu API trả HTTP 302, Rust kiểm tra hostname và mở một yêu cầu riêng tới kho tệp GitHub qua HTTPS. Chỉ yêu cầu tới GitHub API mang PAT. [REST release assets](https://docs.github.com/en/rest/releases/assets)

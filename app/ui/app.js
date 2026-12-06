@@ -1827,6 +1827,7 @@ function renderGithub(container) {
       el("h3", {}, name),
       el("div", { class: "row" }, kind, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
       el("div", { class: "github-cleanup-preview" }),
+      el("div", { class: "github-backup-result" }),
       el("div", { class: "github-inventory-result" })));
     cleanupPreviewControls();
     return loadInventory(1);
@@ -1838,7 +1839,8 @@ function renderGithub(container) {
     const data = await invoke("github_inventory", { account: account(), repository, kind: group, page });
     inventoryPage = page;
     result.replaceChildren(
-      table(["Tên", "ID / SHA", "Dung lượng", group === "caches" ? "Truy cập gần nhất" : "Thời điểm", "Chi tiết"],
+      table(["Tên", "ID / SHA", "Dung lượng", group === "caches" ? "Truy cập gần nhất" : "Thời điểm", "Chi tiết",
+        ...(group === "releases" ? ["Sao lưu"] : [])],
         data.rows.map((row) => [row.assets.length ? el("details", {},
           el("summary", {}, row.name),
           el("ul", {}, row.assets.map((asset) => el("li", {},
@@ -1846,9 +1848,23 @@ function renderGithub(container) {
             (asset.download_count == null ? "" : " · " + number.format(asset.download_count) + " lượt tải")))))
           : row.name, row.id || "Chưa xác định",
           row.bytes == null ? "Chưa xác định" : number.format(row.bytes) + " byte",
-          date(row.date), row.detail || "Chưa xác định"])),
+          date(row.date), row.detail || "Chưa xác định",
+          ...(group === "releases" ? [row.id ? button("Sao lưu " + row.name, () => backupRelease(row.id)) : null] : [])])),
       navigation(page, data.next, loadInventory));
     return data.remaining == null ? "" : "Lượt gọi API còn lại: " + number.format(data.remaining);
+  }
+
+  async function backupRelease(releaseId) {
+    const box = inventoryView.querySelector(".github-backup-result");
+    const job = await invoke("github_backup_release", { account: account(), repository, releaseId });
+    if (job == null) return;
+    box.replaceChildren();
+    const done = await watchJob(job, box, "Sao lưu bản phát hành GitHub");
+    const result = done.data;
+    if (result) box.append(
+      el("p", {}, number.format(result.assets) + " tệp · " + number.format(result.bytes) + " byte"),
+      el("p", { class: "mono" }, result.path),
+      el("p", { class: "hint" }, "Manifest lưu tên tệp gốc và SHA-256 để đối chiếu."));
   }
 
   function cleanupPreviewControls() {

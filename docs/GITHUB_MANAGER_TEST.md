@@ -6,6 +6,8 @@ Test xem trước Actions và Artifacts kiểm tra lượt đang chạy, bảo v
 
 Test Release kiểm tra thứ tự ngày công bố, lưu giữ theo kênh, Latest, kho PC Tool và tệp updater. Test Packages kiểm tra phiên bản ghim, tag, thiếu thời gian hoặc trạng thái tag và cảnh báo về digest.
 
+Test sao lưu kiểm tra streaming SHA-256, kích thước sai, hủy, URL chuyển hướng, tên tệp nguồn, manifest và quy tắc không ghi đè trên Windows. Khi thử với PAT chỉ đọc trên Windows, chọn bản phát hành có asset, mở manifest, so kích thước và chạy `Get-FileHash -Algorithm SHA256` với tệp lưu.
+
 Trên Windows x64 chạy workflow CI hiện hữu để biên dịch EXE và tự kiểm WebView2. Với PAT chỉ đọc tạo cho kho thử nghiệm, xác minh kết nối, mở lại app, chuyển giữa hai tài khoản, phân trang, hiển thị nhóm dữ liệu, lỗi quyền/giới hạn và gỡ kết nối. Kiểm tra Credential Manager, nhật ký và tham số tiến trình để xác minh vị trí lưu và truyền token. Dùng kho thử nghiệm đủ hơn 100 mục nhằm kiểm tra nút trang tiếp.
 
 Bản ghi kết quả từng môi trường nằm trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

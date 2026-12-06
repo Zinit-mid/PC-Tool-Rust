@@ -18,4 +18,6 @@ Nút **Packages** đọc package và phiên bản theo tài khoản cá nhân ho
 
 **Xem trước phiên bản package** mặc định giữ 5 phiên bản mới nhất. Báo cáo giữ các phiên bản có tag container, có ID ghim hoặc thiếu dữ liệu cần thiết. Phiên bản container không có tag có thể vẫn được tham chiếu qua digest. Trạng thái cần xem xét yêu cầu kiểm tra dự án, workflow và deployment đang sử dụng phiên bản đó.
 
-Phiên bản hiện tại phục vụ kiểm tra dữ liệu GitHub. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).
+Ở **Bản phát hành**, bấm **Sao lưu** trên dòng cần lưu và chọn một thư mục con trên ổ cục bộ hoặc USB. PC Tool tạo thư mục riêng cho bản sao, kiểm tra dung lượng trống, tải từng tệp và ghi `manifest.json` sau khi tất cả tệp đạt kiểm tra. Manifest ghi tag, metadata, tên tệp gốc, tên lưu cục bộ, kích thước và SHA-256. Cờ `github_digest_verified` cho biết đã đối chiếu với checksum từ GitHub. Khi GitHub không cung cấp checksum, manifest ghi checksum tính từ tệp tải để kiểm tra bản sao về sau. Nút **Dừng** hủy bản sao chưa hoàn tất.
+
+Bản sao dùng để kiểm tra và tải tệp trở lại release khi có quyền. Mã nguồn Git, tag trong kho và lịch sử lượt tải nằm ngoài phạm vi bản sao này. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

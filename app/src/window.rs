@@ -188,6 +188,51 @@ fn github_preview_packages(
     )
 }
 
+#[tauri::command]
+async fn github_backup_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    release_id: String,
+) -> Result<Option<u64>, String> {
+    let release_id: u64 = release_id
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID bản phát hành không hợp lệ.")?;
+    let directory = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục lưu bản sao GitHub Release")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(directory)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu bản phát hành GitHub",
+            move |progress, cancel| {
+                let backup = github_manager::backup_release(
+                    account,
+                    &repository,
+                    release_id,
+                    &directory,
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    backup,
+                    "Đã sao lưu bản phát hành và ghi manifest.",
+                )
+            },
+        )
+        .map(Some)
+}
+
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
 /// CI dùng để chứng minh WebView2 + giao diện + cầu nối chạy được.
 pub const SELF_TEST_ARG: &str = "--tu-kiem";
@@ -1562,6 +1607,7 @@ pub fn run() {
             github_preview_actions,
             github_preview_releases,
             github_preview_packages,
+            github_backup_release,
             bao_san_sang,
             lay_cai_dat,
             may_yeu,
