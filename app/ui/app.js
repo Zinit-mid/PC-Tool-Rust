@@ -1878,13 +1878,14 @@ function renderGithub(container) {
     drawOverview(done.data, overviewView);
   }
 
-  function drawOverview(data, destination) {
+  function drawOverview(data, destination, reportAccount = account()) {
     const view = el("div", { class: "card" }, el("h3", {}, "Tổng quan kho đã chọn"));
     const display = (value) => value == null ? "Chưa xác định" : number.format(value);
     view.append(el("p", { class: "hint" }, "Quét lúc " + date(data.scanned_at * 1000) +
       " · API còn lại " + display(data.remaining) +
       (data.reset ? " · Đặt lại " + date(data.reset * 1000) : "")));
     const result = el("div", {});
+    const canScan = reportAccount === Number(accounts.value);
     view.append(result);
     destination.replaceChildren(view);
     draw(1);
@@ -1892,11 +1893,12 @@ function renderGithub(container) {
     function draw(page) {
       const last = Math.max(1, Math.ceil(data.repositories.length / 25));
       result.replaceChildren(
-        table(["Kho", "Git (KB)", "Artifacts", "Lượt chạy", "Cache", "Cache (byte)", "Releases", "Nhánh", "Tag", "Ghi chú"],
+        table(["Kho", "Git (KB)", "Artifacts", "Lượt chạy", "Cache", "Cache (byte)", "Releases", "Nhánh", "Tag", "Ghi chú", ...(canScan ? ["Dọn dẹp"] : [])],
           data.repositories.slice((page - 1) * 25, page * 25).map((item) =>
             [item.repository, display(item.git_kb), display(item.artifacts), display(item.runs), display(item.caches),
               display(item.cache_bytes), display(item.releases), display(item.branches), display(item.tags),
-              [item.archived ? "Đã lưu trữ" : "", item.message].filter(Boolean).join(" · ")])),
+              [item.archived ? "Đã lưu trữ" : "", item.message].filter(Boolean).join(" · "),
+              ...(canScan ? [button("Gợi ý xóa bớt", () => openRepository(item.repository, true))] : [])])),
         navigation(page, page < last ? page + 1 : null, draw));
     }
   }
@@ -1934,7 +1936,7 @@ function renderGithub(container) {
           await openOverviewSchedule();
           return "Đã tắt lịch tổng quan.";
         }) : null), result));
-    if (saved?.last_report) drawOverview(saved.last_report, result);
+    if (saved?.last_report) drawOverview(saved.last_report, result, saved.account);
   }
 
   async function archiveRepository(repo, management, page) {
@@ -1967,18 +1969,23 @@ function renderGithub(container) {
     }
   }
 
-  async function openRepository(name) {
+  async function openRepository(name, scanSuggestions = false) {
     repository = name;
     inventoryPage = 1;
+    const suggestions = cleanupSuggestions();
     inventoryView.replaceChildren(el("div", { class: "card" },
       el("h3", {}, name),
-      cleanupSuggestions(),
+      suggestions.section,
       groupPicker,
       el("div", { class: "row" }, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
       el("div", { class: "github-cleanup-preview" }),
       el("div", { class: "github-backup-result" }),
       el("div", { class: "github-inventory-result" })));
     cleanupPreviewControls();
+    if (scanSuggestions) {
+      suggestions.section.scrollIntoView({ block: "start" });
+      await suggestions.scan();
+    }
     return loadInventory(1);
   }
 
@@ -2163,10 +2170,11 @@ function renderGithub(container) {
 
   function cleanupSuggestions() {
     const results = el("div", {});
-    return el("section", { class: "github-cleanup-suggestions" },
+    const section = el("section", { class: "github-cleanup-suggestions" },
       el("div", { class: "row" }, el("button", { type: "button", class: "primary",
         onClick: () => run(scan) }, "Gợi ý xóa bớt")),
       results);
+    return { section, scan };
 
     async function scan() {
       const artifactDetails = el("details", {}, el("summary", {}, "Artifact · đang chờ quét"));
@@ -2194,8 +2202,13 @@ function renderGithub(container) {
         return;
       }
       releaseDetails.open = true;
-      await releases();
-      releaseDetails.open = false;
+      const releaseResult = await releases();
+      if (finish?.data?.review_count > 0) {
+        releaseDetails.open = false;
+        artifactDetails.open = true;
+      } else {
+        releaseDetails.open = Boolean(releaseResult?.data?.review_count);
+      }
     }
   }
 
