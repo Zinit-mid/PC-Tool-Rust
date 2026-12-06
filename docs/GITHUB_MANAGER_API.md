@@ -14,6 +14,9 @@
 | `github_preview_releases` | Đọc các trang bản phát hành và đối chiếu Latest trước/sau lượt quét. |
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
 | `github_backup_release` | Chọn thư mục bằng hộp thoại Windows, tải metadata và các asset theo ID, cuối cùng ghi manifest cục bộ. |
+| `github_prepare_cache_delete` | Chỉ đọc tài khoản, kho, Cache, Actions và Branches để lập kế hoạch một ID. |
+| `github_execute_cache_delete` | Tiêu thụ kế hoạch đã xác nhận, đọc lại toàn bộ điều kiện, `DELETE /repos/{owner}/{repo}/actions/caches/{cache_id}` và đọc lại để xác minh. |
+| `github_discard_cache_delete` | Bỏ kế hoạch và vô hiệu hóa lượt lập kế hoạch đang chạy. |
 | `github_preview_caches` | Đọc kho và toàn bộ trang cache, phân loại trong tác vụ đọc có thể dừng |
 
 Backend tạo URL từ endpoint cố định và hai thành phần tên kho đã kiểm tra, đọc số trang kế tiếp từ tiêu đề Link và dựng lại URL cho request tiếp theo. Mỗi lượt lấy tối đa 100 mục. Giới hạn API dựa trên header thật do GitHub trả về. Giá trị thiếu được biểu diễn bằng null. [Phân trang GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)
@@ -21,3 +24,5 @@ Backend tạo URL từ endpoint cố định và hai thành phần tên kho đã
 Rust gọi bản curl trong System32 với argv riêng và truyền header xác thực qua stdin. Tắt đọc cấu hình curl, sử dụng HTTPS và để curl trả về phản hồi chuyển hướng để báo lỗi. Lỗi gửi về giao diện dùng mã HTTP hay thông báo cố định. [Giới hạn GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 
 Sao lưu tệp dùng `GET /repos/{owner}/{repo}/releases/{id}/assets` để đọc danh sách, rồi `GET /repos/{owner}/{repo}/releases/assets/{asset_id}` với media type nhị phân. Nếu API trả HTTP 302, Rust kiểm tra hostname và mở một yêu cầu riêng tới kho tệp GitHub qua HTTPS. Chỉ yêu cầu tới GitHub API mang PAT. [REST release assets](https://docs.github.com/en/rest/releases/assets)
+
+Kế hoạch xóa Cache giữ ID kho, tài khoản, dấu vân tay token và dữ liệu cache trong bộ nhớ. Nhật ký dùng các ID của kế hoạch, tài khoản, kho và cache. Lỗi mạng khi gửi DELETE có thể để lại trạng thái chưa xác định, nên PC Tool yêu cầu quét lại và không tự thử DELETE lần nữa. [REST Actions cache](https://docs.github.com/en/rest/actions/cache)

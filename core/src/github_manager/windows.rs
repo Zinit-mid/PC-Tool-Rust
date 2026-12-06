@@ -1,3 +1,6 @@
+mod cache_delete;
+pub use cache_delete::{execute_cache_delete, prepare_cache_delete};
+
 mod backup;
 pub use backup::backup_release;
 
@@ -392,10 +395,12 @@ pub fn preview_caches(
     repository: &str,
     days: u16,
     keep: usize,
+    pinned: &str,
     progress: &mut dyn FnMut(&str),
     cancel: &crate::framework::CancelToken,
 ) -> Result<super::cache_preview::CachePreview, crate::framework::Error> {
     use super::cache_preview::{self, Cache};
+    let pinned = super::parse_pinned(pinned).map_err(crate::framework::Error::other)?;
     read_preview(
         account,
         repository,
@@ -419,6 +424,7 @@ pub fn preview_caches(
                 keep,
                 cutoff,
                 caches,
+                &pinned,
             ))
         },
     )
@@ -531,14 +537,14 @@ pub fn preview_releases(
     )
 }
 
-fn scan_array<T: serde::de::DeserializeOwned>(
+fn scan_array<T: serde::de::DeserializeOwned, K: Eq + std::hash::Hash>(
     path: &str,
     suffix: &str,
     label: &str,
     token: &str,
     progress: &mut dyn FnMut(&str),
     cancel: &crate::framework::CancelToken,
-    id: impl Fn(&T) -> u64,
+    id: impl Fn(&T) -> K,
 ) -> Result<Vec<T>, String> {
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -758,6 +764,10 @@ fn inventory_next(link: Option<&str>, path: &str, endpoint: &str, page: u32) -> 
 }
 
 fn get(url: &str, token: &str) -> Result<Response, String> {
+    parse_http(request("GET", url, token)?)
+}
+
+fn request(method: &str, url: &str, token: &str) -> Result<Vec<u8>, String> {
     if !valid_token(token) {
         return Err("Token GitHub không đúng định dạng.".into());
     }
@@ -782,6 +792,8 @@ fn get(url: &str, token: &str) -> Result<Response, String> {
             "25",
             "--max-filesize",
             "4194304",
+            "--request",
+            method,
             "--header",
             "Accept: application/vnd.github+json",
             "--header",
@@ -807,5 +819,5 @@ fn get(url: &str, token: &str) -> Result<Response, String> {
     if !written || !output.status.success() {
         return Err("Không đọc được GitHub. Kiểm tra mạng hoặc thử lại sau.".into());
     }
-    parse_http(output.stdout)
+    Ok(output.stdout)
 }

@@ -10,6 +10,8 @@ Nút **Packages** đọc package và phiên bản theo tài khoản cá nhân ho
 
 **Xem trước cache** đọc các trang cache của kho, rồi đánh dấu những mục lâu chưa truy cập và cần xem xét thêm. Mặc định là 30 ngày và giữ tối thiểu 5 cache mới nhất. Báo cáo giữ cache của nhánh mặc định, cache thiếu dữ liệu và cache trong kho đã lưu trữ. Nút **Dừng** dừng trước yêu cầu đọc tiếp theo.
 
+Từ kết quả **Xem trước cache**, bấm **Kiểm tra để xóa** trên một cache cần xem xét. PC Tool chỉ lập kế hoạch nếu cache không ghim, đã quá ngưỡng tuổi, nằm ngoài số cache cần giữ và thuộc nhánh đã biến mất. Lượt chạy chưa hoàn tất có thể khiến thao tác bị chặn. Kiểm tra tên kho và ID trong hộp thoại, rồi gõ chính xác giá trị được yêu cầu. Kế hoạch dùng một lần trong 5 phút và được kiểm tra lại trước khi gửi lệnh xóa. Chế độ an toàn chặn lệnh xóa. PAT fine-grained cần quyền Actions ở mức ghi cho thao tác này. Cache đã xóa không khôi phục được.
+
 **Xem trước lượt chạy Actions** mặc định xem các lượt thất bại hoặc đã hủy lâu hơn 7 ngày. Bảng nêu lý do giữ và giữ tối thiểu 10 lượt thành công mới nhất mỗi workflow theo mặc định.
 
 **Xem trước artifacts** liên kết artifact với lượt chạy, rồi nhóm theo workflow và tên artifact. Mặc định giữ 2 mục mới nhất trong mỗi nhóm và xem xét các mục cũ hơn 30 ngày. Cả hai báo cáo đều giữ dữ liệu đang chạy, thuộc nhánh mặc định hoặc có dấu hiệu chưa loại trừ việc sử dụng cho phát hành. Có thể nhập ID ghim cho từng lần xem trước. Kết quả chỉ phục vụ xem xét trước khi chọn thao tác dọn dẹp.

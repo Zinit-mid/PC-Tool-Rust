@@ -3,12 +3,12 @@
 use crate::hardware::parse_iso8601;
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub(super) struct Cache {
     pub id: u64,
     pub key: String,
     #[serde(rename = "ref")]
-    reference: Option<String>,
+    pub(super) reference: Option<String>,
     pub size_in_bytes: Option<u64>,
     created_at: Option<String>,
     last_accessed_at: Option<String>,
@@ -40,6 +40,7 @@ pub(super) fn preview(
     keep: usize,
     cutoff: i64,
     caches: Vec<Cache>,
+    pinned: &std::collections::HashSet<u64>,
 ) -> CachePreview {
     let mut dated: Vec<_> = caches
         .into_iter()
@@ -57,7 +58,9 @@ pub(super) fn preview(
 
     for (index, (created, cache)) in dated.into_iter().enumerate() {
         let last_used = cache.last_accessed_at.as_deref().and_then(parse_iso8601);
-        let (review, reason) = if archived {
+        let (review, reason) = if pinned.contains(&cache.id) {
+            (false, "Giữ theo ID được ghim")
+        } else if archived {
             (false, "Giữ vì kho mã đã lưu trữ")
         } else if default_branch.is_empty()
             || cache.reference.as_deref() == Some(default_ref.as_str())
@@ -139,6 +142,7 @@ mod tests {
                 cache(2, Some("refs/heads/dev"), old, recent, None),
                 cache(1, Some("refs/heads/dev"), old, old, Some(5)),
             ],
+            &std::collections::HashSet::new(),
         );
         assert_eq!(report.review_count, 1);
         assert_eq!(report.review_bytes, Some(5));
@@ -162,6 +166,7 @@ mod tests {
                 last_accessed_at: Some("2024-01-01T00:00:00Z".into()),
                 size_in_bytes: None,
             }],
+            &std::collections::HashSet::new(),
         );
         assert_eq!(report.review_count, 0);
         assert!(!report.entries[0].review);

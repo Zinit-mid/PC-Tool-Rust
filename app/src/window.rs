@@ -44,7 +44,8 @@ fn github_accounts() -> Result<Vec<Account>, String> {
 }
 
 #[tauri::command]
-async fn github_connect(token: String) -> Result<Account, String> {
+async fn github_connect(state: State<'_, AppState>, token: String) -> Result<Account, String> {
+    state.github_cache.discard();
     tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
         .await
         .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
@@ -63,7 +64,8 @@ fn github_token_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn github_disconnect(account: u64) -> Result<(), String> {
+fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), String> {
+    state.github_cache.discard();
     github_manager::disconnect(account)
 }
 
@@ -117,14 +119,22 @@ fn github_preview_caches(
     repository: String,
     days: u16,
     keep: usize,
+    pinned: String,
 ) -> Result<u64, String> {
     state.jobs.start_timed(
         sink(&app),
         crate::bridge::JobKind::ReadOnly,
         "Xem trước cache GitHub",
         move |progress, cancel| {
-            let report =
-                github_manager::preview_caches(account, &repository, days, keep, progress, cancel);
+            let report = github_manager::preview_caches(
+                account,
+                &repository,
+                days,
+                keep,
+                &pinned,
+                progress,
+                cancel,
+            );
             crate::bridge::findings::read_output(report, "Đã tạo báo cáo cache.")
         },
     )
@@ -231,6 +241,74 @@ async fn github_backup_release(
             },
         )
         .map(Some)
+}
+
+#[tauri::command]
+fn github_discard_cache_delete(state: State<'_, AppState>) {
+    state.github_cache.discard();
+}
+
+#[tauri::command]
+fn github_prepare_cache_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    cache_id: String,
+    options: github_manager::CacheDeleteOptions,
+) -> Result<u64, String> {
+    let id: u64 = cache_id
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID cache không hợp lệ.")?;
+    let plans = Arc::clone(&state.github_cache);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra cache trước khi xóa",
+        move |progress, cancel| {
+            let report = github_manager::prepare_cache_delete(
+                &plans,
+                account,
+                &repository,
+                id,
+                options,
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(report, "Đã tạo kế hoạch xóa một cache.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_execute_cache_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<u64, String> {
+    let plans = Arc::clone(&state.github_cache);
+    let settings = Arc::clone(&state.settings);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ChangesPc,
+        "Xóa cache GitHub đã xác nhận",
+        move |progress, cancel| {
+            let result = github_manager::execute_cache_delete(
+                &plans,
+                account,
+                &plan_id,
+                &confirmation,
+                || !settings.safe_mode(),
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(result, "Đã xác minh cache được xóa.")
+        },
+    )
 }
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -1604,6 +1682,9 @@ pub fn run() {
             github_inventory,
             github_packages,
             github_preview_caches,
+            github_discard_cache_delete,
+            github_prepare_cache_delete,
+            github_execute_cache_delete,
             github_preview_actions,
             github_preview_releases,
             github_preview_packages,

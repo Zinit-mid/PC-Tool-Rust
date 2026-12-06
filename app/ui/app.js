@@ -1890,37 +1890,69 @@ function renderGithub(container) {
       event.preventDefault();
       run(async () => {
         report.replaceChildren();
-        const policy = { days: days.valueAsNumber, keep: keep.valueAsNumber };
+        const policy = { days: days.valueAsNumber, keep: keep.valueAsNumber, pinned: pinned.value };
         const args = { account: account(), repository };
         const command = scanningCache ? "github_preview_caches" : "github_preview_actions";
         const input = scanningCache
           ? { ...args, ...policy }
-          : { ...args, options: { ...policy, kind: group, pinned: pinned.value } };
+          : { ...args, options: { ...policy, kind: group } };
         const done = await runRead(command, input, report, "Xem trước " + label);
-        if (done?.data) draw(done.data, 1);
+        if (done?.data) draw(done.data, 1, policy);
       });
     } }, el("label", {}, scanningCache ? "Số ngày kể từ lần truy cập cuối " : "Số ngày kể từ ngày tạo ", days),
     el("label", {}, scanningCache ? "Giữ cache mới nhất " :
       scanningRuns ? "Giữ lượt thành công mỗi workflow " : "Giữ mỗi workflow và tên artifact ", keep),
-    scanningCache ? null : el("label", {}, "ID ghim cho lần xem trước này ", pinned),
+    el("label", {}, "ID ghim cho lần xem trước này ", pinned),
     el("button", { type: "submit" }, "Xem trước " + label));
     box.append(form, report);
 
-    function draw(data, page) {
+    function draw(data, page, policy) {
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
       const visible = data.entries.slice((page - 1) * 50, page * 50);
       const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
       const summary = number.format(data.review_count) + " mục cần xem xét trong " + data.repository + "." +
         (scanningRuns ? "" : " Dung lượng các mục này: " + bytes(data.review_bytes) + ".");
       const headings = scanningCache
-        ? ["Khóa cache", "ID", "Nhánh", "Truy cập gần nhất", "Kết quả xem trước"]
+        ? ["Khóa cache", "ID", "Nhánh", "Truy cập gần nhất", "Kết quả xem trước", "Dọn dẹp"]
         : ["Tên", "ID", "Ngày tạo", ...(scanningRuns ? [] : ["Dung lượng"]), "Kết quả xem trước"];
       report.replaceChildren(
         el("p", { class: "hint" }, summary),
         table(headings, visible.map((entry) => scanningCache
-          ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason]
+          ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason,
+            entry.review ? button("Kiểm tra để xóa", () => confirmCache(entry.id, policy)) : null]
           : [entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason])),
-        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next)));
+        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, policy)));
+    }
+
+    async function confirmCache(cacheId, options) {
+      const task = el("div", {});
+      report.prepend(task);
+      const accountId = account();
+      const prepared = await runRead("github_prepare_cache_delete", {
+        account: accountId, repository, cacheId, options,
+      }, task, "Kiểm tra cache trước khi xóa");
+      if (!prepared?.data) return;
+      const plan = prepared.data;
+      const confirmation = el("input", { type: "text", autocomplete: "off", "aria-label": "Nội dung xác nhận xóa cache" });
+      const agreed = await showModal("Xóa một cache GitHub", [
+        el("p", {}, plan.repository + " · ID " + plan.id + " · " + plan.reference),
+        el("p", {}, "Khóa cache: " + plan.key),
+        el("p", {}, "Dung lượng: " + (plan.bytes == null ? "Chưa xác định" : number.format(plan.bytes) + " byte")),
+        el("p", {}, "Cache đã xóa không thể phục hồi. Bản build sau có thể chậm hơn."),
+        el("label", {}, "Gõ chính xác " + plan.confirmation + " để xác nhận ", confirmation),
+      ], "Xác nhận xóa");
+      if (!agreed || confirmation.value !== plan.confirmation) {
+        await invoke("github_discard_cache_delete");
+        task.replaceChildren(el("p", { class: "hint" }, agreed ? "Nội dung xác nhận không khớp." : "Đã bỏ kế hoạch xóa."));
+        return;
+      }
+      task.replaceChildren();
+      const result = await runRead("github_execute_cache_delete",
+        { account: accountId, planId: plan.plan, confirmation: confirmation.value }, task, "Xóa cache GitHub");
+      if (result?.data) {
+        report.replaceChildren(task);
+        return loadInventory(1);
+      }
     }
   }
 
@@ -2039,7 +2071,10 @@ function renderGithub(container) {
     inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
     run(() => loadInventory(1));
   });
-  accounts.addEventListener("change", resetViews);
+  accounts.addEventListener("change", () => {
+    resetViews();
+    invoke("github_discard_cache_delete").catch(() => {});
+  });
   const form = el("form", { class: "row", onSubmit: (event) => {
     event.preventDefault();
     run(async () => {

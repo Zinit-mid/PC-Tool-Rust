@@ -55,6 +55,8 @@ pub struct AppState {
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
     /// File đang mở ở thẻ Xem file.
     pub viewer: Arc<viewer::ViewerState>,
+    #[cfg(windows)]
+    pub github_cache: Arc<pctool_core::github_manager::CacheDeleteState>,
 }
 
 impl AppState {
@@ -71,6 +73,8 @@ impl AppState {
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
             viewer: Arc::new(viewer::ViewerState::new()),
+            #[cfg(windows)]
+            github_cache: Arc::new(pctool_core::github_manager::CacheDeleteState::default()),
         }
     }
 }

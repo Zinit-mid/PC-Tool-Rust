@@ -31,6 +31,11 @@ mod release_backup;
 #[cfg(windows)]
 pub use release_backup::ReleaseBackup;
 
+#[cfg(any(windows, test))]
+mod cache_delete;
+#[cfg(windows)]
+pub use cache_delete::{CacheDeleteOptions, CacheDeleteState, CacheDeletion, CachePlanView};
+
 #[cfg(windows)]
 mod windows;
 
@@ -40,6 +45,9 @@ pub use windows::{
     list_packages, list_repositories, preview_actions, preview_caches, preview_packages,
     preview_releases,
 };
+
+#[cfg(windows)]
+pub use windows::{execute_cache_delete, prepare_cache_delete};
 
 #[cfg(any(windows, test))]
 fn parse_pinned(text: &str) -> Result<std::collections::HashSet<u64>, &'static str> {
