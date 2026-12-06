@@ -501,6 +501,54 @@ pub(super) fn with_verified_release(
     action()
 }
 
+pub(super) fn with_ref_backup(
+    directory: &str,
+    record: &impl serde::Serialize,
+    cancel: &CancelToken,
+    action: impl FnOnce() -> Result<(), Error>,
+) -> Result<String, Error> {
+    let directory = crate::cleanup::folder_guard::check(directory).map_err(Error::other)?;
+    let root = Path::new(&directory);
+    let _locks = lock_local_folder(root)?;
+    check_free_space(&directory, 4096)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Error::other("Giờ hệ thống không hợp lệ."))?
+        .as_nanos();
+    cancel.check()?;
+    let path = root.join(format!("pctool-ref-{stamp}"));
+    fs::create_dir(&path).map_err(local_error)?;
+    let mut backup = PendingBackup {
+        path,
+        created: Vec::new(),
+        committed: false,
+    };
+    let _lock = lock_directory(&backup.path)?;
+    let contents = serde_json::to_vec_pretty(record)
+        .map_err(|_| Error::other("Không tạo được dữ liệu ref."))?;
+    let file_path = backup.path.join("ref.json");
+    let mut output = backup.create("ref.json")?;
+    output.write_all(&contents).map_err(local_error)?;
+    output.sync_all().map_err(local_error)?;
+    drop(output);
+    let mut file = open_local_file(&file_path).map_err(local_error)?;
+    let mut readback = Vec::new();
+    (&mut file)
+        .take(contents.len() as u64 + 1)
+        .read_to_end(&mut readback)
+        .map_err(local_error)?;
+    if readback != contents {
+        return Err(Error::other("Bản sao ref không khớp dữ liệu đã xác minh."));
+    }
+    backup.committed = true;
+    let path = file_path.to_string_lossy().into_owned();
+    action().map_err(|error| match error {
+        Error::Cancelled => Error::Cancelled,
+        _ => Error::other(format!("{error}. Bản sao ref ở {path}")),
+    })?;
+    Ok(path)
+}
+
 fn recover_files(
     backup: &OpenBackup,
     destination_root: &Path,

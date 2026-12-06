@@ -38,6 +38,20 @@ pub use cache_delete::{CacheDeleteOptions, CacheDeleteState, CacheDeletion, Cach
 
 pub mod audit;
 
+#[cfg(any(windows, test))]
+mod ref_review;
+#[cfg(windows)]
+pub use ref_review::{RefReview, RefReviewKind};
+#[cfg(windows)]
+pub use windows::review_ref;
+
+#[cfg(any(windows, test))]
+mod repo_archive;
+#[cfg(windows)]
+pub use repo_archive::{RepositoryArchiveResult, RepositoryArchiveState, RepositoryArchiveView};
+#[cfg(windows)]
+pub use windows::{apply_repo_archive, prepare_repo_archive};
+
 #[cfg(windows)]
 mod windows;
 
@@ -65,6 +79,11 @@ pub use windows::{
 pub use windows::{
     ReleaseDeleteState, ReleaseDeletion, ReleasePlanView, execute_release_delete,
     prepare_release_delete,
+};
+
+#[cfg(windows)]
+pub use windows::{
+    BranchDeleteState, BranchDeletion, BranchPlanView, execute_branch_delete, prepare_branch_delete,
 };
 
 #[cfg(any(windows, test))]

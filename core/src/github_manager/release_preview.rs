@@ -18,7 +18,7 @@ pub struct ReleasePreviewOptions {
 #[derive(Deserialize)]
 pub(super) struct Release {
     pub id: u64,
-    tag_name: String,
+    pub(super) tag_name: String,
     name: Option<String>,
     draft: bool,
     prerelease: bool,

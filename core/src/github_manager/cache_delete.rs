@@ -28,11 +28,11 @@ pub struct CacheProof {
 
 pub(super) type CachePlan = DeletePlan<CacheProof>;
 
-pub(super) struct DeletePlan<P> {
+pub(super) struct DeletePlan<P, O = CacheDeleteOptions> {
     id: u64,
     account: u64,
     expires: Instant,
-    pub options: CacheDeleteOptions,
+    pub options: O,
     pub proof: P,
 }
 
@@ -49,11 +49,11 @@ pub struct CachePlanView {
 
 pub type CacheDeleteState = DeleteState<CacheProof>;
 
-pub struct DeleteState<P> {
-    store: Mutex<(u64, Option<DeletePlan<P>>)>,
+pub struct DeleteState<P, O = CacheDeleteOptions> {
+    store: Mutex<(u64, Option<DeletePlan<P, O>>)>,
 }
 
-impl<P> Default for DeleteState<P> {
+impl<P, O> Default for DeleteState<P, O> {
     fn default() -> Self {
         Self {
             store: Mutex::new((0, None)),
@@ -71,7 +71,7 @@ impl DeleteProof for CacheProof {
     }
 }
 
-impl<P: DeleteProof> DeleteState<P> {
+impl<P: DeleteProof, O> DeleteState<P, O> {
     pub fn discard(&self) {
         let _ = self.begin();
     }
@@ -80,7 +80,7 @@ impl<P: DeleteProof> DeleteState<P> {
         let mut store = self
             .store
             .lock()
-            .map_err(|_| Error::other("Không đọc được kế hoạch xóa."))?;
+            .map_err(|_| Error::other("Không đọc được kế hoạch thao tác."))?;
         store.1 = None;
         store.0 = store
             .0
@@ -93,15 +93,15 @@ impl<P: DeleteProof> DeleteState<P> {
         &self,
         generation: u64,
         account: u64,
-        options: CacheDeleteOptions,
+        options: O,
         proof: P,
         now: Instant,
-        view: impl FnOnce(&DeletePlan<P>) -> V,
+        view: impl FnOnce(&DeletePlan<P, O>) -> V,
     ) -> Result<V, Error> {
         let mut store = self
             .store
             .lock()
-            .map_err(|_| Error::other("Không đọc được kế hoạch xóa."))?;
+            .map_err(|_| Error::other("Không đọc được kế hoạch thao tác."))?;
         if store.0 != generation || store.1.is_some() {
             return Err(Error::other("Đã đổi ngữ cảnh xem trước. Hãy quét lại."));
         }
@@ -117,7 +117,7 @@ impl<P: DeleteProof> DeleteState<P> {
         Ok(output)
     }
 
-    pub(super) fn is_current(&self, plan: &DeletePlan<P>) -> bool {
+    pub(super) fn is_current(&self, plan: &DeletePlan<P, O>) -> bool {
         self.store.lock().is_ok_and(|store| store.0 == plan.id)
     }
 
@@ -127,11 +127,11 @@ impl<P: DeleteProof> DeleteState<P> {
         account: u64,
         confirmation: &str,
         now: Instant,
-    ) -> Result<DeletePlan<P>, Error> {
+    ) -> Result<DeletePlan<P, O>, Error> {
         let mut store = self
             .store
             .lock()
-            .map_err(|_| Error::other("Không đọc được kế hoạch xóa."))?;
+            .map_err(|_| Error::other("Không đọc được kế hoạch thao tác."))?;
         let id = id.parse::<u64>().ok();
         let plan = store
             .1
@@ -171,7 +171,7 @@ impl DeleteState<CacheProof> {
     }
 }
 
-impl<P: DeleteProof> DeletePlan<P> {
+impl<P: DeleteProof, O> DeletePlan<P, O> {
     pub(super) fn confirmation(&self) -> String {
         self.proof.confirmation()
     }

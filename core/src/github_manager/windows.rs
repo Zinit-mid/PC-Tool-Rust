@@ -1,3 +1,14 @@
+mod branch_delete;
+pub use branch_delete::{
+    BranchDeleteState, BranchDeletion, BranchPlanView, execute_branch_delete, prepare_branch_delete,
+};
+
+mod repo_archive;
+pub use repo_archive::{apply_repo_archive, prepare_repo_archive};
+
+mod ref_review;
+pub use ref_review::review_ref;
+
 mod release_delete;
 pub use release_delete::{
     ReleaseDeleteState, ReleaseDeletion, ReleasePlanView, execute_release_delete,
@@ -795,6 +806,15 @@ fn http_status(bytes: &[u8]) -> Option<u16> {
 }
 
 fn request(method: &str, url: &str, token: &str) -> Result<Vec<u8>, String> {
+    request_with_json(method, url, token, None)
+}
+
+fn request_with_json(
+    method: &str,
+    url: &str,
+    token: &str,
+    json: Option<&str>,
+) -> Result<Vec<u8>, String> {
     if !valid_token(token) {
         return Err("Token GitHub không đúng định dạng.".into());
     }
@@ -802,7 +822,8 @@ fn request(method: &str, url: &str, token: &str) -> Result<Vec<u8>, String> {
         .try_lock()
         .map_err(|_| "Đang có yêu cầu GitHub khác. Hãy đợi yêu cầu đó hoàn tất.")?;
     // URL do module tạo. Token đi qua stdin, curl không đọc .curlrc hay theo chuyển hướng.
-    let mut child = Command::new(system_curl()?)
+    let mut command = Command::new(system_curl()?);
+    command
         .creation_flags(0x08000000)
         .env_remove("SSLKEYLOGFILE")
         .args([
@@ -831,7 +852,16 @@ fn request(method: &str, url: &str, token: &str) -> Result<Vec<u8>, String> {
             "-",
             "--url",
             url,
-        ])
+        ]);
+    if let Some(json) = json {
+        command.args([
+            "--header",
+            "Content-Type: application/json",
+            "--data-binary",
+            json,
+        ]);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

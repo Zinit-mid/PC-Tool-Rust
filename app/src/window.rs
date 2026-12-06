@@ -45,10 +45,7 @@ fn github_accounts() -> Result<Vec<Account>, String> {
 
 #[tauri::command]
 async fn github_connect(state: State<'_, AppState>, token: String) -> Result<Account, String> {
-    state.github_cache.discard();
-    state.github_artifact.discard();
-    state.github_workflow.discard();
-    state.github_release.discard();
+    discard_github_plans(&state);
     tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
         .await
         .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
@@ -68,10 +65,7 @@ fn github_token_settings() -> Result<(), String> {
 
 #[tauri::command]
 fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), String> {
-    state.github_cache.discard();
-    state.github_artifact.discard();
-    state.github_workflow.discard();
-    state.github_release.discard();
+    discard_github_plans(&state);
     github_manager::disconnect(account)
 }
 
@@ -296,10 +290,7 @@ async fn github_backup_artifact(
 
 #[tauri::command]
 fn github_discard_cache_delete(state: State<'_, AppState>) {
-    state.github_cache.discard();
-    state.github_artifact.discard();
-    state.github_workflow.discard();
-    state.github_release.discard();
+    discard_github_plans(&state);
 }
 
 #[tauri::command]
@@ -489,10 +480,7 @@ fn github_prepare_actions_delete(
         .ok()
         .filter(|id| *id > 0)
         .ok_or("ID Actions không hợp lệ.")?;
-    state.github_cache.discard();
-    state.github_artifact.discard();
-    state.github_workflow.discard();
-    state.github_release.discard();
+    discard_github_plans(&state);
     let artifacts = Arc::clone(&state.github_artifact);
     let workflows = Arc::clone(&state.github_workflow);
     state.jobs.start_timed(
@@ -546,6 +534,7 @@ async fn github_execute_actions_delete(
         state.github_artifact.discard();
         state.github_workflow.discard();
         state.github_release.discard();
+        state.github_repo_archive.discard();
         return Ok(None);
     };
     let artifacts = Arc::clone(&state.github_artifact);
@@ -649,6 +638,7 @@ async fn github_execute_release_delete(
         .blocking_pick_folder();
     let Some(directory) = path_text(picked)? else {
         state.github_release.discard();
+        state.github_repo_archive.discard();
         return Ok(None);
     };
     let plans = Arc::clone(&state.github_release);
@@ -672,6 +662,170 @@ async fn github_execute_release_delete(
                 crate::bridge::findings::read_output(
                     result,
                     "Đã lưu bản sao và xác minh dữ liệu Release được xóa.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_review_ref(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    kind: github_manager::RefReviewKind,
+    name: String,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra nhánh hoặc tag GitHub",
+        move |progress, cancel| {
+            let result =
+                github_manager::review_ref(account, &repository, kind, &name, progress, cancel);
+            crate::bridge::findings::read_output(result, "Đã đọc bằng chứng của ref.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_prepare_repo_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    archived: bool,
+) -> Result<u64, String> {
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    state.github_release.discard();
+    let plans = Arc::clone(&state.github_repo_archive);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xác minh quyền quản trị kho",
+        move |_, cancel| {
+            let result = github_manager::prepare_repo_archive(
+                &plans,
+                account,
+                &repository,
+                archived,
+                cancel,
+            );
+            crate::bridge::findings::read_output(
+                result,
+                "Đã xác minh kho và tạo kế hoạch đổi trạng thái.",
+            )
+        },
+    )
+}
+
+#[tauri::command]
+fn github_apply_repo_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<u64, String> {
+    let plans = Arc::clone(&state.github_repo_archive);
+    let settings = Arc::clone(&state.settings);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ChangesPc,
+        "Đổi trạng thái lưu trữ của kho",
+        move |progress, cancel| {
+            progress("Đang kiểm tra lại quyền và trạng thái của kho…");
+            let result = github_manager::apply_repo_archive(
+                &plans,
+                account,
+                &plan_id,
+                &confirmation,
+                || !settings.safe_mode(),
+                cancel,
+            );
+            crate::bridge::findings::read_output(
+                result,
+                "Đã xác minh trạng thái lưu trữ mới của kho.",
+            )
+        },
+    )
+}
+
+fn discard_github_plans(state: &AppState) {
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    state.github_release.discard();
+    state.github_repo_archive.discard();
+    state.github_branch.discard();
+}
+
+#[tauri::command]
+fn github_prepare_branch_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    name: String,
+) -> Result<u64, String> {
+    discard_github_plans(&state);
+    let plans = Arc::clone(&state.github_branch);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xác minh nhánh đã merge",
+        move |_, cancel| {
+            let result =
+                github_manager::prepare_branch_delete(&plans, account, &repository, &name, cancel);
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa một nhánh.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_execute_branch_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu ref của nhánh")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        state.github_branch.discard();
+        return Ok(None);
+    };
+    let plans = Arc::clone(&state.github_branch);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu ref và xóa nhánh",
+            move |progress, cancel| {
+                progress("Đang sao lưu SHA và kiểm tra lại nhánh trước khi xóa…");
+                let result = github_manager::execute_branch_delete(
+                    &plans,
+                    account,
+                    (&plan_id, &confirmation),
+                    &directory,
+                    || !settings.safe_mode(),
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã lưu ref và xác minh nhánh được xóa.",
                 )
             },
         )
@@ -2056,6 +2210,11 @@ pub fn run() {
             github_execute_cache_delete,
             github_preview_actions,
             github_preview_releases,
+            github_review_ref,
+            github_prepare_branch_delete,
+            github_execute_branch_delete,
+            github_prepare_repo_archive,
+            github_apply_repo_archive,
             github_prepare_release_delete,
             github_execute_release_delete,
             github_preview_packages,

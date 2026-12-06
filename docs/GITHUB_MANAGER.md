@@ -36,6 +36,14 @@ Bấm **Kiểm tra bản sao GitHub** và mở `manifest.json` để xem tệp n
 
 Có thể dùng các tệp đã phục hồi để tải lại lên Release khi có quyền. Mã nguồn Git, tag trong kho và lịch sử lượt tải nằm ngoài phạm vi bản sao này. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).
 
+## Kiểm tra nhánh và tag
+
+Trong **Nhánh**, bấm **Kiểm tra** để xem trạng thái bảo vệ, ruleset, PR mở, deployment và bằng chứng commit đầu nhánh đã nằm trong lịch sử nhánh mặc định. Squash và rebase cần bằng chứng khác nếu phép so sánh commit không xác nhận quan hệ tổ tiên. Trong **Tag**, báo cáo kiểm tra liên kết Release và deployment, rồi yêu cầu kiểm tra thêm updater hoặc tham chiếu ngoài kho khi cần. Các báo cáo kiểm tra chỉ đọc. Khi đã xác minh commit nhánh nằm trong lịch sử nhánh mặc định, nút **Sao lưu ref và kiểm tra để xóa** tạo kế hoạch một lần. PC Tool sao lưu ref và SHA, đọc lại tình trạng bảo vệ và SHA rồi mới xóa. Tag tiếp tục ở chế độ chỉ đọc.
+
+## Lưu trữ kho
+
+Trong danh sách kho, cột **Quản trị** có nút **Lưu trữ** hoặc **Bỏ lưu trữ**. PC Tool xác minh tài khoản có quyền quản trị, yêu cầu gõ đúng tên kho và thao tác, rồi kiểm tra lại ID và trạng thái trước khi đổi. Chế độ an toàn chặn thay đổi. Kho PC Tool được bảo vệ để giữ cập nhật và quay lui. Với fine-grained PAT, GitHub yêu cầu quyền Administration ở mức ghi.
+
 ## Nhật ký GitHub
 
 Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact, xóa Artifact, xóa lượt chạy Actions, xóa Release, xóa tệp Release và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Thao tác xóa ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.

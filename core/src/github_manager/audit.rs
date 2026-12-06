@@ -17,6 +17,9 @@ pub enum AuditAction {
     ReleaseBackup,
     ReleaseDelete,
     ReleaseAssetDelete,
+    RepoArchive,
+    RepoUnarchive,
+    BranchDelete,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -240,6 +243,9 @@ pub fn render(entries: &[AuditRecord], format: AuditFormat) -> Result<String, se
             AuditAction::ReleaseBackup => "Sao lưu Release",
             AuditAction::ReleaseDelete => "Xóa Release",
             AuditAction::ReleaseAssetDelete => "Xóa tệp Release",
+            AuditAction::RepoArchive => "Lưu trữ kho",
+            AuditAction::RepoUnarchive => "Bỏ lưu trữ kho",
+            AuditAction::BranchDelete => "Xóa nhánh",
         };
         let plan = item.plan.map(|id| id.to_string()).unwrap_or_default();
         let result = match item.result {

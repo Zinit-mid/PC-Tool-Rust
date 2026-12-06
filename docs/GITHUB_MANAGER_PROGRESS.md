@@ -29,6 +29,12 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 
 - Bước 1 có xóa Release không có tệp đính kèm hoặc xóa một tệp log/văn bản phụ trợ, bắt buộc sao lưu, giữ tag Git và bảo vệ Latest, updater và kho PC Tool.
 
+- Bước 2 đã bắt đầu với kiểm tra nhánh và tag chỉ đọc. Đọc ruleset, PR mở, deployment, quan hệ commit với nhánh mặc định và liên kết tag/Release.
+
+- Bước 2 đã có lưu trữ/bỏ lưu trữ kho, xác minh quyền quản trị, xác nhận một lần, kiểm tra lại ID kho và ghi nhật ký.
+
+- Bước 2 có xóa một nhánh đã chứng minh merge, lưu ref và SHA cục bộ và xác minh lại PR, deployment, ruleset, SHA trước khi xóa. Tag vẫn chỉ đọc.
+
 ## Kiểm chứng
 
 - Linux: kiểm tra cú pháp JavaScript và định dạng các tệp Rust đã sửa. `cargo fmt --all --check` báo định dạng có sẵn trong `core/src/system/process.rs`. Clippy có một cảnh báo có sẵn trong `core/src/perf/machine.rs`. Chạy kiểm thử workspace với quyền mở socket loopback cho test AI hiện có.
@@ -38,5 +44,5 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 ## Còn lại
 
 - Tổng quan nhiều kho và phân loại theo danh mục, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
-- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, mở rộng phạm vi xóa Release và xác minh phụ thuộc trước khi xóa phiên bản Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, quản trị kho và phục hồi qua API GitHub.
+- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, mở rộng phạm vi xóa Release và xác minh phụ thuộc trước khi xóa phiên bản Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, sao lưu Git mirror và quản trị ref/kho còn lại và phục hồi qua API GitHub.
 - Mock HTTP nhiều tình huống, kiểm thử an toàn với repo thử nghiệm được cấp quyền và kiểm thử đóng gói/updater Windows. CI hiện có tạo EXE, manifest SHA-256 và phát hành theo số lượt chạy khi `main` đạt CI.

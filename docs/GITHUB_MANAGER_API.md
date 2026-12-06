@@ -13,6 +13,11 @@
 | `github_preview_actions` | Đọc kho, lượt chạy và khi cần Artifacts. Báo cáo chính sách giữ theo workflow, tuổi và ID ghim. |
 | `github_prepare_release_delete` | Kiểm tra Release ngoài diện bảo vệ và lập kế hoạch cho một bản hoặc một tệp phụ trợ. |
 | `github_execute_release_delete` | Sao lưu, xác minh bằng chứng, gửi DELETE đúng loại đối tượng và đọc lại. Khi xóa Release, xác minh tag Git vẫn trỏ đến cùng đối tượng. |
+| `github_prepare_repo_archive` | Đọc tài khoản, ID, trạng thái và quyền quản trị của kho để lập kế hoạch dùng một lần. |
+| `github_apply_repo_archive` | Kiểm tra lại rồi `PATCH /repos/{owner}/{repo}` với trường `archived` duy nhất. Đọc lại để đối chiếu. |
+| `github_prepare_branch_delete` | Lập kế hoạch một nhánh khi kiểm tra thấy commit đã merge và không có bảo vệ. |
+| `github_execute_branch_delete` | Lưu tên ref và SHA cục bộ, kiểm tra lại, `DELETE /repos/{owner}/{repo}/git/refs/heads/{branch}` rồi đọc lại ref. |
+| `github_review_ref` | Đọc ref, ruleset, PR mở, deployment, quan hệ commit hoặc Release theo loại đã chọn. |
 | `github_preview_releases` | Đọc các trang bản phát hành và đối chiếu Latest trước/sau lượt quét. |
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
 | `github_verify_release_backup` | Mở manifest bằng hộp thoại Windows, đọc và đối chiếu kích thước/SHA-256 của từng tệp cục bộ. |

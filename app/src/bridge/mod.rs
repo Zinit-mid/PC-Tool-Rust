@@ -63,6 +63,10 @@ pub struct AppState {
     pub github_workflow: Arc<pctool_core::github_manager::WorkflowDeleteState>,
     #[cfg(windows)]
     pub github_release: Arc<pctool_core::github_manager::ReleaseDeleteState>,
+    #[cfg(windows)]
+    pub github_repo_archive: Arc<pctool_core::github_manager::RepositoryArchiveState>,
+    #[cfg(windows)]
+    pub github_branch: Arc<pctool_core::github_manager::BranchDeleteState>,
 }
 
 impl AppState {
@@ -87,6 +91,12 @@ impl AppState {
             github_workflow: Arc::new(pctool_core::github_manager::WorkflowDeleteState::default()),
             #[cfg(windows)]
             github_release: Arc::new(pctool_core::github_manager::ReleaseDeleteState::default()),
+            #[cfg(windows)]
+            github_repo_archive: Arc::new(
+                pctool_core::github_manager::RepositoryArchiveState::default(),
+            ),
+            #[cfg(windows)]
+            github_branch: Arc::new(pctool_core::github_manager::BranchDeleteState::default()),
         }
     }
 }
