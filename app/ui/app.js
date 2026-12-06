@@ -2198,17 +2198,15 @@ function renderGithub(container) {
       const finish = await artifacts();
       artifactDetails.open = false;
       if (finish?.outcome === "cancelled") {
+        artifactDetails.open = true;
         showCount(releaseDetails, "Bản phát hành", null);
         return;
       }
       releaseDetails.open = true;
       const releaseResult = await releases();
-      if (finish?.data?.review_count > 0) {
-        releaseDetails.open = false;
-        artifactDetails.open = true;
-      } else {
-        releaseDetails.open = Boolean(releaseResult?.data?.review_count);
-      }
+      const canReviewReleases = releaseResult?.data?.review_count > 0;
+      artifactDetails.open = finish?.data?.review_count > 0 || !canReviewReleases;
+      releaseDetails.open = !artifactDetails.open;
     }
   }
 
@@ -2228,6 +2226,12 @@ function renderGithub(container) {
     return select;
   }
 
+  function unavailableBatch(message) {
+    return el("div", { class: "row" },
+      el("button", { type: "button", class: "danger", disabled: true }, "Xóa các mục đã chọn"),
+      el("span", { class: "hint", role: "status" }, message));
+  }
+
   function cleanupBatch(report, kind, options, eligible, selection, onResult, matchesPreview) {
     const label = kind === "artifact" ? "Artifact" : "bản phát hành";
     const count = el("span", { class: "hint", role: "status" });
@@ -2244,7 +2248,8 @@ function renderGithub(container) {
     } }, "Bỏ chọn");
     const controls = new Map();
     function sync() {
-      count.textContent = selection.size + " mục đã chọn";
+      count.textContent = selection.size > 0 ? selection.size + " mục đã chọn"
+        : eligible.length + " mục có thể chọn. Tích dòng hoặc bấm Chọn tất cả mục đề xuất.";
       remove.disabled = selection.size === 0;
       clear.disabled = selection.size === 0;
       for (const [id, input] of controls) {
@@ -2333,6 +2338,7 @@ function renderGithub(container) {
         : { ...args, options: { ...policy, kind: group } };
       const done = await runRead(command, input, report, "Xem trước " + label);
       if (done?.data) draw(done.data, 1, policy);
+      else if (scanningArtifacts) report.append(unavailableBatch("Chưa có kết quả. Bấm Xem trước artifacts để thử lại."));
       onResult?.(done?.data);
       return done;
     }
@@ -2345,8 +2351,8 @@ function renderGithub(container) {
     el("label", {}, "ID ghim cho lần xem trước này ", pinned),
     el("button", { type: "submit" }, "Xem trước " + label));
     form.addEventListener("input", () => {
-      if (!busy && scanningArtifacts && report.childElementCount) {
-        report.replaceChildren(el("p", { class: "hint" }, "Tùy chọn đã đổi. Bấm Xem trước artifacts để cập nhật danh sách."));
+      if (!busy && scanningArtifacts) {
+        report.replaceChildren(unavailableBatch("Tùy chọn đã đổi. Bấm Xem trước artifacts để cập nhật danh sách."));
         onResult?.();
       }
     });
@@ -2355,6 +2361,7 @@ function renderGithub(container) {
       box.append(el("p", { class: "hint" },
         "Sau khi xem trước, tìm nút Xóa cache ở cột Dọn dẹp. Chỉ các dòng đủ điều kiện mới có nút này."));
     }
+    if (scanningArtifacts) report.append(unavailableBatch("Bấm Xem trước artifacts để tìm mục có thể chọn."));
     box.append(report);
 
     function draw(data, page, policy, selection = new Set()) {
@@ -2374,7 +2381,9 @@ function renderGithub(container) {
         ...(scanningCache && data.review_count === 0
           ? [el("p", { class: "hint" }, "Không có cache đủ điều kiện để xóa theo tùy chọn hiện tại.")]
           : []),
-        batch?.toolbar,
+        ...(scanningArtifacts ? [batch?.toolbar ?? unavailableBatch(
+          "Không có Artifact có thể chọn với tùy chọn hiện tại. Xem lý do của từng dòng ở cột Kết quả xem trước."
+        )] : []),
         table(batch ? ["Chọn", ...headings] : headings, visible.map((entry) => scanningCache
           ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason,
             entry.review ? el("button", { type: "button", class: "danger",
@@ -2449,6 +2458,7 @@ function renderGithub(container) {
       const done = await runRead("github_preview_releases",
         { account: account(), repository, options }, report, "Xem trước bản phát hành");
       if (done?.data) draw(done.data, 1, options);
+      else report.append(unavailableBatch("Chưa có kết quả. Bấm Xem trước bản phát hành để thử lại."));
       onResult?.(done?.data);
       return done;
     }
@@ -2461,11 +2471,12 @@ function renderGithub(container) {
     el("label", {}, "ID ghim cho lần xem trước này ", pinned),
     el("button", { type: "submit" }, "Xem trước bản phát hành"));
     form.addEventListener("input", () => {
-      if (!busy && report.childElementCount) {
-        report.replaceChildren(el("p", { class: "hint" }, "Tùy chọn đã đổi. Bấm Xem trước bản phát hành để cập nhật danh sách."));
+      if (!busy) {
+        report.replaceChildren(unavailableBatch("Tùy chọn đã đổi. Bấm Xem trước bản phát hành để cập nhật danh sách."));
         onResult?.();
       }
     });
+    report.append(unavailableBatch("Bấm Xem trước bản phát hành để tìm bản có thể chọn."));
     box.append(form, report);
 
     const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
@@ -2479,7 +2490,9 @@ function renderGithub(container) {
       report.replaceChildren(
         el("p", { class: "hint" }, number.format(data.review_count) + " bản cần xem xét trong " +
           data.repository + ". Dung lượng tệp của các bản này: " + bytes(data.review_bytes) + "."),
-        batch?.toolbar,
+        batch?.toolbar ?? unavailableBatch(data.review_count > 0
+          ? "Không có bản phát hành nào để xóa cả bản. App chỉ cho chọn bản đủ điều kiện và không có tệp đính kèm."
+          : "Không có bản phát hành có thể chọn với tùy chọn hiện tại. Xem lý do trong bảng."),
         table([...(batch ? ["Chọn"] : []), "Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước", "Dọn dẹp"],
           rows.map((entry) => {
             const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
