@@ -2222,20 +2222,110 @@ function renderGithub(container) {
     }
   }
 
+  function retentionSelect(label, initial) {
+    const select = el("select", { "aria-label": label }, [3, 5, 10].map((count) =>
+      el("option", { value: count, selected: count === initial }, String(count))));
+    return select;
+  }
+
+  function cleanupBatch(report, kind, options, eligible, selection, onResult, matchesPreview) {
+    const label = kind === "artifact" ? "Artifact" : "bản phát hành";
+    const count = el("span", { class: "hint", role: "status" });
+    const remove = button("Xóa các mục đã chọn", submit);
+    remove.classList.add("danger");
+    const pick = el("button", { type: "button", onClick: () => {
+      selection.clear();
+      eligible.slice(0, 100).forEach((item) => selection.add(item.id));
+      sync();
+    } }, eligible.length > 100 ? "Chọn 100 mục đề xuất" : "Chọn tất cả mục đề xuất");
+    const clear = el("button", { type: "button", onClick: () => {
+      selection.clear();
+      sync();
+    } }, "Bỏ chọn");
+    const controls = new Map();
+    function sync() {
+      count.textContent = selection.size + " mục đã chọn";
+      remove.disabled = selection.size === 0;
+      clear.disabled = selection.size === 0;
+      for (const [id, input] of controls) {
+        input.checked = selection.has(id);
+        input.disabled = selection.size >= 100 && !input.checked;
+      }
+    }
+    sync();
+
+    function checkbox(item) {
+      const input = el("input", { type: "checkbox", "aria-label": "Chọn " + item.name + " · ID " + item.id,
+        checked: selection.has(item.id), disabled: selection.size >= 100 && !selection.has(item.id),
+        onChange: () => {
+          if (input.checked) selection.add(item.id);
+          else selection.delete(item.id);
+          sync();
+        } });
+      controls.set(item.id, input);
+      return input;
+    }
+
+    async function submit() {
+      if (!matchesPreview()) throw "Tùy chọn giữ lại đã đổi. Hãy xem trước lại.";
+      const targets = eligible.filter((item) => selection.has(item.id));
+      if (!targets.length) return;
+      const expected = repository + " " + kind + " " + targets.length;
+      const input = el("input", { type: "text", autocomplete: "off", "aria-label": "Xác nhận xóa nhiều mục" });
+      const agreed = await showModal("Xóa " + targets.length + " " + label, [
+        el("p", {}, repository + " · App kiểm tra và sao lưu từng mục vào thư mục bạn chọn trước khi xóa."),
+        el("ul", { class: "github-batch-targets" }, targets.map((item) => el("li", {}, item.name + " · ID " + item.id))),
+        el("label", {}, "Gõ chính xác " + expected + " để xác nhận ", input),
+      ], "Chọn thư mục và xóa các mục đã chọn");
+      if (!agreed) return;
+      if (input.value !== expected) {
+        report.prepend(el("p", { class: "note warn" }, "Nội dung xác nhận không khớp."));
+        return;
+      }
+      const job = await invoke("github_execute_cleanup_batch", {
+        account: account(), repository, ids: targets.map((item) => item.id),
+        policy: { kind, options }, confirmation: input.value,
+      });
+      if (job == null) return;
+      const task = el("div", {});
+      report.replaceChildren(task);
+      onResult?.();
+      const done = await watchJob(job, task, "Sao lưu và xóa các mục đã chọn");
+      if (!done?.data) return;
+      const { entries, total, directory } = done.data;
+      const deleted = entries.filter((entry) => entry.status === "deleted").length;
+      const skipped = entries.filter((entry) => entry.status === "skipped").length;
+      const labels = { deleted: "Đã xóa", skipped: "Bỏ qua", unverified: "Chưa xác minh" };
+      task.append(
+        el("p", {}, "Đã xóa " + deleted + "/" + total + " mục. Bỏ qua " + skipped +
+          " · Chưa xác minh " + (entries.length - deleted - skipped) +
+          " · Chưa xử lý " + (total - entries.length) + "."),
+        el("p", { class: "mono" }, directory),
+        table(["ID", "Kết quả", "Chi tiết"], entries.map((entry) =>
+          [entry.id, labels[entry.status], entry.detail])),
+      );
+      return loadInventory(1);
+    }
+
+    return { checkbox, toolbar: el("div", { class: "row" }, pick, clear, remove, count) };
+  }
+
   function actionPreviewControls(box, group, onResult) {
     const scanningCache = group === "caches";
     const scanningRuns = group === "runs";
     const label = scanningCache ? "cache" : scanningRuns ? "lượt chạy Actions" : "artifacts";
     const days = el("input", { type: "number", value: scanningCache || !scanningRuns ? 30 : 7,
       min: 1, max: 3650, required: true });
-    const keep = el("input", { type: "number", value: scanningCache ? 5 : scanningRuns ? 10 : 2,
-      min: 1, max: 10000, required: true });
+    const scanningArtifacts = group === "artifacts";
+    const keep = scanningArtifacts ? retentionSelect("Giữ mới nhất theo workflow và tên Artifact", 3)
+      : el("input", { type: "number", value: scanningCache ? 5 : 10, min: 1, max: 10000, required: true });
     const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
       placeholder: "Ví dụ 123, 456" });
     const report = el("div", {});
+    const readOptions = () => ({ days: days.valueAsNumber, keep: Number(keep.value), pinned: pinned.value });
     async function scan() {
       report.replaceChildren();
-      const policy = { days: days.valueAsNumber, keep: keep.valueAsNumber, pinned: pinned.value };
+      const policy = readOptions();
       const args = { account: account(), repository };
       const command = scanningCache ? "github_preview_caches" : "github_preview_actions";
       const input = scanningCache
@@ -2254,6 +2344,12 @@ function renderGithub(container) {
       scanningRuns ? "Giữ lượt thành công mỗi workflow " : "Giữ mỗi workflow và tên artifact ", keep),
     el("label", {}, "ID ghim cho lần xem trước này ", pinned),
     el("button", { type: "submit" }, "Xem trước " + label));
+    form.addEventListener("input", () => {
+      if (!busy && scanningArtifacts && report.childElementCount) {
+        report.replaceChildren(el("p", { class: "hint" }, "Tùy chọn đã đổi. Bấm Xem trước artifacts để cập nhật danh sách."));
+        onResult?.();
+      }
+    });
     box.append(form);
     if (scanningCache) {
       box.append(el("p", { class: "hint" },
@@ -2261,7 +2357,10 @@ function renderGithub(container) {
     }
     box.append(report);
 
-    function draw(data, page, policy) {
+    function draw(data, page, policy, selection = new Set()) {
+      const eligible = scanningArtifacts ? data.entries.filter((entry) => entry.review) : [];
+      const batch = eligible.length ? cleanupBatch(report, "artifact", policy, eligible, selection, onResult,
+        () => JSON.stringify(readOptions()) === JSON.stringify(policy)) : null;
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
       const visible = data.entries.slice((page - 1) * 50, page * 50);
       const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
@@ -2275,15 +2374,16 @@ function renderGithub(container) {
         ...(scanningCache && data.review_count === 0
           ? [el("p", { class: "hint" }, "Không có cache đủ điều kiện để xóa theo tùy chọn hiện tại.")]
           : []),
-        table(headings, visible.map((entry) => scanningCache
+        batch?.toolbar,
+        table(batch ? ["Chọn", ...headings] : headings, visible.map((entry) => scanningCache
           ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason,
             entry.review ? el("button", { type: "button", class: "danger",
               onClick: () => run(() => confirmRemoval(entry.id, policy)) }, "Xóa cache") : null]
-          : [entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason,
+          : [...(batch ? [entry.review ? batch.checkbox(entry) : null] : []), entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason,
             entry.review ? el("button", { type: "button", class: "danger",
               onClick: () => run(() => confirmRemoval(entry.id, policy)) },
             scanningRuns ? "Xóa lượt chạy" : "Xóa Artifact") : null])),
-        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, policy)));
+        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, policy, selection)));
     }
 
     async function confirmRemoval(id, options) {
@@ -2336,15 +2436,16 @@ function renderGithub(container) {
   function releasePreviewControls(box, onResult) {
     const numericInput = (value, max) => el("input", { type: "number", value, min: 1, max, required: true });
     const days = numericInput(90, 3650);
-    const stable = numericInput(5, 10000);
+    const stable = retentionSelect("Giữ bản ổn định mới nhất", 5);
     const prerelease = numericInput(2, 10000);
     const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
       placeholder: "Ví dụ 123, 456" });
     const report = el("div", {});
+    const readOptions = () => ({ days: days.valueAsNumber, keep_stable: Number(stable.value),
+      keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value });
     async function scan() {
       report.replaceChildren();
-      const options = { days: days.valueAsNumber, keep_stable: stable.valueAsNumber,
-        keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value };
+      const options = readOptions();
       const done = await runRead("github_preview_releases",
         { account: account(), repository, options }, report, "Xem trước bản phát hành");
       if (done?.data) draw(done.data, 1, options);
@@ -2359,28 +2460,41 @@ function renderGithub(container) {
     el("label", {}, "Giữ bản thử nghiệm mới nhất ", prerelease),
     el("label", {}, "ID ghim cho lần xem trước này ", pinned),
     el("button", { type: "submit" }, "Xem trước bản phát hành"));
+    form.addEventListener("input", () => {
+      if (!busy && report.childElementCount) {
+        report.replaceChildren(el("p", { class: "hint" }, "Tùy chọn đã đổi. Bấm Xem trước bản phát hành để cập nhật danh sách."));
+        onResult?.();
+      }
+    });
     box.append(form, report);
 
     const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
-    function draw(data, page, options) {
+    function draw(data, page, options, selection = new Set()) {
+      const eligible = data.entries.filter((entry) => entry.review && entry.assets?.length === 0)
+        .map((entry) => ({ id: entry.id, name: entry.tag }));
+      const batch = eligible.length ? cleanupBatch(report, "release", options, eligible, selection, onResult,
+        () => JSON.stringify(readOptions()) === JSON.stringify(options)) : null;
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
       const rows = data.entries.slice((page - 1) * 50, page * 50);
       report.replaceChildren(
         el("p", { class: "hint" }, number.format(data.review_count) + " bản cần xem xét trong " +
           data.repository + ". Dung lượng tệp của các bản này: " + bytes(data.review_bytes) + "."),
-        table(["Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước", "Dọn dẹp"],
+        batch?.toolbar,
+        table([...(batch ? ["Chọn"] : []), "Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước", "Dọn dẹp"],
           rows.map((entry) => {
             const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
             const release = entry.assets?.length ? el("details", {}, el("summary", {}, title),
               el("ul", {}, entry.assets.map((asset) => el("li", {}, asset.name + " · " + bytes(asset.size),
                 entry.review && asset.download_count === 0 && /\.(txt|log)$/i.test(asset.name)
                   ? button("Kiểm tra để xóa tệp", () => remove(entry.id, String(asset.id), options)) : null)))) : title;
-            return [release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason,
+            const selectable = entry.review && entry.assets?.length === 0;
+            return [...(batch ? [selectable ? batch.checkbox({ id: entry.id, name: entry.tag }) : null] : []),
+              release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason,
               entry.review && entry.assets?.length === 0
                 ? el("button", { type: "button", class: "danger",
                   onClick: () => run(() => remove(entry.id, null, options)) }, "Xóa bản phát hành") : null];
           })),
-        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options)));
+        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options, selection)));
     }
 
     async function remove(releaseId, assetId, options) {

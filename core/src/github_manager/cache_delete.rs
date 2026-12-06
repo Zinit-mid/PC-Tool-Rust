@@ -10,7 +10,7 @@ use crate::framework::{CancelToken, Error};
 
 const LIFETIME: Duration = Duration::from_secs(300);
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct CacheDeleteOptions {
     pub days: u16,
     pub keep: usize,

@@ -624,6 +624,179 @@ fn github_prepare_release_delete(
     )
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", content = "options", rename_all = "snake_case")]
+enum GitHubBatchOptions {
+    Artifact(github_manager::CacheDeleteOptions),
+    Release(github_manager::ReleasePreviewOptions),
+}
+
+#[derive(serde::Serialize)]
+struct GitHubBatchEntry {
+    id: String,
+    status: &'static str,
+    detail: String,
+}
+
+#[derive(serde::Serialize)]
+struct GitHubBatchResult {
+    entries: Vec<GitHubBatchEntry>,
+    total: usize,
+    directory: String,
+}
+
+#[tauri::command]
+async fn github_execute_cleanup_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    ids: Vec<String>,
+    policy: GitHubBatchOptions,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    if ids.is_empty() || ids.len() > 100 {
+        return Err("Chọn từ 1 đến 100 mục mỗi lần.".into());
+    }
+    let kind = match &policy {
+        GitHubBatchOptions::Artifact(_) => "artifact",
+        GitHubBatchOptions::Release(_) => "release",
+    };
+    if confirmation != format!("{repository} {kind} {}", ids.len()) {
+        return Err("Nội dung xác nhận không khớp.".into());
+    }
+    let mut unique = std::collections::HashSet::new();
+    let ids: Vec<u64> = ids
+        .iter()
+        .map(|id| {
+            id.parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0 && unique.insert(*id))
+        })
+        .collect::<Option<_>>()
+        .ok_or("Danh sách có ID không hợp lệ hoặc trùng nhau.")?;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu cho các mục đã chọn")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        return Ok(None);
+    };
+    discard_github_plans(&state);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu và xóa các mục GitHub đã chọn",
+            move |progress, cancel| {
+                let artifacts = github_manager::ArtifactDeleteState::default();
+                let releases = github_manager::ReleaseDeleteState::default();
+                let allowed = || !settings.safe_mode();
+                let mut results = Vec::new();
+                for (index, id) in ids.iter().copied().enumerate() {
+                    if cancel.is_cancelled() || !allowed() {
+                        break;
+                    }
+                    progress(&format!(
+                        "Đang xử lý mục {}/{} (ID {id})…",
+                        index + 1,
+                        ids.len()
+                    ));
+                    let prepared = match &policy {
+                        GitHubBatchOptions::Artifact(options) => {
+                            github_manager::prepare_artifact_delete(
+                                &artifacts,
+                                account,
+                                &repository,
+                                id,
+                                options.clone(),
+                                progress,
+                                cancel,
+                            )
+                            .map(|plan| (plan.plan, plan.confirmation))
+                        }
+                        GitHubBatchOptions::Release(options) => {
+                            github_manager::prepare_release_delete(
+                                &releases,
+                                account,
+                                &repository,
+                                (id, None),
+                                options.clone(),
+                                progress,
+                                cancel,
+                            )
+                            .map(|plan| (plan.plan, plan.confirmation))
+                        }
+                    };
+                    let (plan, confirmed) = match prepared {
+                        Ok(plan) => plan,
+                        Err(_) if cancel.is_cancelled() => break,
+                        Err(error) => {
+                            results.push(GitHubBatchEntry {
+                                id: id.to_string(),
+                                status: "skipped",
+                                detail: error.to_string(),
+                            });
+                            continue;
+                        }
+                    };
+                    let attempted = match &policy {
+                        GitHubBatchOptions::Artifact(_) => github_manager::execute_artifact_delete(
+                            &artifacts,
+                            account,
+                            (&plan, &confirmed),
+                            &directory,
+                            allowed,
+                            progress,
+                            cancel,
+                        )
+                        .map(|_| ()),
+                        GitHubBatchOptions::Release(_) => github_manager::execute_release_delete(
+                            &releases,
+                            account,
+                            (&plan, &confirmed),
+                            &directory,
+                            allowed,
+                            progress,
+                            cancel,
+                        )
+                        .map(|_| ()),
+                    };
+                    match attempted {
+                        Ok(()) => results.push(GitHubBatchEntry {
+                            id: id.to_string(),
+                            status: "deleted",
+                            detail: "Đã xác minh xóa.".into(),
+                        }),
+                        Err(error) => {
+                            results.push(GitHubBatchEntry {
+                                id: id.to_string(),
+                                status: "unverified",
+                                detail: error.to_string(),
+                            });
+                            break;
+                        }
+                    }
+                }
+                crate::bridge::findings::read_output(
+                    Ok(GitHubBatchResult {
+                        entries: results,
+                        total: ids.len(),
+                        directory,
+                    }),
+                    "Đã kết thúc đợt xử lý. Xem kết quả từng mục và quét lại nếu cần.",
+                )
+            },
+        )
+        .map(Some)
+}
+
 #[tauri::command]
 async fn github_execute_release_delete(
     app: AppHandle,
@@ -2328,6 +2501,7 @@ pub fn run() {
             github_apply_repo_archive,
             github_prepare_release_delete,
             github_execute_release_delete,
+            github_execute_cleanup_batch,
             github_preview_packages,
             github_backup_release,
             github_backup_artifact,

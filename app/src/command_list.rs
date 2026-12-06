@@ -29,6 +29,7 @@ pub const COMMANDS: &[&str] = &[
     "github_apply_repo_archive",
     "github_prepare_release_delete",
     "github_execute_release_delete",
+    "github_execute_cleanup_batch",
     "github_preview_packages",
     "github_backup_release",
     "github_backup_artifact",

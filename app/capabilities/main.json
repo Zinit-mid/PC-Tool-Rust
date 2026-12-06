@@ -32,6 +32,7 @@
     "allow-github-apply-repo-archive",
     "allow-github-prepare-release-delete",
     "allow-github-execute-release-delete",
+    "allow-github-execute-cleanup-batch",
     "allow-github-preview-packages",
     "allow-github-backup-release",
     "allow-github-backup-artifact",

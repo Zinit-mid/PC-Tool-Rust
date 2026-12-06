@@ -51,8 +51,8 @@ impl DeleteProof for ReleaseProof {
 
 #[derive(Serialize)]
 pub struct ReleasePlanView {
-    plan: String,
-    confirmation: String,
+    pub plan: String,
+    pub confirmation: String,
     tag: String,
     title: Option<String>,
 }

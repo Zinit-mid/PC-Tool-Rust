@@ -35,12 +35,12 @@ impl DeleteProof for ArtifactProof {
 
 #[derive(Serialize)]
 pub struct ArtifactPlanView {
-    plan: String,
+    pub plan: String,
     id: String,
     repository: String,
     pull: u64,
     bytes: Option<u64>,
-    confirmation: String,
+    pub confirmation: String,
 }
 
 #[derive(Serialize)]

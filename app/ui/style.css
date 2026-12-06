@@ -353,3 +353,9 @@ details.nb-entry summary { cursor: pointer; }
   cursor: pointer;
   font-weight: 600;
 }
+
+.github-batch-targets {
+  max-height: 13rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

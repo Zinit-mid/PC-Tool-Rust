@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{ReleaseAsset, Repository};
 use crate::hardware::parse_iso8601;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ReleasePreviewOptions {
     pub days: u16,
     pub keep_stable: usize,
