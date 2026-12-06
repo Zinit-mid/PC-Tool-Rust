@@ -8,8 +8,8 @@ use super::super::audit::{self, AuditAction, AuditResult};
 use super::super::cache_delete::{CacheDeleteOptions, DeleteProof, DeleteState};
 use super::super::release_backup::{AssetMetadata, ReleaseMetadata};
 use super::super::release_preview::{
-    Release, ReleasePreviewOptions, allows_viet_hoa_installers, preview, protected_asset,
-    safe_auxiliary_asset, safe_release_attachment, viet_hoa_release_asset,
+    Release, ReleasePreviewOptions, allows_installer_cleanup, preview,
+    protected_release_attachment, safe_auxiliary_asset, safe_release_attachment,
 };
 use super::super::{ReleaseAsset, Repository, parse_pinned};
 use super::{backup_release, get, http_status, request, scan_array, valid_repository, with_token};
@@ -356,14 +356,12 @@ fn inspect(
         cancel,
         |asset: &ReleaseAsset| asset.id,
     )?;
-    let installer_cleanup = asset_id.is_none() && allows_viet_hoa_installers(&repo, options);
-    let approved_installer =
-        |name: &str| installer_cleanup && viet_hoa_release_asset(&direct.tag_name, name);
+    let installer_cleanup = asset_id.is_none() && allows_installer_cleanup(options);
     if assets
         .iter()
-        .any(|asset| protected_asset(&asset.name) && !approved_installer(&asset.name))
+        .any(|asset| protected_release_attachment(&asset.name, installer_cleanup))
     {
-        return Err("Release có tệp cài đặt, updater hoặc chữ ký phải giữ.".into());
+        return Err("Release có tệp phải giữ theo quy tắc bảo vệ bản phát hành.".into());
     }
     let mut release_assets = Vec::new();
     let (attachment, tag_sha) = if let Some(asset_id) = asset_id {
@@ -400,7 +398,7 @@ fn inspect(
         )
     } else {
         for asset in assets {
-            if !safe_release_attachment(&asset, after_backup, approved_installer(&asset.name)) {
+            if !safe_release_attachment(&asset, after_backup, installer_cleanup) {
                 return Err(
                     "Release có tệp chưa đủ điều kiện sao lưu và xóa theo quy tắc của kho.".into(),
                 );

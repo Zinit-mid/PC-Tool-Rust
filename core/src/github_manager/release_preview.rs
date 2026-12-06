@@ -89,33 +89,25 @@ pub(super) fn safe_auxiliary_asset(name: &str, downloads: Option<u64>) -> bool {
             .any(|extension| name.ends_with(extension))
 }
 
-pub(super) fn allows_viet_hoa_installers(
-    repo: &Repository,
-    policy: &ReleasePreviewOptions,
-) -> bool {
-    repo.id == 1469353115
-        && repo.full_name.eq_ignore_ascii_case("Zinit-mid/Viet-hoa")
-        && policy.keep_recent
-        && matches!(policy.keep_stable, 5 | 10)
+pub(super) fn allows_installer_cleanup(policy: &ReleasePreviewOptions) -> bool {
+    policy.keep_recent && matches!(policy.keep_stable, 5 | 10)
 }
 
-pub(super) fn viet_hoa_release_asset(tag: &str, name: &str) -> bool {
-    matches!(
-        name,
-        "VietHoa.exe" | "bo-chu-viet.zip" | "mpv-runtime.zip" | "mpv-runtime.zip.sha256"
-    ) || tag.strip_prefix('v').is_some_and(|version| {
-        !version.is_empty()
-            && version
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.')
-            && name == format!("VietHoa_{version}.zip")
-    })
+pub(super) fn protected_release_attachment(name: &str, installer_cleanup: bool) -> bool {
+    if !installer_cleanup {
+        return protected_asset(name);
+    }
+    let name = name.to_ascii_lowercase();
+    name.contains("updater")
+        || name.contains("manifest")
+        || name.ends_with(".json")
+        || name.ends_with(".appinstaller")
 }
 
 pub(super) fn safe_release_attachment(
     asset: &ReleaseAsset,
     after_backup: bool,
-    approved_installer: bool,
+    installer_cleanup: bool,
 ) -> bool {
     let count = asset
         .download_count
@@ -123,7 +115,11 @@ pub(super) fn safe_release_attachment(
         .map(|_| 0);
     asset.id > 0
         && asset.size.is_some()
-        && (approved_installer || safe_auxiliary_asset(&asset.name, count))
+        && (if installer_cleanup {
+            !protected_release_attachment(&asset.name, true)
+        } else {
+            safe_auxiliary_asset(&asset.name, count)
+        })
         && asset
             .digest
             .as_deref()
@@ -150,7 +146,7 @@ pub(super) fn preview(
             owner.eq_ignore_ascii_case(crate::update::OWNER)
                 && name.eq_ignore_ascii_case(crate::update::REPO)
         });
-    let installer_cleanup = allows_viet_hoa_installers(repo, policy);
+    let installer_cleanup = allows_installer_cleanup(policy);
     let mut published_seen = 0;
     let mut stable_seen = 0;
     let mut prerelease_seen = 0;
@@ -212,13 +208,15 @@ pub(super) fn preview(
         } else if published.is_none() || release.assets.is_none() {
             Some("Giữ vì thiếu thời điểm công bố hoặc danh sách tệp")
         } else if release.assets.as_ref().is_some_and(|assets| {
-            assets.iter().any(|asset| {
-                protected_asset(&asset.name)
-                    && !(installer_cleanup
-                        && viet_hoa_release_asset(&release.tag_name, &asset.name))
-            })
+            assets
+                .iter()
+                .any(|asset| protected_release_attachment(&asset.name, installer_cleanup))
         }) {
-            Some("Giữ vì có tệp bộ cài, manifest, chữ ký hoặc checksum")
+            Some(if installer_cleanup {
+                "Giữ vì có tệp cấu hình hoặc manifest cập nhật"
+            } else {
+                "Giữ vì có tệp bộ cài, manifest, chữ ký hoặc checksum"
+            })
         } else if !policy.keep_recent && published.is_some_and(|date| date >= cutoff) {
             Some("Giữ theo ngưỡng tuổi đã chọn")
         } else {
@@ -232,13 +230,9 @@ pub(super) fn preview(
         }
         let can_remove_release = reason.is_none()
             && release.assets.as_ref().is_some_and(|assets| {
-                assets.iter().all(|asset| {
-                    safe_release_attachment(
-                        asset,
-                        false,
-                        installer_cleanup && viet_hoa_release_asset(&release.tag_name, &asset.name),
-                    )
-                })
+                assets
+                    .iter()
+                    .all(|asset| safe_release_attachment(asset, false, installer_cleanup))
             });
         classified.push((
             reason.is_none(),
@@ -359,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn viet_hoa_installer_cleanup_is_scoped_and_keeps_latest_releases() {
+    fn installer_cleanup_works_across_repositories_and_keeps_latest_releases() {
         fn viet_hoa_releases() -> Vec<Release> {
             (1..=26)
                 .map(|id| {
@@ -407,7 +401,10 @@ mod tests {
                     .all(|entry| entry.id.parse::<usize>().unwrap() <= 26 - keep)
             );
         }
-        for (id, name) in [(1, "Zinit-mid/Viet-hoa"), (1469353115, "owner/renamed")] {
+        for (id, name, expected) in [
+            (1, "owner/another-repo", 16),
+            (1475623873, "Zinit-mid/PC-Tool-Rust", 0),
+        ] {
             let mut other = repo(id);
             other.full_name = name.into();
             let report = preview(
@@ -418,10 +415,22 @@ mod tests {
                 &HashSet::new(),
                 viet_hoa_releases(),
             );
-            assert!(!report.entries.iter().any(|entry| entry.can_remove_release));
+            assert_eq!(
+                report
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.can_remove_release)
+                    .count(),
+                expected
+            );
         }
-        assert!(!viet_hoa_release_asset("v0.6.4", "VietHoa_0.6.5.zip"));
-        assert!(!viet_hoa_release_asset("v0.6.4", "latest.json"));
+        assert!(!protected_release_attachment("OtherSetup.msi", true));
+        assert!(protected_release_attachment("latest.json", true));
+        assert!(protected_release_attachment(
+            "production.appinstaller",
+            true
+        ));
+        assert!(protected_release_attachment("OtherSetup.msi", false));
     }
 
     #[test]
