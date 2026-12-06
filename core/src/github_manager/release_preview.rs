@@ -89,14 +89,41 @@ pub(super) fn safe_auxiliary_asset(name: &str, downloads: Option<u64>) -> bool {
             .any(|extension| name.ends_with(extension))
 }
 
-pub(super) fn safe_release_attachment(asset: &ReleaseAsset, after_backup: bool) -> bool {
+pub(super) fn allows_viet_hoa_installers(
+    repo: &Repository,
+    policy: &ReleasePreviewOptions,
+) -> bool {
+    repo.id == 1469353115
+        && repo.full_name.eq_ignore_ascii_case("Zinit-mid/Viet-hoa")
+        && policy.keep_recent
+        && matches!(policy.keep_stable, 5 | 10)
+}
+
+pub(super) fn viet_hoa_release_asset(tag: &str, name: &str) -> bool {
+    matches!(
+        name,
+        "VietHoa.exe" | "bo-chu-viet.zip" | "mpv-runtime.zip" | "mpv-runtime.zip.sha256"
+    ) || tag.strip_prefix('v').is_some_and(|version| {
+        !version.is_empty()
+            && version
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            && name == format!("VietHoa_{version}.zip")
+    })
+}
+
+pub(super) fn safe_release_attachment(
+    asset: &ReleaseAsset,
+    after_backup: bool,
+    approved_installer: bool,
+) -> bool {
     let count = asset
         .download_count
         .filter(|count| *count <= u64::from(after_backup))
         .map(|_| 0);
     asset.id > 0
         && asset.size.is_some()
-        && safe_auxiliary_asset(&asset.name, count)
+        && (approved_installer || safe_auxiliary_asset(&asset.name, count))
         && asset
             .digest
             .as_deref()
@@ -123,6 +150,7 @@ pub(super) fn preview(
             owner.eq_ignore_ascii_case(crate::update::OWNER)
                 && name.eq_ignore_ascii_case(crate::update::REPO)
         });
+    let installer_cleanup = allows_viet_hoa_installers(repo, policy);
     let mut published_seen = 0;
     let mut stable_seen = 0;
     let mut prerelease_seen = 0;
@@ -183,11 +211,13 @@ pub(super) fn preview(
             Some("Giữ vì chưa xác minh được bản Latest")
         } else if published.is_none() || release.assets.is_none() {
             Some("Giữ vì thiếu thời điểm công bố hoặc danh sách tệp")
-        } else if release
-            .assets
-            .as_ref()
-            .is_some_and(|assets| assets.iter().any(|asset| protected_asset(&asset.name)))
-        {
+        } else if release.assets.as_ref().is_some_and(|assets| {
+            assets.iter().any(|asset| {
+                protected_asset(&asset.name)
+                    && !(installer_cleanup
+                        && viet_hoa_release_asset(&release.tag_name, &asset.name))
+            })
+        }) {
             Some("Giữ vì có tệp bộ cài, manifest, chữ ký hoặc checksum")
         } else if !policy.keep_recent && published.is_some_and(|date| date >= cutoff) {
             Some("Giữ theo ngưỡng tuổi đã chọn")
@@ -202,9 +232,13 @@ pub(super) fn preview(
         }
         let can_remove_release = reason.is_none()
             && release.assets.as_ref().is_some_and(|assets| {
-                assets
-                    .iter()
-                    .all(|asset| safe_release_attachment(asset, false))
+                assets.iter().all(|asset| {
+                    safe_release_attachment(
+                        asset,
+                        false,
+                        installer_cleanup && viet_hoa_release_asset(&release.tag_name, &asset.name),
+                    )
+                })
             });
         classified.push((
             reason.is_none(),
@@ -294,28 +328,100 @@ mod tests {
         let hash = format!("sha256:{}", "a".repeat(64));
         assert!(safe_release_attachment(
             &asset("build.log", 0, Some(hash.clone())),
+            false,
             false
         ));
         assert!(!safe_release_attachment(
             &asset("build.log", 1, Some(hash.clone())),
+            false,
             false
         ));
         assert!(safe_release_attachment(
             &asset("build.log", 1, Some(hash.clone())),
-            true
+            true,
+            false
         ));
         assert!(!safe_release_attachment(
             &asset("build.log", 2, Some(hash.clone())),
-            true
+            true,
+            false
         ));
         assert!(!safe_release_attachment(
             &asset("setup.exe", 0, Some(hash)),
+            false,
             false
         ));
         assert!(!safe_release_attachment(
             &asset("build.log", 0, None),
+            false,
             false
         ));
+    }
+
+    #[test]
+    fn viet_hoa_installer_cleanup_is_scoped_and_keeps_latest_releases() {
+        fn viet_hoa_releases() -> Vec<Release> {
+            (1..=26)
+                .map(|id| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "tag_name": format!("v0.6.{id}"), "draft": false,
+                        "published_at": format!("2025-01-{id:02}T00:00:00Z"),
+                        "assets": (["VietHoa.exe".to_owned(), format!("VietHoa_0.6.{id}.zip"),
+                            "mpv-runtime.zip".into(), "mpv-runtime.zip.sha256".into()]
+                            .into_iter().enumerate().map(|(index, name)| serde_json::json!({
+                                "id": index + 1, "name": name, "size": 10, "download_count": 2,
+                                "digest": format!("sha256:{}", "a".repeat(64)),
+                            })).collect::<Vec<_>>())
+                    }))
+                    .unwrap()
+                })
+                .collect()
+        }
+        let mut viet_hoa = repo(1469353115);
+        viet_hoa.full_name = "Zinit-mid/Viet-hoa".into();
+        let mut options = policy();
+        options.keep_recent = true;
+        for (keep, expected) in [(5, 21), (10, 16)] {
+            options.keep_stable = keep;
+            let report = preview(
+                &viet_hoa,
+                &options,
+                0,
+                Some(26),
+                &HashSet::new(),
+                viet_hoa_releases(),
+            );
+            assert_eq!(
+                report
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.can_remove_release)
+                    .count(),
+                expected
+            );
+            assert!(
+                report
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.can_remove_release)
+                    .all(|entry| entry.id.parse::<usize>().unwrap() <= 26 - keep)
+            );
+        }
+        for (id, name) in [(1, "Zinit-mid/Viet-hoa"), (1469353115, "owner/renamed")] {
+            let mut other = repo(id);
+            other.full_name = name.into();
+            let report = preview(
+                &other,
+                &options,
+                0,
+                Some(26),
+                &HashSet::new(),
+                viet_hoa_releases(),
+            );
+            assert!(!report.entries.iter().any(|entry| entry.can_remove_release));
+        }
+        assert!(!viet_hoa_release_asset("v0.6.4", "VietHoa_0.6.5.zip"));
+        assert!(!viet_hoa_release_asset("v0.6.4", "latest.json"));
     }
 
     #[test]

@@ -8,8 +8,8 @@ use super::super::audit::{self, AuditAction, AuditResult};
 use super::super::cache_delete::{CacheDeleteOptions, DeleteProof, DeleteState};
 use super::super::release_backup::{AssetMetadata, ReleaseMetadata};
 use super::super::release_preview::{
-    Release, ReleasePreviewOptions, preview, protected_asset, safe_auxiliary_asset,
-    safe_release_attachment,
+    Release, ReleasePreviewOptions, allows_viet_hoa_installers, preview, protected_asset,
+    safe_auxiliary_asset, safe_release_attachment, viet_hoa_release_asset,
 };
 use super::super::{ReleaseAsset, Repository, parse_pinned};
 use super::{backup_release, get, http_status, request, scan_array, valid_repository, with_token};
@@ -356,7 +356,13 @@ fn inspect(
         cancel,
         |asset: &ReleaseAsset| asset.id,
     )?;
-    if assets.iter().any(|asset| protected_asset(&asset.name)) {
+    let installer_cleanup = asset_id.is_none() && allows_viet_hoa_installers(&repo, options);
+    let approved_installer =
+        |name: &str| installer_cleanup && viet_hoa_release_asset(&direct.tag_name, name);
+    if assets
+        .iter()
+        .any(|asset| protected_asset(&asset.name) && !approved_installer(&asset.name))
+    {
         return Err("Release có tệp cài đặt, updater hoặc chữ ký phải giữ.".into());
     }
     let mut release_assets = Vec::new();
@@ -394,8 +400,10 @@ fn inspect(
         )
     } else {
         for asset in assets {
-            if !safe_release_attachment(&asset, after_backup) {
-                return Err("Chỉ xóa cả Release khi mọi tệp là log hoặc văn bản phụ trợ, chưa có lượt tải và có SHA-256.".into());
+            if !safe_release_attachment(&asset, after_backup, approved_installer(&asset.name)) {
+                return Err(
+                    "Release có tệp chưa đủ điều kiện sao lưu và xóa theo quy tắc của kho.".into(),
+                );
             }
             release_assets.push(AssetMetadata {
                 id: asset.id,
