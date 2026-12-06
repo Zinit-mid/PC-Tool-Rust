@@ -25,6 +25,7 @@ pub struct ReleaseProof {
     attachment: Option<AssetSnapshot>,
     tag_sha: Option<String>,
     prerelease_keep: usize,
+    keep_recent: bool,
     credentials: String,
 }
 
@@ -152,6 +153,7 @@ pub fn execute_release_delete(
         days: plan.options.days,
         keep_stable: plan.options.keep,
         keep_prerelease: proof.prerelease_keep,
+        keep_recent: proof.keep_recent,
         pinned: plan.options.pinned.clone(),
     };
     let gate = || plan.gate(|| allowed() && state.is_current(&plan), cancel);
@@ -391,6 +393,7 @@ fn inspect(
         attachment,
         tag_sha,
         prerelease_keep: options.keep_prerelease,
+        keep_recent: options.keep_recent,
         credentials: crate::sha256::hex_of_bytes(token.as_bytes()),
     })
 }

@@ -12,6 +12,8 @@ pub struct ReleasePreviewOptions {
     pub days: u16,
     pub keep_stable: usize,
     pub keep_prerelease: usize,
+    #[serde(default)]
+    pub keep_recent: bool,
     pub pinned: String,
 }
 
@@ -105,6 +107,7 @@ pub(super) fn preview(
             owner.eq_ignore_ascii_case(crate::update::OWNER)
                 && name.eq_ignore_ascii_case(crate::update::REPO)
         });
+    let mut published_seen = 0;
     let mut stable_seen = 0;
     let mut prerelease_seen = 0;
     let mut review_count = 0;
@@ -112,7 +115,10 @@ pub(super) fn preview(
     let mut classified = Vec::with_capacity(releases.len());
     for release in releases {
         let published = published_at(&release);
-        let (channel, retain) = if release.draft {
+        if published.is_some() && !release.draft {
+            published_seen += 1;
+        }
+        let (channel, retain_in_channel) = if release.draft {
             ("Bản nháp", false)
         } else if release.prerelease {
             if published.is_some() {
@@ -131,6 +137,11 @@ pub(super) fn preview(
                 published.is_some() && stable_seen <= policy.keep_stable.max(1),
             )
         };
+        let retain = if policy.keep_recent {
+            published.is_some() && published_seen <= policy.keep_stable.max(1)
+        } else {
+            retain_in_channel
+        };
         let bytes = release.assets.as_ref().and_then(|assets| {
             assets
                 .iter()
@@ -147,7 +158,11 @@ pub(super) fn preview(
         } else if release.draft {
             Some("Giữ bản nháp")
         } else if retain {
-            Some("Giữ theo số bản mới nhất của kênh")
+            Some(if policy.keep_recent {
+                "Giữ trong nhóm bản phát hành mới nhất"
+            } else {
+                "Giữ theo số bản mới nhất của kênh"
+            })
         } else if latest_id.is_none() {
             Some("Giữ vì chưa xác minh được bản Latest")
         } else if published.is_none() || release.assets.is_none() {
@@ -158,7 +173,7 @@ pub(super) fn preview(
             .is_some_and(|assets| assets.iter().any(|asset| protected_asset(&asset.name)))
         {
             Some("Giữ vì có tệp bộ cài, manifest, chữ ký hoặc checksum")
-        } else if published.is_some_and(|date| date >= cutoff) {
+        } else if !policy.keep_recent && published.is_some_and(|date| date >= cutoff) {
             Some("Giữ theo ngưỡng tuổi đã chọn")
         } else {
             None
@@ -224,6 +239,7 @@ mod tests {
             days: 90,
             keep_stable: 1,
             keep_prerelease: 1,
+            keep_recent: false,
             pinned: String::new(),
         }
     }
@@ -277,6 +293,36 @@ mod tests {
                 .iter()
                 .any(|row| row.id == "4" && row.reason.contains("manifest"))
         );
+    }
+
+    #[test]
+    fn keeps_newest_published_releases_together_across_channels() {
+        let mut options = policy();
+        options.keep_recent = true;
+        options.keep_stable = 2;
+        let mut draft = release(5, "2025-06-01T00:00:00Z", false, "archive.zip");
+        draft.draft = true;
+        let report = preview(
+            &repo(1),
+            &options,
+            0,
+            Some(3),
+            &HashSet::new(),
+            vec![
+                release(1, "2025-01-01T00:00:00Z", true, "archive.zip"),
+                release(2, "2025-02-01T00:00:00Z", false, "archive.zip"),
+                release(3, "2025-03-01T00:00:00Z", false, "archive.zip"),
+                release(4, "2025-04-01T00:00:00Z", true, "archive.zip"),
+                draft,
+            ],
+        );
+        let review_ids: Vec<_> = report
+            .entries
+            .iter()
+            .filter(|entry| entry.review)
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(review_ids, ["2", "1"]);
     }
 
     #[test]

@@ -1747,9 +1747,10 @@ function renderGithub(container) {
         control.setAttribute("aria-pressed", String(groups[index][0] === value));
       });
       inventoryPage = 1;
-      cleanupPreviewControls();
+      const scan = cleanupPreviewControls();
       inventoryView.querySelector(".github-backup-result")?.replaceChildren();
       inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
+      if (scan) await scan();
       return loadInventory(1);
     }),
   }, label));
@@ -1981,10 +1982,12 @@ function renderGithub(container) {
       el("div", { class: "github-cleanup-preview" }),
       el("div", { class: "github-backup-result" }),
       el("div", { class: "github-inventory-result" })));
-    cleanupPreviewControls();
+    const scan = cleanupPreviewControls();
     if (scanSuggestions) {
       suggestions.section.scrollIntoView({ block: "start" });
       await suggestions.scan();
+    } else if (scan) {
+      await scan();
     }
     return loadInventory(1);
   }
@@ -2214,7 +2217,7 @@ function renderGithub(container) {
     const box = inventoryView.querySelector(".github-cleanup-preview");
     box.replaceChildren();
     if (selectedGroup === "releases") {
-      releasePreviewControls(box);
+      return releasePreviewControls(box);
     } else if (["caches", "runs", "artifacts"].includes(selectedGroup)) {
       actionPreviewControls(box, selectedGroup);
     }
@@ -2226,16 +2229,17 @@ function renderGithub(container) {
     return select;
   }
 
-  function unavailableBatch(message) {
+  function unavailableBatch(message, label = "Xóa các mục đã chọn") {
     return el("div", { class: "row" },
-      el("button", { type: "button", class: "danger", disabled: true }, "Xóa các mục đã chọn"),
+      el("button", { type: "button", class: "danger", disabled: true }, label),
       el("span", { class: "hint", role: "status" }, message));
   }
 
   function cleanupBatch(report, kind, options, eligible, selection, onResult, matchesPreview) {
-    const label = kind === "artifact" ? "Artifact" : "bản phát hành";
+    const isRelease = kind === "release";
+    const label = isRelease ? "bản phát hành" : "Artifact";
     const count = el("span", { class: "hint", role: "status" });
-    const remove = button("Xóa các mục đã chọn", submit);
+    const remove = button(isRelease ? "Xóa các bản đã chọn" : "Xóa các mục đã chọn", submit);
     remove.classList.add("danger");
     const pick = el("button", { type: "button", onClick: () => {
       selection.clear();
@@ -2249,7 +2253,7 @@ function renderGithub(container) {
     const controls = new Map();
     function sync() {
       count.textContent = selection.size > 0 ? selection.size + " mục đã chọn"
-        : eligible.length + " mục có thể chọn. Tích dòng hoặc bấm Chọn tất cả mục đề xuất.";
+        : eligible.length + (isRelease ? " bản cũ có thể chọn." : " mục có thể chọn. Tích dòng hoặc bấm Chọn tất cả mục đề xuất.");
       remove.disabled = selection.size === 0;
       clear.disabled = selection.size === 0;
       for (const [id, input] of controls) {
@@ -2280,16 +2284,16 @@ function renderGithub(container) {
       const agreed = await showModal("Xóa " + targets.length + " " + label, [
         el("p", {}, repository + " · App kiểm tra và sao lưu từng mục vào thư mục bạn chọn trước khi xóa."),
         el("ul", { class: "github-batch-targets" }, targets.map((item) => el("li", {}, item.name + " · ID " + item.id))),
-        el("label", {}, "Gõ chính xác " + expected + " để xác nhận ", input),
-      ], "Chọn thư mục và xóa các mục đã chọn");
+        isRelease ? null : el("label", {}, "Gõ chính xác " + expected + " để xác nhận ", input),
+      ].filter(Boolean), isRelease ? "Xác nhận xóa" : "Chọn thư mục và xóa các mục đã chọn");
       if (!agreed) return;
-      if (input.value !== expected) {
+      if (!isRelease && input.value !== expected) {
         report.prepend(el("p", { class: "note warn" }, "Nội dung xác nhận không khớp."));
         return;
       }
       const job = await invoke("github_execute_cleanup_batch", {
         account: account(), repository, ids: targets.map((item) => item.id),
-        policy: { kind, options }, confirmation: input.value,
+        policy: { kind, options }, confirmation: expected,
       });
       if (job == null) return;
       const task = el("div", {});
@@ -2312,7 +2316,7 @@ function renderGithub(container) {
       return loadInventory(1);
     }
 
-    return { checkbox, toolbar: el("div", { class: "row" }, pick, clear, remove, count) };
+    return { checkbox, toolbar: el("div", { class: "row" }, isRelease ? null : pick, isRelease ? null : clear, remove, count) };
   }
 
   function actionPreviewControls(box, group, onResult) {
@@ -2443,103 +2447,58 @@ function renderGithub(container) {
   }
 
   function releasePreviewControls(box, onResult) {
-    const numericInput = (value, max) => el("input", { type: "number", value, min: 1, max, required: true });
-    const days = numericInput(90, 3650);
-    const stable = retentionSelect("Giữ bản ổn định mới nhất", 5);
-    const prerelease = numericInput(2, 10000);
-    const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
-      placeholder: "Ví dụ 123, 456" });
+    const keep = el("input", { type: "number", value: 5, min: 1, max: 10000, required: true,
+      "aria-label": "Số bản phát hành mới nhất cần giữ" });
     const report = el("div", {});
-    const readOptions = () => ({ days: days.valueAsNumber, keep_stable: Number(stable.value),
-      keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value });
+    const readOptions = () => ({ days: 1, keep_stable: keep.valueAsNumber,
+      keep_prerelease: 1, keep_recent: true, pinned: "" });
     async function scan() {
       report.replaceChildren();
       const options = readOptions();
-      const done = await runRead("github_preview_releases",
-        { account: account(), repository, options }, report, "Xem trước bản phát hành");
-      if (done?.data) draw(done.data, 1, options);
-      else report.append(unavailableBatch("Chưa có kết quả. Bấm Xem trước bản phát hành để thử lại."));
-      onResult?.(done?.data);
-      return done;
+      keep.disabled = true;
+      try {
+        const done = await runRead("github_preview_releases",
+          { account: account(), repository, options }, report, "Đang đánh dấu các bản cũ");
+        if (done?.data) draw(done.data, 1, options);
+        else report.append(unavailableBatch("Chưa đọc được danh sách bản phát hành.",
+          "Xóa các bản đã chọn"), button("Thử lại", scan));
+        onResult?.(done?.data);
+        return done;
+      } finally {
+        keep.disabled = false;
+      }
     }
-    const form = el("form", { class: "row", onSubmit: (event) => {
-      event.preventDefault();
-      run(scan);
-    } }, el("label", {}, "Số ngày kể từ khi công bố ", days),
-    el("label", {}, "Giữ bản ổn định mới nhất ", stable),
-    el("label", {}, "Giữ bản thử nghiệm mới nhất ", prerelease),
-    el("label", {}, "ID ghim cho lần xem trước này ", pinned),
-    el("button", { type: "submit" }, "Xem trước bản phát hành"));
-    form.addEventListener("input", () => {
+    keep.addEventListener("input", () => {
       if (!busy) {
-        report.replaceChildren(unavailableBatch("Tùy chọn đã đổi. Bấm Xem trước bản phát hành để cập nhật danh sách."));
+        report.replaceChildren(unavailableBatch("Đổi xong số lượng để cập nhật danh sách.", "Xóa các bản đã chọn"));
         onResult?.();
       }
     });
-    report.append(unavailableBatch("Bấm Xem trước bản phát hành để tìm bản có thể chọn."));
-    box.append(form, report);
+    keep.addEventListener("change", () => {
+      if (keep.reportValidity()) run(scan);
+    });
+    box.append(el("div", { class: "row" }, el("label", {}, "Giữ lại ", keep, " bản phát hành mới nhất")), report);
 
-    const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
     function draw(data, page, options, selection = new Set()) {
       const eligible = data.entries.filter((entry) => entry.review && entry.assets?.length === 0)
         .map((entry) => ({ id: entry.id, name: entry.tag }));
       const batch = eligible.length ? cleanupBatch(report, "release", options, eligible, selection, onResult,
-        () => JSON.stringify(readOptions()) === JSON.stringify(options)) : null;
+        () => keep.valueAsNumber === options.keep_stable) : null;
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
       const rows = data.entries.slice((page - 1) * 50, page * 50);
       report.replaceChildren(
-        el("p", { class: "hint" }, number.format(data.review_count) + " bản cần xem xét trong " +
-          data.repository + ". Dung lượng tệp của các bản này: " + bytes(data.review_bytes) + "."),
         batch?.toolbar ?? unavailableBatch(data.review_count > 0
-          ? "Không có bản phát hành nào để xóa cả bản. App chỉ cho chọn bản đủ điều kiện và không có tệp đính kèm."
-          : "Không có bản phát hành có thể chọn với tùy chọn hiện tại. Xem lý do trong bảng."),
-        table([...(batch ? ["Chọn"] : []), "Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước", "Dọn dẹp"],
+          ? "Chỉ có thể xóa cả bản phát hành nếu bản đó không có tệp đính kèm."
+          : "Không có bản phát hành đủ điều kiện để xóa.", "Xóa các bản đã chọn"),
+        table(["Chọn", "Bản phát hành", "Ngày công bố", "Trạng thái"],
           rows.map((entry) => {
             const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
-            const release = entry.assets?.length ? el("details", {}, el("summary", {}, title),
-              el("ul", {}, entry.assets.map((asset) => el("li", {}, asset.name + " · " + bytes(asset.size),
-                entry.review && asset.download_count === 0 && /\.(txt|log)$/i.test(asset.name)
-                  ? button("Kiểm tra để xóa tệp", () => remove(entry.id, String(asset.id), options)) : null)))) : title;
             const selectable = entry.review && entry.assets?.length === 0;
-            return [...(batch ? [selectable ? batch.checkbox({ id: entry.id, name: entry.tag }) : null] : []),
-              release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason,
-              entry.review && entry.assets?.length === 0
-                ? el("button", { type: "button", class: "danger",
-                  onClick: () => run(() => remove(entry.id, null, options)) }, "Xóa bản phát hành") : null];
+            return [selectable ? batch.checkbox({ id: entry.id, name: entry.tag }) : null,
+              title, date(entry.published_at), selectable ? "Bản cũ · có thể chọn"
+                : entry.review ? "Bản cũ · có tệp đính kèm" : entry.reason];
           })),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options, selection)));
-    }
-
-    async function remove(releaseId, assetId, options) {
-      const task = el("div", {});
-      report.prepend(task);
-      const accountId = account();
-      const prepared = await runRead("github_prepare_release_delete", {
-        account: accountId, repository, releaseId, assetId, options,
-      }, task, "Kiểm tra Release trước khi xóa");
-      if (!prepared?.data) return;
-      const plan = prepared.data;
-      const value = el("input", { type: "text", autocomplete: "off", "aria-label": "Nội dung xác nhận xóa Release" });
-      const agreed = await showModal(assetId ? "Xóa tệp Release" : "Xóa Release", [
-        el("p", {}, repository + " · " + plan.tag + (plan.title ? " · " + plan.title : "")),
-        el("p", {}, "PC Tool sao lưu trước khi xóa. Tag Git được giữ."),
-        el("label", {}, "Gõ chính xác " + plan.confirmation + " để xác nhận ", value),
-      ], "Chọn thư mục và xóa");
-      if (!agreed || value.value !== plan.confirmation) {
-        await invoke("github_discard_cache_delete");
-        task.replaceChildren(el("p", { class: "hint" }, agreed ? "Nội dung xác nhận không khớp." : "Đã bỏ kế hoạch xóa."));
-        return;
-      }
-      task.replaceChildren();
-      const job = await invoke("github_execute_release_delete", { account: accountId, planId: plan.plan, confirmation: value.value });
-      if (job == null) return;
-      const done = await watchJob(job, task, "Sao lưu và xóa dữ liệu Release");
-      if (done?.data) {
-        task.append(el("p", { class: "mono" }, done.data.path));
-        report.replaceChildren(task);
-        onResult?.();
-        return loadInventory(1);
-      }
     }
     return scan;
   }
