@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::atomic_file::{self, with_suffix};
 use super::{FixOptions, logger, paths};
+use crate::github_manager::schedule::OverviewSchedule;
 
 /// File cài đặt lớn hơn mức này coi như hỏng (CLAUDE.md: file nhập ≤ 1.000.000 byte).
 const MAX_FILE_BYTES: u64 = 1_000_000;
@@ -31,6 +32,7 @@ pub struct SettingsData {
     pub confirm_before_fix: bool,
     /// Chế độ máy yếu: "auto" (bật khi máy Yếu), "on", "off". Giống bản C#.
     pub low_end_mode: String,
+    pub github_schedule: Option<OverviewSchedule>,
 }
 
 impl SettingsData {
@@ -45,6 +47,13 @@ impl SettingsData {
             self.log_retention_days = 30;
         }
         self.confirm_before_fix = true;
+        if self
+            .github_schedule
+            .as_ref()
+            .is_some_and(|schedule| !schedule.valid())
+        {
+            self.github_schedule = None;
+        }
         if crate::perf::LowEndMode::parse(&self.low_end_mode).is_none() {
             self.low_end_mode = "auto".into();
         }
@@ -63,6 +72,7 @@ impl Default for SettingsData {
             log_retention_days: 30,
             confirm_before_fix: true,
             low_end_mode: "auto".into(),
+            github_schedule: None,
         }
     }
 }
@@ -170,6 +180,28 @@ impl SettingsService {
             return false;
         }
         self.update(|d| d.log_retention_days = days)
+    }
+
+    /// Chỉ đổi lịch khi bản đọc vẫn còn hiện hành và lưu đĩa thành công.
+    pub fn update_github_schedule(
+        &self,
+        expected: Option<&OverviewSchedule>,
+        next: Option<OverviewSchedule>,
+    ) -> bool {
+        let mut data = lock(&self.data);
+        if self.read_only
+            || data.github_schedule.as_ref() != expected
+            || next.as_ref().is_some_and(|schedule| !schedule.valid())
+        {
+            return false;
+        }
+        let mut changed = data.clone();
+        changed.github_schedule = next;
+        if !self.try_save(&changed) {
+            return false;
+        }
+        *data = changed;
+        true
     }
 
     /// Trả về false nếu không ghi được (file chỉ đọc hoặc lỗi ổ đĩa).
@@ -283,6 +315,25 @@ mod tests {
         assert_eq!(s.defender_off_minutes(), 30);
         assert!(!s.read_only());
         assert!(!t.file().exists()); // đọc không tự tạo file
+    }
+
+    #[test]
+    fn github_schedule_persists_and_stale_claim_cannot_overwrite_changes() {
+        let t = TempDir::new("github-schedule");
+        let settings = SettingsService::open(t.file());
+        assert!(settings.data().github_schedule.is_none());
+        let first = OverviewSchedule::new(1, vec!["owner/repo".into()], 7, 10).unwrap();
+        assert!(settings.update_github_schedule(None, Some(first.clone())));
+        assert!(!settings.update_github_schedule(None, None));
+        let reopened = SettingsService::open(t.file());
+        assert_eq!(reopened.data().github_schedule, Some(first.clone()));
+        assert!(reopened.update_github_schedule(Some(&first), None));
+        assert!(
+            SettingsService::open(t.file())
+                .data()
+                .github_schedule
+                .is_none()
+        );
     }
 
     #[test]

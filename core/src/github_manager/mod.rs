@@ -52,14 +52,24 @@ pub use repo_archive::{RepositoryArchiveResult, RepositoryArchiveState, Reposito
 #[cfg(windows)]
 pub use windows::{apply_repo_archive, prepare_repo_archive};
 
+mod overview;
+pub use overview::{RepositoriesOverview, RepositorySummary};
+#[cfg(windows)]
+pub use windows::repositories_overview;
+
+pub mod schedule;
+
+#[cfg(windows)]
+pub use windows::OverviewScheduler;
+
 #[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    ActionsPreviewOptions, accounts, backup_artifact, backup_release, check_account, connect,
-    disconnect, inventory, list_packages, list_repositories, preview_actions, preview_caches,
-    preview_packages, preview_releases,
+    ActionsPreviewOptions, accounts, backup_artifact, backup_release, backup_workflow_run,
+    check_account, connect, disconnect, inventory, list_packages, list_repositories,
+    preview_actions, preview_caches, preview_packages, preview_releases,
 };
 
 #[cfg(windows)]

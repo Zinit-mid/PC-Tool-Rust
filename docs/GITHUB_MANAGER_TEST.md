@@ -22,6 +22,10 @@ Test quy tắc xóa tài sản Release giữ bộ cài, manifest, chữ ký, che
 
 Test lưu trữ kho kiểm tra bảo vệ PC Tool, trạng thái không đổi, đúng tài khoản và chuỗi xác nhận theo thao tác. Chỉ thử PATCH thật trên kho thử nghiệm khi có ủy quyền.
 
+Test tổng quan kiểm tra số mục từ đúng liên kết phân trang GitHub và giữ dữ liệu thiếu dưới dạng null.
+
+Test lịch xác minh khoảng chạy, bỏ qua các kỳ đã lỡ mà không chạy dồn và từ chối kho, tài khoản hoặc khoảng ngày không hợp lệ.
+
 Trên Windows x64 chạy workflow CI hiện hữu để biên dịch EXE và tự kiểm WebView2. Với PAT chỉ đọc tạo cho kho thử nghiệm, xác minh kết nối, mở lại app, chuyển giữa hai tài khoản, phân trang, hiển thị nhóm dữ liệu, lỗi quyền/giới hạn và gỡ kết nối. Kiểm tra Credential Manager, nhật ký và tham số tiến trình để xác minh vị trí lưu và truyền token. Dùng kho thử nghiệm đủ hơn 100 mục nhằm kiểm tra nút trang tiếp.
 
 Bản ghi kết quả từng môi trường nằm trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

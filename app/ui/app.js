@@ -1725,6 +1725,9 @@ function renderGithub(container) {
   const search = el("input", { type: "search", "aria-label": "Lọc kho mã trên trang",
     placeholder: "Lọc kho mã trên trang" });
   const repositoryView = el("div", {});
+  const overviewView = el("div", {});
+  const scheduleView = el("div", {});
+  const selectedRepos = new Set();
   const inventoryView = el("div", {});
   const packageView = el("div", {});
   const verificationView = el("div", {});
@@ -1777,6 +1780,9 @@ function renderGithub(container) {
     repoPage = 1;
     inventoryPage = 1;
     repositoryView.replaceChildren();
+    overviewView.replaceChildren();
+    scheduleView.replaceChildren();
+    selectedRepos.clear();
     inventoryView.replaceChildren();
     packageView.replaceChildren();
   }
@@ -1805,11 +1811,23 @@ function renderGithub(container) {
     inventoryView.replaceChildren();
     const list = el("div", {});
     const management = el("div", {});
-    function draw() {
+    const selected = el("p", { class: "hint" });
+    const selectionLabel = () => { selected.textContent = "Đã chọn " + number.format(selectedRepos.size) + " kho."; };
+    const visibleRows = () => {
       const filter = search.value.trim().toLocaleLowerCase();
-      const rows = data.repositories.filter(({ full_name }) => full_name.toLocaleLowerCase().includes(filter));
-      list.replaceChildren(table(["Kho mã", "Trạng thái", "Nhánh mặc định", "Dung lượng Git (KB)", "Cập nhật", "Quản trị"],
+      return data.repositories.filter(({ full_name }) => full_name.toLocaleLowerCase().includes(filter));
+    };
+    function draw() {
+      const rows = visibleRows();
+      selectionLabel();
+      list.replaceChildren(table(["Chọn", "Kho mã", "Trạng thái", "Nhánh mặc định", "Dung lượng Git (KB)", "Cập nhật", "Quản trị"],
         rows.map((repo) => [
+          el("input", { type: "checkbox", checked: selectedRepos.has(repo.full_name),
+            "aria-label": "Chọn " + repo.full_name, onChange: (event) => {
+              if (event.target.checked) selectedRepos.add(repo.full_name);
+              else selectedRepos.delete(repo.full_name);
+              selectionLabel();
+            } }),
           button(repo.full_name, () => openRepository(repo.full_name)),
           [repo.private ? "Riêng tư" : "Công khai", repo.archived ? "Đã lưu trữ" : null].filter(Boolean).join(" · "),
           repo.default_branch, repo.size == null ? "Chưa xác định" : number.format(repo.size), date(repo.updated_at),
@@ -1818,10 +1836,86 @@ function renderGithub(container) {
     }
     search.oninput = draw;
     draw();
-    repositoryView.replaceChildren(el("div", { class: "card" }, search, management, list, navigation(page, data.next, loadRepos)));
+    repositoryView.replaceChildren(el("div", { class: "card" }, search,
+      el("div", { class: "row" },
+        button("Chọn các kho đang hiện", () => { for (const repo of visibleRows()) selectedRepos.add(repo.full_name); draw(); }),
+        button("Bỏ chọn tất cả", () => { selectedRepos.clear(); draw(); }),
+        button("Đọc tổng quan kho đã chọn", readOverview),
+        button("Lịch tổng quan", openOverviewSchedule)),
+      selected, management, list, navigation(page, data.next, loadRepos)));
     const quota = data.remaining == null ? "Chưa xác định" : number.format(data.remaining);
     return "Lượt gọi API còn lại: " + quota +
       (data.reset ? " · Đặt lại: " + date(data.reset * 1000) : "");
+  }
+
+  async function readOverview() {
+    if (!selectedRepos.size) throw "Hãy chọn ít nhất một kho.";
+    if (selectedRepos.size > 100) throw "Mỗi lượt tổng quan đọc tối đa 100 kho đã chọn.";
+    overviewView.replaceChildren();
+    const done = await runRead("github_repositories_overview", {
+      account: account(), repositories: [...selectedRepos],
+    }, overviewView, "Đọc tổng quan các kho GitHub");
+    if (!done?.data) return;
+    drawOverview(done.data, overviewView);
+  }
+
+  function drawOverview(data, destination) {
+    const view = el("div", { class: "card" }, el("h3", {}, "Tổng quan kho đã chọn"));
+    const display = (value) => value == null ? "Chưa xác định" : number.format(value);
+    view.append(el("p", { class: "hint" }, "Quét lúc " + date(data.scanned_at * 1000) +
+      " · API còn lại " + display(data.remaining) +
+      (data.reset ? " · Đặt lại " + date(data.reset * 1000) : "")));
+    const result = el("div", {});
+    view.append(result);
+    destination.replaceChildren(view);
+    draw(1);
+
+    function draw(page) {
+      const last = Math.max(1, Math.ceil(data.repositories.length / 25));
+      result.replaceChildren(
+        table(["Kho", "Git (KB)", "Artifacts", "Lượt chạy", "Cache", "Cache (byte)", "Releases", "Nhánh", "Tag", "Ghi chú"],
+          data.repositories.slice((page - 1) * 25, page * 25).map((item) =>
+            [item.repository, display(item.git_kb), display(item.artifacts), display(item.runs), display(item.caches),
+              display(item.cache_bytes), display(item.releases), display(item.branches), display(item.tags),
+              [item.archived ? "Đã lưu trữ" : "", item.message].filter(Boolean).join(" · ")])),
+        navigation(page, page < last ? page + 1 : null, draw));
+    }
+  }
+
+  async function openOverviewSchedule() {
+    const saved = await invoke("github_schedule_status");
+    const days = el("input", { type: "number", value: saved?.every_days || 7, min: 1, max: 365, required: true });
+    const state = { waiting: "Đang chờ lịch", running: "Đã bắt đầu lượt gần nhất", succeeded: "Đã có báo cáo",
+      failed: "Lượt quét gần nhất gặp lỗi", cancelled: "Lượt quét gần nhất đã dừng" };
+    const result = el("div", {});
+    const form = el("form", { class: "row", onSubmit: (event) => {
+      event.preventDefault();
+      run(async () => {
+        if (!selectedRepos.size || selectedRepos.size > 100) throw "Chọn từ 1 đến 100 kho cho lịch.";
+        if (saved && saved.account !== account()) {
+          const agreed = await showModal("Thay lịch của tài khoản khác", [
+            el("p", {}, "Lịch hiện tại thuộc tài khoản " + saved.account + ". Thay lịch bằng các kho vừa chọn?"),
+          ], "Thay lịch");
+          if (!agreed) return;
+        }
+        await invoke("github_schedule_set", { account: account(), repositories: [...selectedRepos], everyDays: days.valueAsNumber });
+        await openOverviewSchedule();
+        return "Đã lưu lịch tổng quan.";
+      });
+    } }, el("label", {}, "Chạy mỗi số ngày ", days),
+    el("button", { type: "submit" }, "Lưu lịch cho kho đã chọn"));
+    scheduleView.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Lịch tổng quan GitHub"),
+      el("p", { class: "hint" }, "Lịch đọc số liệu khi PC Tool đang mở."),
+      saved ? el("p", {}, state[saved.status] + " · tài khoản " + saved.account + " · " +
+        number.format(saved.repositories.length) + " kho · lần tới " + date(saved.next_at * 1000)) :
+        el("p", {}, "Chưa bật lịch."),
+      form, el("div", { class: "row" }, button("Đọc lại trạng thái lịch", openOverviewSchedule),
+        saved ? button("Tắt lịch", async () => {
+          await invoke("github_schedule_stop");
+          await openOverviewSchedule();
+          return "Đã tắt lịch tổng quan.";
+        }) : null), result));
+    if (saved?.last_report) drawOverview(saved.last_report, result);
   }
 
   async function archiveRepository(repo, management, page) {
@@ -1872,7 +1966,7 @@ function renderGithub(container) {
     const group = kind.value;
     const data = await invoke("github_inventory", { account: account(), repository, kind: group, page });
     inventoryPage = page;
-    const canBackup = group === "releases" || group === "artifacts";
+    const canBackup = ["releases", "artifacts", "runs"].includes(group);
     const canReview = group === "branches" || group === "tags";
     result.replaceChildren(
       table(["Tên", "ID / SHA", "Dung lượng", group === "caches" ? "Truy cập gần nhất" : "Thời điểm", "Chi tiết",
@@ -1885,7 +1979,7 @@ function renderGithub(container) {
           : row.name, row.id || "Chưa xác định",
           row.bytes == null ? "Chưa xác định" : number.format(row.bytes) + " byte",
           date(row.date), row.detail || "Chưa xác định",
-          ...(canBackup ? [row.id ? button("Sao lưu " + row.name, () => backupItem(group, row.id)) : null] : []),
+          ...(canBackup ? [row.id ? button((group === "runs" ? "Sao lưu log " : "Sao lưu ") + row.name, () => backupItem(group, row.id)) : null] : []),
           ...(canReview ? [row.id ? button("Kiểm tra " + row.name, () => reviewRef(group, row.name)) : null] : [])])),
       navigation(page, data.next, loadInventory));
     return data.remaining == null ? "" : "Lượt gọi API còn lại: " + number.format(data.remaining);
@@ -1939,13 +2033,16 @@ function renderGithub(container) {
   async function backupItem(group, id) {
     const box = inventoryView.querySelector(".github-backup-result");
     const scope = { account: account(), repository };
-    const artifact = group === "artifacts";
-    const job = artifact
-      ? await invoke("github_backup_artifact", { ...scope, artifactId: id })
-      : await invoke("github_backup_release", { ...scope, releaseId: id });
+    const source = {
+      artifacts: ["github_backup_artifact", "artifactId", "Sao lưu Artifact GitHub"],
+      releases: ["github_backup_release", "releaseId", "Sao lưu bản phát hành GitHub"],
+      runs: ["github_backup_workflow_run", "runId", "Sao lưu log Actions"],
+    }[group];
+    const [command, field, label] = source;
+    const job = await invoke(command, { ...scope, [field]: id });
     if (job == null) return;
     box.replaceChildren();
-    const done = await watchJob(job, box, artifact ? "Sao lưu Artifact GitHub" : "Sao lưu bản phát hành GitHub");
+    const done = await watchJob(job, box, label);
     const result = done.data;
     if (result) box.append(
       el("p", {}, number.format(result.assets) + " tệp · " + number.format(result.bytes) + " byte"),
@@ -1990,7 +2087,7 @@ function renderGithub(container) {
   }
 
   async function openGithubAudit() {
-    const actions = { cache_delete: "Xóa Cache", artifact_backup: "Sao lưu Artifact", artifact_delete: "Xóa Artifact", workflow_delete: "Xóa lượt chạy Actions", release_backup: "Sao lưu Release", release_delete: "Xóa Release", release_asset_delete: "Xóa tệp Release", repo_archive: "Lưu trữ kho", repo_unarchive: "Bỏ lưu trữ kho", branch_delete: "Xóa nhánh" };
+    const actions = { cache_delete: "Xóa Cache", artifact_backup: "Sao lưu Artifact", artifact_delete: "Xóa Artifact", workflow_delete: "Xóa lượt chạy Actions", workflow_backup: "Sao lưu log Actions", release_backup: "Sao lưu Release", release_delete: "Xóa Release", release_asset_delete: "Xóa tệp Release", repo_archive: "Lưu trữ kho", repo_unarchive: "Bỏ lưu trữ kho", branch_delete: "Xóa nhánh" };
     const results = { started: "Đang gửi yêu cầu", succeeded: "Thành công", failed: "Lỗi hoặc chưa xác minh", cancelled: "Đã dừng" };
     const choices = (label, dictionary) => el("select", { "aria-label": label },
       el("option", { value: "" }, "Tất cả"),
@@ -2339,7 +2436,7 @@ function renderGithub(container) {
         resetViews();
         await refreshAccounts();
         return "Đã xóa token đã lưu.";
-      }))), status, repositoryView, inventoryView, packageView, verificationView, auditView);
+      }))), status, repositoryView, overviewView, scheduleView, inventoryView, packageView, verificationView, auditView);
   run(() => refreshAccounts());
 }
 

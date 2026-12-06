@@ -12,6 +12,8 @@ Nút **Packages** đọc package và phiên bản theo tài khoản cá nhân ho
 
 Từ kết quả **Xem trước cache**, bấm **Kiểm tra để xóa** trên một cache cần xem xét. PC Tool chỉ lập kế hoạch nếu cache không ghim, đã quá ngưỡng tuổi, nằm ngoài số cache cần giữ và thuộc nhánh đã biến mất. Lượt chạy chưa hoàn tất có thể khiến thao tác bị chặn. Kiểm tra tên kho và ID trong hộp thoại, rồi gõ chính xác giá trị được yêu cầu. Kế hoạch dùng một lần trong 5 phút và được kiểm tra lại trước khi gửi lệnh xóa. Chế độ an toàn chặn lệnh xóa. PAT fine-grained cần quyền Actions ở mức ghi cho thao tác này. Cache đã xóa không khôi phục được.
 
+Trong **Lượt chạy Actions**, nút **Sao lưu log** tải ZIP của lượt chạy đã hoàn tất và ghi manifest để kiểm tra hoặc phục hồi tệp cục bộ. GitHub không trả digest cho ZIP log, nên PC Tool tự tính SHA-256 khi tải.
+
 **Xem trước lượt chạy Actions** mặc định xem các lượt thất bại hoặc đã hủy lâu hơn 7 ngày. Bảng nêu lý do giữ và giữ tối thiểu 10 lượt thành công mới nhất mỗi workflow theo mặc định.
 
 Trong báo cáo **Xem trước lượt chạy Actions**, nút **Kiểm tra để xóa** chỉ lập kế hoạch cho lượt thất bại hoặc bị hủy của một pull request đã đóng, thuộc diện cần xem xét và không còn Artifact. Sau xác nhận, PC Tool sao lưu ZIP log cùng manifest vào thư mục đã chọn, đọc lại SHA-256 và kiểm tra lại lượt chạy trước khi xóa. GitHub không cung cấp digest cho ZIP log, nên manifest ghi SHA-256 do PC Tool tính. Nếu không tải được log hoặc ZIP vượt 128 MiB, lượt chạy được giữ lại.
@@ -35,6 +37,10 @@ Gõ đúng chuỗi xác nhận gồm tên kho, loại và ID ở hộp thoại, 
 Bấm **Kiểm tra bản sao GitHub** và mở `manifest.json` để xem tệp nào khớp, thiếu hoặc sai kích thước hay SHA-256. Bấm **Phục hồi tệp GitHub ra thư mục** để tạo bản sao mới của các tệp đã kiểm tra. PC Tool dùng lại tên gốc hợp lệ, giữ tên theo ID nếu trùng hoặc không an toàn và không ghi đè tệp có sẵn. Cả hai thao tác chạy cục bộ và không cần PAT.
 
 Có thể dùng các tệp đã phục hồi để tải lại lên Release khi có quyền. Mã nguồn Git, tag trong kho và lịch sử lượt tải nằm ngoài phạm vi bản sao này. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).
+
+## Tổng quan nhiều kho
+
+Đánh dấu một hoặc nhiều kho rồi bấm **Đọc tổng quan kho đã chọn**. Bảng hiển thị dung lượng Git, số Artifacts, lượt chạy, Cache, Releases, nhánh và tag, cùng dung lượng Cache khi GitHub cung cấp. Số liệu thiếu quyền hoặc chưa xác minh được hiển thị **Chưa xác định**. Tổng quan đọc tuần tự và có nút **Dừng**. Bấm **Lịch tổng quan**, nhập chu kỳ theo ngày và lưu các kho đã chọn để PC Tool tự đọc báo cáo khi ứng dụng đang mở. Báo cáo gần nhất được lưu trong cài đặt trên máy. Mục lịch có nút tắt và mặc định tắt.
 
 ## Kiểm tra nhánh và tag
 

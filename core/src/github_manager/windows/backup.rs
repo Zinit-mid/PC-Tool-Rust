@@ -210,6 +210,68 @@ fn download_artifact(
     })
 }
 
+pub fn backup_workflow_run(
+    account: u64,
+    repository: &str,
+    id: u64,
+    directory: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<ReleaseBackup, Error> {
+    #[derive(serde::Deserialize)]
+    struct RunStatus {
+        id: u64,
+        status: Option<String>,
+    }
+
+    cancel.check()?;
+    if id == 0 || !valid_repository(repository) {
+        return Err(Error::other("Kho mã hoặc ID lượt chạy không hợp lệ."));
+    }
+    let base = format!("https://api.github.com/repos/{repository}");
+    let raw = with_token(account, |token| {
+        let repo: Repository = serde_json::from_str(&get(&base, token)?.body)
+            .map_err(|_| "GitHub không trả metadata kho hợp lệ.")?;
+        let run: RunStatus =
+            serde_json::from_str(&get(&format!("{base}/actions/runs/{id}"), token)?.body)
+                .map_err(|_| "GitHub không trả metadata lượt chạy hợp lệ.")?;
+        if !repo.full_name.eq_ignore_ascii_case(repository)
+            || run.id != id
+            || run.status.as_deref() != Some("completed")
+        {
+            return Err("Chỉ sao lưu log của lượt chạy đã hoàn tất trong đúng kho.".into());
+        }
+        Ok(backup_workflow_log(
+            (&repo.full_name, repo.id),
+            id,
+            directory,
+            token,
+            progress,
+            cancel,
+        ))
+    });
+    let result = match raw {
+        Ok(Ok(backup)) => Ok(ReleaseBackup {
+            path: backup.path,
+            assets: 1,
+            bytes: backup.bytes,
+        }),
+        Ok(Err(_)) | Err(_) if cancel.is_cancelled() => Err(Error::Cancelled),
+        Ok(Err(error)) => Err(error),
+        Err(error) => Err(Error::other(error)),
+    };
+    audit::record(
+        AuditAction::WorkflowBackup,
+        audit::operation_result(&result),
+        account,
+        repository,
+        id,
+        None,
+        result.as_ref().ok().map(|backup| backup.bytes),
+    );
+    result
+}
+
 pub(super) struct WorkflowLogBackup {
     pub path: String,
     pub digest: String,

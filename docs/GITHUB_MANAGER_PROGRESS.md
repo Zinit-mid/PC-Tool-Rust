@@ -35,6 +35,12 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 
 - Bước 2 có xóa một nhánh đã chứng minh merge, lưu ref và SHA cục bộ và xác minh lại PR, deployment, ruleset, SHA trước khi xóa. Tag vẫn chỉ đọc.
 
+- Bước 3 đã có tổng quan nhiều kho theo lựa chọn, quét chỉ đọc, cho dừng, hiển thị dữ liệu chưa biết và hạn mức API.
+
+- Bước 3 hỗ trợ lịch tổng quan chỉ đọc theo chu kỳ ngày khi PC Tool mở. Lưu lần chạy tiếp theo và báo cáo gần nhất.
+
+- Bước 4 có tải ZIP log Actions trực tiếp từ lượt chạy đã hoàn tất và phục hồi tệp cục bộ qua manifest.
+
 ## Kiểm chứng
 
 - Linux: kiểm tra cú pháp JavaScript và định dạng các tệp Rust đã sửa. `cargo fmt --all --check` báo định dạng có sẵn trong `core/src/system/process.rs`. Clippy có một cảnh báo có sẵn trong `core/src/perf/machine.rs`. Chạy kiểm thử workspace với quyền mở socket loopback cho test AI hiện có.
@@ -43,6 +49,6 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 
 ## Còn lại
 
-- Tổng quan nhiều kho và phân loại theo danh mục, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
-- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, mở rộng phạm vi xóa Release và xác minh phụ thuộc trước khi xóa phiên bản Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, sao lưu Git mirror và quản trị ref/kho còn lại và phục hồi qua API GitHub.
+- Biểu đồ và lịch sử tổng quan nhiều kho, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
+- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, mở rộng phạm vi xóa Release và xác minh phụ thuộc trước khi xóa phiên bản Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lập lịch khi app đóng và dọn tự động theo chính sách đã duyệt, sao lưu Git mirror và quản trị ref/kho còn lại và phục hồi qua API GitHub.
 - Mock HTTP nhiều tình huống, kiểm thử an toàn với repo thử nghiệm được cấp quyền và kiểm thử đóng gói/updater Windows. CI hiện có tạo EXE, manifest SHA-256 và phát hành theo số lượt chạy khi `main` đạt CI.

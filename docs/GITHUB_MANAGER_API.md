@@ -17,6 +17,8 @@
 | `github_apply_repo_archive` | Kiểm tra lại rồi `PATCH /repos/{owner}/{repo}` với trường `archived` duy nhất. Đọc lại để đối chiếu. |
 | `github_prepare_branch_delete` | Lập kế hoạch một nhánh khi kiểm tra thấy commit đã merge và không có bảo vệ. |
 | `github_execute_branch_delete` | Lưu tên ref và SHA cục bộ, kiểm tra lại, `DELETE /repos/{owner}/{repo}/git/refs/heads/{branch}` rồi đọc lại ref. |
+| `github_schedule_status`, `github_schedule_set`, `github_schedule_stop` | Đọc hoặc cập nhật lịch tổng quan trong cài đặt. Worker báo cáo chỉ đọc khi PC Tool mở. |
+| `github_repositories_overview` | Đọc số liệu tuần tự, giữ giá trị thiếu dưới dạng null và ghi hạn mức thực từ header GitHub. |
 | `github_review_ref` | Đọc ref, ruleset, PR mở, deployment, quan hệ commit hoặc Release theo loại đã chọn. |
 | `github_preview_releases` | Đọc các trang bản phát hành và đối chiếu Latest trước/sau lượt quét. |
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
@@ -24,6 +26,7 @@
 | `github_recover_release_backup` | Chọn manifest và thư mục, sau đó phục hồi các tệp đã xác minh vào thư mục mới. |
 | `github_prepare_actions_delete` | Quét chỉ đọc theo loại Artifact hoặc lượt chạy. Xác minh quy tắc giữ và pull request đã đóng. |
 | `github_execute_actions_delete` | Tiêu thụ kế hoạch dùng một lần. Với Artifact, xác minh ZIP theo digest GitHub. Với lượt chạy, xác minh danh sách Artifact trống và đọc lại ZIP log theo checksum tính khi tải. Sau kiểm tra lại, gửi DELETE theo ID và xác minh kết quả. |
+| `github_backup_workflow_run` | Tải ZIP log cho một lượt đã hoàn tất qua GitHub API và ghi manifest cục bộ. |
 | `github_backup_artifact` | Chọn thư mục, đọc metadata Artifact và tải ZIP từ `GET /repos/{owner}/{repo}/actions/artifacts/{id}/zip`. |
 | `github_audit` | Đọc các sự kiện GitHub đã lưu trong nhật ký PC Tool theo bộ lọc. |
 | `github_export_audit` | Xuất CSV, JSON hoặc HTML sang thư mục được chọn. |

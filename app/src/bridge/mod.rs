@@ -67,6 +67,8 @@ pub struct AppState {
     pub github_repo_archive: Arc<pctool_core::github_manager::RepositoryArchiveState>,
     #[cfg(windows)]
     pub github_branch: Arc<pctool_core::github_manager::BranchDeleteState>,
+    #[cfg(windows)]
+    pub github_scheduler: Arc<pctool_core::github_manager::OverviewScheduler>,
 }
 
 impl AppState {
@@ -97,6 +99,8 @@ impl AppState {
             ),
             #[cfg(windows)]
             github_branch: Arc::new(pctool_core::github_manager::BranchDeleteState::default()),
+            #[cfg(windows)]
+            github_scheduler: Arc::new(pctool_core::github_manager::OverviewScheduler::default()),
         }
     }
 }

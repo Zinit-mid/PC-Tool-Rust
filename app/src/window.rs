@@ -66,7 +66,11 @@ fn github_token_settings() -> Result<(), String> {
 #[tauri::command]
 fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), String> {
     discard_github_plans(&state);
-    github_manager::disconnect(account)
+    github_manager::disconnect(account)?;
+    state
+        .github_scheduler
+        .remove_account(&state.settings, account);
+    Ok(())
 }
 
 #[tauri::command]
@@ -827,6 +831,104 @@ async fn github_execute_branch_delete(
                     result,
                     "Đã lưu ref và xác minh nhánh được xóa.",
                 )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_repositories_overview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repositories: Vec<String>,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Tổng quan kho GitHub",
+        move |progress, cancel| {
+            let result =
+                github_manager::repositories_overview(account, &repositories, progress, cancel);
+            crate::bridge::findings::read_output(result, "Đã đọc tổng quan các kho.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_schedule_status(
+    state: State<'_, AppState>,
+) -> Option<github_manager::schedule::OverviewSchedule> {
+    state.settings.data().github_schedule
+}
+
+#[tauri::command]
+fn github_schedule_set(
+    state: State<'_, AppState>,
+    account: u64,
+    repositories: Vec<String>,
+    every_days: u16,
+) -> Result<(), String> {
+    let next = github_manager::schedule::OverviewSchedule::new(
+        account,
+        repositories,
+        every_days,
+        unix_now(),
+    )
+    .ok_or("Lịch tổng quan không hợp lệ.")?;
+    if state.github_scheduler.replace(&state.settings, Some(next)) {
+        Ok(())
+    } else {
+        Err("Không lưu được lịch hoặc cấu hình vừa thay đổi.".into())
+    }
+}
+
+#[tauri::command]
+fn github_schedule_stop(state: State<'_, AppState>) -> Result<(), String> {
+    if state.github_scheduler.replace(&state.settings, None) {
+        Ok(())
+    } else {
+        Err("Không tắt được lịch hoặc cấu hình vừa thay đổi.".into())
+    }
+}
+
+#[tauri::command]
+async fn github_backup_workflow_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    run_id: String,
+) -> Result<Option<u64>, String> {
+    let id = run_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID lượt chạy không hợp lệ.")?;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu log Actions")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu log Actions",
+            move |progress, cancel| {
+                let result = github_manager::backup_workflow_run(
+                    account,
+                    &repository,
+                    id,
+                    &directory,
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(result, "Đã sao lưu ZIP log cùng manifest.")
             },
         )
         .map(Some)
@@ -2130,6 +2232,8 @@ pub fn run() {
     }
     let state = AppState::new(settings, Arc::new(RestorePointService::new()));
     let log_buffer = Arc::clone(&state.log);
+    let overview_scheduler = Arc::clone(&state.github_scheduler);
+    let scheduler_settings = Arc::clone(&state.settings);
     // PDF tạm của lần xem file Word / Excel / PowerPoint trước (thư mục riêng của Tool PC).
     pctool_core::office::clear_temp(&pctool_core::office::temp_root());
 
@@ -2182,6 +2286,9 @@ pub fn run() {
                 app_update::version_text()
             ));
             app_update::cleanup_on_start(&RealUpdate);
+            if !self_test {
+                overview_scheduler.clone().start(scheduler_settings.clone());
+            }
             if self_test {
                 logger::info("Chạy tự kiểm (--tu-kiem).");
                 std::thread::spawn(|| {
@@ -2211,6 +2318,10 @@ pub fn run() {
             github_preview_actions,
             github_preview_releases,
             github_review_ref,
+            github_repositories_overview,
+            github_schedule_status,
+            github_schedule_set,
+            github_schedule_stop,
             github_prepare_branch_delete,
             github_execute_branch_delete,
             github_prepare_repo_archive,
@@ -2220,6 +2331,7 @@ pub fn run() {
             github_preview_packages,
             github_backup_release,
             github_backup_artifact,
+            github_backup_workflow_run,
             github_audit,
             github_export_audit,
             github_verify_release_backup,
