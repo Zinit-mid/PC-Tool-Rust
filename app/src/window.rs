@@ -791,14 +791,28 @@ async fn github_execute_cleanup_batch(
                         }
                     }
                 }
-                crate::bridge::findings::read_output(
+                let completed = results.len() == ids.len()
+                    && results.iter().all(|entry| entry.status == "deleted");
+                let mut output = crate::bridge::findings::read_output(
                     Ok(GitHubBatchResult {
                         entries: results,
                         total: ids.len(),
                         directory,
                     }),
-                    "Đã kết thúc đợt xử lý. Xem kết quả từng mục và quét lại nếu cần.",
-                )
+                    "Đã xác minh xóa tất cả mục đã chọn.",
+                );
+                if output.data.is_some() && !completed {
+                    output.result = if cancel.is_cancelled() {
+                        pctool_core::framework::FixResult::cancelled(
+                            "Đã dừng đợt xóa. Xem kết quả từng mục.",
+                        )
+                    } else {
+                        pctool_core::framework::FixResult::failed(
+                            "Chưa xóa được tất cả mục đã chọn. Xem lỗi ở bảng bên dưới.",
+                        )
+                    };
+                }
+                output
             },
         )
         .map(Some)

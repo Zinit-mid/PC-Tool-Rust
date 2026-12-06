@@ -21,7 +21,7 @@ pub(super) struct Run {
     conclusion: Option<String>,
     created_at: Option<String>,
     pub(super) head_branch: Option<String>,
-    event: Option<String>,
+    pub(super) event: Option<String>,
     run_attempt: Option<u64>,
     head_sha: Option<String>,
 }

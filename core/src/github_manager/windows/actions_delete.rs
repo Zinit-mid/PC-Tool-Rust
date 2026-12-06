@@ -61,7 +61,7 @@ pub fn prepare_artifact_delete(
     let generation = state.begin()?;
     cancel.check()?;
     if id == 0
-        || !(1..=3650).contains(&options.days)
+        || options.days > 3650
         || !(1..=10000).contains(&options.keep)
         || !valid_repository(repository)
     {
@@ -142,14 +142,13 @@ pub fn execute_artifact_delete(
                     );
                     let base = format!("https://api.github.com/repos/{repo}");
                     let endpoint = format!("{base}/actions/artifacts/{id}");
-                    if super::http_status(&request("DELETE", &endpoint, token).map_err(
-                        |_| "Mất phản hồi DELETE. Hãy quét lại, không gửi lệnh lần nữa.",
-                    )?) != Some(204)
-                    {
-                        return Err(
-                            "GitHub chưa xác nhận xóa Artifact. Kiểm tra quyền và quét lại.".into(),
-                        );
-                    }
+                    super::super::response::delete_reply(
+                        &request("DELETE", &endpoint, token).map_err(
+                            |_| "Mất phản hồi DELETE. Hãy quét lại, không gửi lệnh lần nữa.",
+                        )?,
+                        "Artifact",
+                        "Actions",
+                    )?;
                     let current: Repository = decode(&get(&base, token)?)?;
                     if current.id != proof.repository_id
                         || super::http_status(&request("GET", &endpoint, token)?) != Some(404)
@@ -280,7 +279,11 @@ fn inspect(
         .find(|run| run.id == run_id)
         .cloned()
         .ok_or("Chưa xác minh lượt chạy của Artifact.")?;
-    let cutoff = crate::hardware::unix_now() - i64::from(options.days) * 86_400;
+    let cutoff = if options.days == 0 {
+        i64::MAX
+    } else {
+        crate::hardware::unix_now() - i64::from(options.days) * 86_400
+    };
     if !artifacts(&repo, options.keep, cutoff, &pinned, runs, assets).allows_review(id) {
         return Err(
             "Artifact thuộc diện giữ lại theo quy tắc tuổi, ghim, workflow hoặc số bản mới nhất."
@@ -288,7 +291,7 @@ fn inspect(
         );
     }
     cancel.check().map_err(|error| error.to_string())?;
-    let pull = closed_pull(&base, &run, token)?;
+    let pull = closed_pull(&base, &run, token, false)?;
     let response = get(&format!("{base}/actions/artifacts/{id}"), token)?;
     let metadata: ArtifactMetadata = decode(&response)?;
     let current: Artifact = decode(&response)?;
@@ -319,7 +322,18 @@ pub(super) fn authorized_scope(
     base: &str,
     token: &str,
 ) -> Result<Repository, String> {
-    if decode::<Account>(&get("https://api.github.com/user", token)?)?.id != account {
+    authorized_scope_checked(account, repository, base, token, |_, _| Ok(()))
+}
+
+pub(super) fn authorized_scope_checked(
+    account: u64,
+    repository: &str,
+    base: &str,
+    token: &str,
+    check: impl FnOnce(&Repository, Option<&str>) -> Result<(), String>,
+) -> Result<Repository, String> {
+    let profile = get("https://api.github.com/user", token)?;
+    if decode::<Account>(&profile)?.id != account {
         return Err("Token không thuộc tài khoản của kế hoạch.".into());
     }
     let scope: Scope = decode(&get(base, token)?)?;
@@ -331,13 +345,20 @@ pub(super) fn authorized_scope(
     {
         return Err("Kho thiếu quyền ghi, đã lưu trữ hoặc được bảo vệ cho PC Tool.".into());
     }
+    check(&repo, profile.header("x-oauth-scopes"))?;
     Ok(repo)
 }
 
-fn closed_pull(base: &str, run: &Run, token: &str) -> Result<u64, String> {
+fn closed_pull(base: &str, run: &Run, token: &str, require_failure: bool) -> Result<u64, String> {
     let direct: DirectRun = decode(&get(&format!("{base}/actions/runs/{}", run.id), token)?)?;
-    if &direct.details != run || !direct.details.is_failed_pull_request() {
-        return Err("Chỉ xem xét lượt pull request thất bại hoặc bị hủy.".into());
+    if &direct.details != run
+        || direct.details.status.as_deref() != Some("completed")
+        || direct.details.event.as_deref() != Some("pull_request")
+    {
+        return Err("Chỉ xem xét lượt pull request đã hoàn tất và còn khớp với báo cáo.".into());
+    }
+    if require_failure && !direct.details.is_failed_pull_request() {
+        return Err("Chỉ xóa lượt chạy pull request thất bại hoặc bị hủy.".into());
     }
     let [link] = direct.pull_requests.as_slice() else {
         return Err("Chưa xác minh được một pull request duy nhất của lượt chạy.".into());
@@ -548,7 +569,7 @@ fn inspect_workflow(
             "Lượt chạy thuộc diện giữ lại theo tuổi, nhánh, ghim hoặc quy tắc thành công.".into(),
         );
     }
-    let pull = closed_pull(&base, &run, token)?;
+    let pull = closed_pull(&base, &run, token, true)?;
     let response = get(
         &format!("{base}/actions/runs/{id}/artifacts?per_page=1"),
         token,

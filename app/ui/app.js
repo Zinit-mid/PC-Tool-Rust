@@ -2299,9 +2299,9 @@ function renderGithub(container) {
     const scanningCache = group === "caches";
     const scanningRuns = group === "runs";
     const label = scanningCache ? "cache" : scanningRuns ? "lượt chạy Actions" : "artifacts";
-    const days = el("input", { type: "number", value: scanningCache || !scanningRuns ? 30 : 7,
-      min: 1, max: 3650, required: true });
     const scanningArtifacts = group === "artifacts";
+    const days = el("input", { type: "number", value: scanningArtifacts ? 0 : scanningCache ? 30 : 7,
+      min: scanningArtifacts ? 0 : 1, max: 3650, required: true });
     const keep = scanningArtifacts ? retentionSelect("Giữ mới nhất theo workflow và tên Artifact", 3)
       : el("input", { type: "number", value: scanningCache ? 5 : 10, min: 1, max: 10000, required: true });
     const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
@@ -2325,7 +2325,8 @@ function renderGithub(container) {
     const form = el("form", { class: "row", onSubmit: (event) => {
       event.preventDefault();
       run(scan);
-    } }, el("label", {}, scanningCache ? "Số ngày kể từ lần truy cập cuối " : "Số ngày kể từ ngày tạo ", days),
+    } }, el("label", {}, scanningCache ? "Số ngày kể từ lần truy cập cuối "
+      : scanningArtifacts ? "Tuổi tối thiểu (0 = mọi mốc tuổi) " : "Số ngày kể từ ngày tạo ", days),
     el("label", {}, scanningCache ? "Giữ cache mới nhất " :
       scanningRuns ? "Giữ lượt thành công mỗi workflow " : "Giữ mỗi workflow và tên artifact ", keep),
     el("label", {}, "ID ghim cho lần xem trước này ", pinned),
@@ -2362,7 +2363,7 @@ function renderGithub(container) {
           ? [el("p", { class: "hint" }, "Không có cache đủ điều kiện để xóa theo tùy chọn hiện tại.")]
           : []),
         ...(scanningArtifacts ? [batch?.toolbar ?? unavailableBatch(
-          "Không có Artifact có thể chọn với tùy chọn hiện tại. Xem lý do của từng dòng ở cột Kết quả xem trước."
+          "Không có Artifact đủ điều kiện. App giữ các bản mới nhất theo workflow và tên, cùng các mục thuộc nhánh mặc định hoặc liên quan phát hành."
         )] : []),
         table(batch ? ["Chọn", ...headings] : headings, visible.map((entry) => scanningCache
           ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason,

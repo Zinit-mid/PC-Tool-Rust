@@ -486,7 +486,11 @@ pub fn preview_actions(
     read_preview(
         account,
         repository,
-        options.days,
+        if matches!(options.kind, ActionsPreviewKind::Artifacts) {
+            options.days.max(1)
+        } else {
+            options.days
+        },
         options.keep,
         cancel,
         |base, token, repo, cutoff| {
@@ -516,7 +520,7 @@ pub fn preview_actions(
                     actions_preview::artifacts(
                         &repo,
                         options.keep,
-                        cutoff,
+                        if options.days == 0 { i64::MAX } else { cutoff },
                         &pinned,
                         runs,
                         artifacts,

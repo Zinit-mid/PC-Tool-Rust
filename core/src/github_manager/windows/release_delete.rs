@@ -11,6 +11,7 @@ use super::super::release_preview::{
     Release, ReleasePreviewOptions, allows_installer_cleanup, preview,
     protected_release_attachment, safe_auxiliary_asset, safe_release_attachment,
 };
+use super::super::response::{check_release_classic_scopes, delete_reply};
 use super::super::{ReleaseAsset, Repository, parse_pinned};
 use super::{backup_release, get, http_status, request, scan_array, valid_repository, with_token};
 use crate::framework::{CancelToken, Error};
@@ -243,12 +244,13 @@ pub fn execute_release_delete(
                     } else {
                         format!("{base}/releases/{release_id}")
                     };
-                    if http_status(&request("DELETE", &endpoint, token).map_err(
-                        |_| "Mất phản hồi DELETE. Hãy quét lại, không gửi lệnh lần nữa.",
-                    )?) != Some(204)
-                    {
-                        return Err("GitHub chưa xác nhận xóa dữ liệu Release.".into());
-                    }
+                    delete_reply(
+                        &request("DELETE", &endpoint, token).map_err(
+                            |_| "Mất phản hồi DELETE. Hãy quét lại, không gửi lệnh lần nữa.",
+                        )?,
+                        "bản phát hành",
+                        "Contents",
+                    )?;
                     let current =
                         super::actions_delete::authorized_scope(account, repo, &base, token)?;
                     if current.id != proof.repository_id
@@ -322,8 +324,13 @@ fn inspect(
         after_backup,
     } = target;
     let base = format!("https://api.github.com/repos/{repository}");
-    let repo: Repository =
-        super::actions_delete::authorized_scope(account, repository, &base, token)?;
+    let repo: Repository = super::actions_delete::authorized_scope_checked(
+        account,
+        repository,
+        &base,
+        token,
+        |repo, scopes| check_release_classic_scopes(token, scopes, repo.private),
+    )?;
     let latest = decode::<Id>(&get(&format!("{base}/releases/latest"), token)?.body)?.id;
     let releases = scan_array(
         &format!("{base}/releases"),
