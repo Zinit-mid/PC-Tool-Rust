@@ -341,3 +341,15 @@ details.nb-entry summary { cursor: pointer; }
   border-color: var(--accent-dark);
   color: #fff;
 }
+
+.github-cleanup-suggestions > div > details {
+  border: 1px solid var(--button-border);
+  border-radius: 5px;
+  padding: 8px 10px;
+  margin: 6px 0;
+}
+
+.github-cleanup-suggestions > div > details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}

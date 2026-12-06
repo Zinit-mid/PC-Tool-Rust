@@ -1972,6 +1972,7 @@ function renderGithub(container) {
     inventoryPage = 1;
     inventoryView.replaceChildren(el("div", { class: "card" },
       el("h3", {}, name),
+      cleanupSuggestions(),
       groupPicker,
       el("div", { class: "row" }, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
       el("div", { class: "github-cleanup-preview" }),
@@ -2160,15 +2161,55 @@ function renderGithub(container) {
     await refresh();
   }
 
+  function cleanupSuggestions() {
+    const results = el("div", {});
+    return el("section", { class: "github-cleanup-suggestions" },
+      el("div", { class: "row" }, el("button", { type: "button", class: "primary",
+        onClick: () => run(scan) }, "Gợi ý xóa bớt")),
+      results);
+
+    async function scan() {
+      const artifactDetails = el("details", {}, el("summary", {}, "Artifact · đang chờ quét"));
+      const releaseDetails = el("details", {}, el("summary", {}, "Bản phát hành · đang chờ quét"));
+      results.replaceChildren(
+        el("p", { class: "hint" }, "Mở từng nhóm để xem lý do và nút xóa. App sẽ kiểm tra lại từng mục trước khi yêu cầu xác nhận."),
+        artifactDetails, releaseDetails);
+
+      function showCount(details, label, count) {
+        details.firstElementChild.textContent = count == null ? label + " · chưa có kết quả" : label + " · " + count;
+      }
+      const artifacts = actionPreviewControls(artifactDetails, "artifacts", (data) => {
+        showCount(artifactDetails, "Artifact", data ? number.format(data.review_count) + " đề xuất kiểm tra để xóa" : null);
+      });
+      const releases = releasePreviewControls(releaseDetails, (data) => {
+        const removable = data?.entries.filter((entry) => entry.review && entry.assets?.length === 0).length;
+        showCount(releaseDetails, "Bản phát hành", data ? number.format(data.review_count) + " cần xem xét, " +
+          number.format(removable) + " bản có thể kiểm tra để xóa cả bản" : null);
+      });
+      artifactDetails.open = true;
+      const finish = await artifacts();
+      artifactDetails.open = false;
+      if (finish?.outcome === "cancelled") {
+        showCount(releaseDetails, "Bản phát hành", null);
+        return;
+      }
+      releaseDetails.open = true;
+      await releases();
+      releaseDetails.open = false;
+    }
+  }
+
   function cleanupPreviewControls() {
     const box = inventoryView.querySelector(".github-cleanup-preview");
     box.replaceChildren();
-    const group = selectedGroup;
-    if (group === "releases") {
+    if (selectedGroup === "releases") {
       releasePreviewControls(box);
-      return;
+    } else if (["caches", "runs", "artifacts"].includes(selectedGroup)) {
+      actionPreviewControls(box, selectedGroup);
     }
-    if (!["caches", "runs", "artifacts"].includes(group)) return;
+  }
+
+  function actionPreviewControls(box, group, onResult) {
     const scanningCache = group === "caches";
     const scanningRuns = group === "runs";
     const label = scanningCache ? "cache" : scanningRuns ? "lượt chạy Actions" : "artifacts";
@@ -2179,19 +2220,22 @@ function renderGithub(container) {
     const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
       placeholder: "Ví dụ 123, 456" });
     const report = el("div", {});
+    async function scan() {
+      report.replaceChildren();
+      const policy = { days: days.valueAsNumber, keep: keep.valueAsNumber, pinned: pinned.value };
+      const args = { account: account(), repository };
+      const command = scanningCache ? "github_preview_caches" : "github_preview_actions";
+      const input = scanningCache
+        ? { ...args, ...policy }
+        : { ...args, options: { ...policy, kind: group } };
+      const done = await runRead(command, input, report, "Xem trước " + label);
+      if (done?.data) draw(done.data, 1, policy);
+      onResult?.(done?.data);
+      return done;
+    }
     const form = el("form", { class: "row", onSubmit: (event) => {
       event.preventDefault();
-      run(async () => {
-        report.replaceChildren();
-        const policy = { days: days.valueAsNumber, keep: keep.valueAsNumber, pinned: pinned.value };
-        const args = { account: account(), repository };
-        const command = scanningCache ? "github_preview_caches" : "github_preview_actions";
-        const input = scanningCache
-          ? { ...args, ...policy }
-          : { ...args, options: { ...policy, kind: group } };
-        const done = await runRead(command, input, report, "Xem trước " + label);
-        if (done?.data) draw(done.data, 1, policy);
-      });
+      run(scan);
     } }, el("label", {}, scanningCache ? "Số ngày kể từ lần truy cập cuối " : "Số ngày kể từ ngày tạo ", days),
     el("label", {}, scanningCache ? "Giữ cache mới nhất " :
       scanningRuns ? "Giữ lượt thành công mỗi workflow " : "Giữ mỗi workflow và tên artifact ", keep),
@@ -2223,7 +2267,9 @@ function renderGithub(container) {
             entry.review ? el("button", { type: "button", class: "danger",
               onClick: () => run(() => confirmRemoval(entry.id, policy)) }, "Xóa cache") : null]
           : [entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason,
-            entry.review ? button("Kiểm tra để xóa", () => confirmRemoval(entry.id, policy)) : null])),
+            entry.review ? el("button", { type: "button", class: "danger",
+              onClick: () => run(() => confirmRemoval(entry.id, policy)) },
+            scanningRuns ? "Xóa lượt chạy" : "Xóa Artifact") : null])),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, policy)));
     }
 
@@ -2267,12 +2313,14 @@ function renderGithub(container) {
       if (result?.data) {
         if (result.data.path) task.append(el("p", { class: "mono" }, result.data.path));
         report.replaceChildren(task);
+        onResult?.();
         return loadInventory(1);
       }
     }
+    return scan;
   }
 
-  function releasePreviewControls(box) {
+  function releasePreviewControls(box, onResult) {
     const numericInput = (value, max) => el("input", { type: "number", value, min: 1, max, required: true });
     const days = numericInput(90, 3650);
     const stable = numericInput(5, 10000);
@@ -2280,16 +2328,19 @@ function renderGithub(container) {
     const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
       placeholder: "Ví dụ 123, 456" });
     const report = el("div", {});
+    async function scan() {
+      report.replaceChildren();
+      const options = { days: days.valueAsNumber, keep_stable: stable.valueAsNumber,
+        keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value };
+      const done = await runRead("github_preview_releases",
+        { account: account(), repository, options }, report, "Xem trước bản phát hành");
+      if (done?.data) draw(done.data, 1, options);
+      onResult?.(done?.data);
+      return done;
+    }
     const form = el("form", { class: "row", onSubmit: (event) => {
       event.preventDefault();
-      run(async () => {
-        report.replaceChildren();
-        const options = { days: days.valueAsNumber, keep_stable: stable.valueAsNumber,
-          keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value };
-        const done = await runRead("github_preview_releases",
-          { account: account(), repository, options }, report, "Xem trước bản phát hành");
-        if (done?.data) draw(done.data, 1, options);
-      });
+      run(scan);
     } }, el("label", {}, "Số ngày kể từ khi công bố ", days),
     el("label", {}, "Giữ bản ổn định mới nhất ", stable),
     el("label", {}, "Giữ bản thử nghiệm mới nhất ", prerelease),
@@ -2313,7 +2364,8 @@ function renderGithub(container) {
                   ? button("Kiểm tra để xóa tệp", () => remove(entry.id, String(asset.id), options)) : null)))) : title;
             return [release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason,
               entry.review && entry.assets?.length === 0
-                ? button("Kiểm tra để xóa Release", () => remove(entry.id, null, options)) : null];
+                ? el("button", { type: "button", class: "danger",
+                  onClick: () => run(() => remove(entry.id, null, options)) }, "Xóa bản phát hành") : null];
           })),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options)));
     }
@@ -2345,9 +2397,11 @@ function renderGithub(container) {
       if (done?.data) {
         task.append(el("p", { class: "mono" }, done.data.path));
         report.replaceChildren(task);
+        onResult?.();
         return loadInventory(1);
       }
     }
+    return scan;
   }
 
   function openPackages() {
