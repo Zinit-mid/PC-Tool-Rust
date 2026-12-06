@@ -18,6 +18,8 @@ Kiểm thử xóa Artifact sử dụng luồng giả lập, bao gồm bảo vệ
 
 Kiểm thử ZIP log kiểm tra giới hạn kích thước, checksum cục bộ và tên tệp theo ID. Luồng xóa lượt chạy chỉ thử bằng mô phỏng cho đến khi có kho thử nghiệm được cấp quyền.
 
+Test quy tắc xóa tài sản Release giữ bộ cài, manifest, chữ ký, checksum, tệp đã có lượt tải và trạng thái lượt tải chưa xác định.
+
 Trên Windows x64 chạy workflow CI hiện hữu để biên dịch EXE và tự kiểm WebView2. Với PAT chỉ đọc tạo cho kho thử nghiệm, xác minh kết nối, mở lại app, chuyển giữa hai tài khoản, phân trang, hiển thị nhóm dữ liệu, lỗi quyền/giới hạn và gỡ kết nối. Kiểm tra Credential Manager, nhật ký và tham số tiến trình để xác minh vị trí lưu và truyền token. Dùng kho thử nghiệm đủ hơn 100 mục nhằm kiểm tra nút trang tiếp.
 
 Bản ghi kết quả từng môi trường nằm trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

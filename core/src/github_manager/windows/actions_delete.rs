@@ -313,7 +313,7 @@ fn inspect(
     })
 }
 
-fn authorized_scope(
+pub(super) fn authorized_scope(
     account: u64,
     repository: &str,
     base: &str,

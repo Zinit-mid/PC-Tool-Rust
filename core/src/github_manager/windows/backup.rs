@@ -369,6 +369,7 @@ pub fn verify_release_backup(
 struct OpenBackup {
     root: PathBuf,
     _locks: Vec<File>,
+    _manifest: Option<File>,
     index: super::super::release_backup::BackupIndex,
 }
 
@@ -388,10 +389,10 @@ fn open_backup(manifest: &Path, cancel: &CancelToken) -> Result<OpenBackup, Erro
     let folder = crate::cleanup::folder_guard::check(folder).map_err(Error::other)?;
     let root = PathBuf::from(folder);
     let _locks = lock_local_folder(&root)?;
-    let manifest = open_local_file(&root.join("manifest.json")).map_err(local_error)?;
+    let mut manifest = open_local_file(&root.join("manifest.json")).map_err(local_error)?;
     let limit = 16 * 1024 * 1024;
     let mut data = Vec::new();
-    manifest
+    (&mut manifest)
         .take(limit + 1)
         .read_to_end(&mut data)
         .map_err(local_error)?;
@@ -401,6 +402,7 @@ fn open_backup(manifest: &Path, cancel: &CancelToken) -> Result<OpenBackup, Erro
     Ok(OpenBackup {
         root,
         _locks,
+        _manifest: Some(manifest),
         index: BackupIndex::parse(&data)?,
     })
 }
@@ -455,6 +457,48 @@ pub(super) fn verify_artifact_backup(
     super::super::release_backup::with_verified_zip(
         &mut input, &metadata, expected, cancel, use_backup,
     )
+}
+
+pub(super) fn with_verified_release(
+    path: &Path,
+    identity: (u64, u64, &str),
+    asset: Option<&AssetMetadata>,
+    cancel: &CancelToken,
+    action: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let backup = open_backup(&path.join("manifest.json"), cancel)?;
+    let (repository_id, release_id, tag) = identity;
+    if backup.index.repository_id != repository_id || !backup.index.matches_release(release_id, tag)
+    {
+        return Err(Error::other("Manifest không khớp kho hoặc bản phát hành."));
+    }
+    let Some(asset) = asset else {
+        if !backup.index.assets.is_empty() {
+            return Err(Error::other("Bản sao có tệp đính kèm. Hãy quét lại."));
+        }
+        cancel.check()?;
+        return action();
+    };
+    let digest = asset
+        .digest
+        .as_deref()
+        .and_then(crate::update::parse_sha256)
+        .ok_or_else(|| Error::other("GitHub không cung cấp SHA-256 của tệp."))?;
+    let saved = backup
+        .index
+        .assets
+        .iter()
+        .find(|entry| {
+            entry.remote_id == asset.id
+                && entry.size == asset.size
+                && entry.github_digest_verified
+                && entry.sha256.eq_ignore_ascii_case(&digest)
+        })
+        .ok_or_else(|| Error::other("Chưa xác minh bản sao tệp theo SHA-256 GitHub."))?;
+    let mut input = open_local_file(&backup.root.join(&saved.path)).map_err(local_error)?;
+    copy_verified(&mut input, &mut std::io::sink(), asset, cancel)?;
+    cancel.check()?;
+    action()
 }
 
 fn recover_files(
@@ -1089,6 +1133,7 @@ mod tests {
         let backup = OpenBackup {
             root: fixture.path.clone(),
             _locks: vec![],
+            _manifest: None,
             index,
         };
         let outcome =

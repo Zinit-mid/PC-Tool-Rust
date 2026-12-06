@@ -20,6 +20,8 @@ Trong báo cáo **Xem trước lượt chạy Actions**, nút **Kiểm tra để
 
 **Xem trước bản phát hành** dùng ngày công bố, mặc định giữ 5 bản ổn định và 2 bản thử nghiệm mới nhất, với ngưỡng tuổi 90 ngày. Báo cáo giữ bản Latest, bản ghim, bản nháp và bản có bộ cài hoặc tệp nhận diện được của updater. Mọi bản phát hành của kho PC Tool được giữ để bảo vệ bộ cài và khả năng quay lui. Khi GitHub chưa xác minh được Latest, báo cáo giữ các bản phát hành để xem lại dữ liệu.
 
+Với bản phát hành ngoài diện giữ, **Kiểm tra để xóa Release** chỉ áp dụng khi Release không có tệp đính kèm và xác minh được tag Git. **Kiểm tra để xóa tệp** chỉ áp dụng cho một tệp log hoặc văn bản phụ trợ chưa được tải, có SHA-256 do GitHub cung cấp. PC Tool sao lưu trước, kiểm tra lại bản Latest rồi xác minh kết quả sau DELETE. Tag Git được giữ nguyên.
+
 **Xem trước phiên bản package** mặc định giữ 5 phiên bản mới nhất. Báo cáo giữ các phiên bản có tag container, có ID ghim hoặc thiếu dữ liệu cần thiết. Phiên bản container không có tag có thể vẫn được tham chiếu qua digest. Trạng thái cần xem xét yêu cầu kiểm tra dự án, workflow và deployment đang sử dụng phiên bản đó.
 
 Ở **Bản phát hành**, bấm **Sao lưu** trên dòng cần lưu và chọn một thư mục con trên ổ cục bộ hoặc USB. PC Tool tạo thư mục riêng cho bản sao, kiểm tra dung lượng trống, tải từng tệp và ghi `manifest.json` sau khi tất cả tệp đạt kiểm tra. Manifest ghi tag, metadata, tên tệp gốc, tên lưu cục bộ, kích thước và SHA-256. Cờ `github_digest_verified` cho biết đã đối chiếu với checksum từ GitHub. Khi GitHub không cung cấp checksum, manifest ghi checksum tính từ tệp tải để kiểm tra bản sao về sau. Nút **Dừng** hủy bản sao chưa hoàn tất.
@@ -36,4 +38,4 @@ Có thể dùng các tệp đã phục hồi để tải lại lên Release khi 
 
 ## Nhật ký GitHub
 
-Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact, xóa Artifact, xóa lượt chạy Actions và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Thao tác xóa ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.
+Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact, xóa Artifact, xóa lượt chạy Actions, xóa Release, xóa tệp Release và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Thao tác xóa ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.

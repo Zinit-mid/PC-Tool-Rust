@@ -48,6 +48,7 @@ async fn github_connect(state: State<'_, AppState>, token: String) -> Result<Acc
     state.github_cache.discard();
     state.github_artifact.discard();
     state.github_workflow.discard();
+    state.github_release.discard();
     tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
         .await
         .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
@@ -70,6 +71,7 @@ fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), Str
     state.github_cache.discard();
     state.github_artifact.discard();
     state.github_workflow.discard();
+    state.github_release.discard();
     github_manager::disconnect(account)
 }
 
@@ -297,6 +299,7 @@ fn github_discard_cache_delete(state: State<'_, AppState>) {
     state.github_cache.discard();
     state.github_artifact.discard();
     state.github_workflow.discard();
+    state.github_release.discard();
 }
 
 #[tauri::command]
@@ -489,6 +492,7 @@ fn github_prepare_actions_delete(
     state.github_cache.discard();
     state.github_artifact.discard();
     state.github_workflow.discard();
+    state.github_release.discard();
     let artifacts = Arc::clone(&state.github_artifact);
     let workflows = Arc::clone(&state.github_workflow);
     state.jobs.start_timed(
@@ -541,6 +545,7 @@ async fn github_execute_actions_delete(
     let Some(directory) = path_text(picked)? else {
         state.github_artifact.discard();
         state.github_workflow.discard();
+        state.github_release.discard();
         return Ok(None);
     };
     let artifacts = Arc::clone(&state.github_artifact);
@@ -577,6 +582,96 @@ async fn github_execute_actions_delete(
                 crate::bridge::findings::read_output(
                     result,
                     "Đã lưu bản sao và xác minh mục Actions được xóa.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_prepare_release_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    release_id: String,
+    asset_id: Option<String>,
+    options: github_manager::ReleasePreviewOptions,
+) -> Result<u64, String> {
+    let id = release_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID Release không hợp lệ.")?;
+    let attachment = asset_id
+        .as_deref()
+        .map(str::parse::<u64>)
+        .transpose()
+        .map_err(|_| "ID tệp không hợp lệ.")?;
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    let plans = Arc::clone(&state.github_release);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra trước khi xóa dữ liệu Release",
+        move |progress, cancel| {
+            let result = github_manager::prepare_release_delete(
+                &plans,
+                account,
+                &repository,
+                (id, attachment),
+                options,
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa dữ liệu Release.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_execute_release_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu Release trước khi xóa")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        state.github_release.discard();
+        return Ok(None);
+    };
+    let plans = Arc::clone(&state.github_release);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu và xóa dữ liệu Release",
+            move |progress, cancel| {
+                let result = github_manager::execute_release_delete(
+                    &plans,
+                    account,
+                    (&plan_id, &confirmation),
+                    &directory,
+                    || !settings.safe_mode(),
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã lưu bản sao và xác minh dữ liệu Release được xóa.",
                 )
             },
         )
@@ -1961,6 +2056,8 @@ pub fn run() {
             github_execute_cache_delete,
             github_preview_actions,
             github_preview_releases,
+            github_prepare_release_delete,
+            github_execute_release_delete,
             github_preview_packages,
             github_backup_release,
             github_backup_artifact,

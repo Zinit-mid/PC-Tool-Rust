@@ -21,6 +21,8 @@
     "allow-github-execute-cache-delete",
     "allow-github-preview-actions",
     "allow-github-preview-releases",
+    "allow-github-prepare-release-delete",
+    "allow-github-execute-release-delete",
     "allow-github-preview-packages",
     "allow-github-backup-release",
     "allow-github-backup-artifact",

@@ -18,6 +18,8 @@ pub const COMMANDS: &[&str] = &[
     "github_execute_cache_delete",
     "github_preview_actions",
     "github_preview_releases",
+    "github_prepare_release_delete",
+    "github_execute_release_delete",
     "github_preview_packages",
     "github_backup_release",
     "github_backup_artifact",

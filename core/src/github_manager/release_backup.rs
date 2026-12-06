@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::framework::{CancelToken, Error};
 use crate::sha256::Sha256;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub(super) struct ReleaseMetadata {
     pub id: u64,
     pub tag_name: String,
@@ -195,6 +195,13 @@ impl BackupIndex {
     #[cfg(windows)]
     pub fn is_workflow_log(&self, id: u64) -> bool {
         self.workflow_log.as_ref().is_some_and(|run| run.id == id)
+    }
+
+    #[cfg(windows)]
+    pub fn matches_release(&self, id: u64, tag: &str) -> bool {
+        self.release
+            .as_ref()
+            .is_some_and(|release| release.id == id && release.tag_name == tag)
     }
 
     pub fn id(&self) -> u64 {

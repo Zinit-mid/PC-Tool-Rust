@@ -27,6 +27,8 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 
 - Xóa một lượt chạy Actions lỗi hoặc bị hủy có xác nhận. Chỉ áp dụng cho pull request đã đóng và lượt chạy không còn Artifact. Bắt buộc lưu ZIP log và manifest trước khi xóa.
 
+- Bước 1 có xóa Release không có tệp đính kèm hoặc xóa một tệp log/văn bản phụ trợ, bắt buộc sao lưu, giữ tag Git và bảo vệ Latest, updater và kho PC Tool.
+
 ## Kiểm chứng
 
 - Linux: kiểm tra cú pháp JavaScript và định dạng các tệp Rust đã sửa. `cargo fmt --all --check` báo định dạng có sẵn trong `core/src/system/process.rs`. Clippy có một cảnh báo có sẵn trong `core/src/perf/machine.rs`. Chạy kiểm thử workspace với quyền mở socket loopback cho test AI hiện có.
@@ -36,5 +38,5 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 ## Còn lại
 
 - Tổng quan nhiều kho và phân loại theo danh mục, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
-- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, xóa có xác nhận cho Releases, tài sản Release và Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, quản trị kho và phục hồi qua API GitHub.
+- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, mở rộng phạm vi xóa Release và xác minh phụ thuộc trước khi xóa phiên bản Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, quản trị kho và phục hồi qua API GitHub.
 - Mock HTTP nhiều tình huống, kiểm thử an toàn với repo thử nghiệm được cấp quyền và kiểm thử đóng gói/updater Windows. CI hiện có tạo EXE, manifest SHA-256 và phát hành theo số lượt chạy khi `main` đạt CI.

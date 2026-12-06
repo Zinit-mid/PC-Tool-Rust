@@ -11,6 +11,8 @@
 | `github_inventory` | `GET /repos/{owner}/{repo}/actions/artifacts`, `/actions/runs`, `/actions/caches`, `/releases`, `/branches` hoặc `/tags` |
 | `github_packages` | `GET /user/packages` hoặc `GET /orgs/{org}/packages` và endpoint `versions` tương ứng |
 | `github_preview_actions` | Đọc kho, lượt chạy và khi cần Artifacts. Báo cáo chính sách giữ theo workflow, tuổi và ID ghim. |
+| `github_prepare_release_delete` | Kiểm tra Release ngoài diện bảo vệ và lập kế hoạch cho một bản hoặc một tệp phụ trợ. |
+| `github_execute_release_delete` | Sao lưu, xác minh bằng chứng, gửi DELETE đúng loại đối tượng và đọc lại. Khi xóa Release, xác minh tag Git vẫn trỏ đến cùng đối tượng. |
 | `github_preview_releases` | Đọc các trang bản phát hành và đối chiếu Latest trước/sau lượt quét. |
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
 | `github_verify_release_backup` | Mở manifest bằng hộp thoại Windows, đọc và đối chiếu kích thước/SHA-256 của từng tệp cục bộ. |

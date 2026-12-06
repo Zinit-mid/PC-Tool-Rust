@@ -1911,7 +1911,7 @@ function renderGithub(container) {
   }
 
   async function openGithubAudit() {
-    const actions = { cache_delete: "Xóa Cache", artifact_backup: "Sao lưu Artifact", artifact_delete: "Xóa Artifact", workflow_delete: "Xóa lượt chạy Actions", release_backup: "Sao lưu Release" };
+    const actions = { cache_delete: "Xóa Cache", artifact_backup: "Sao lưu Artifact", artifact_delete: "Xóa Artifact", workflow_delete: "Xóa lượt chạy Actions", release_backup: "Sao lưu Release", release_delete: "Xóa Release", release_asset_delete: "Xóa tệp Release" };
     const results = { started: "Đang gửi yêu cầu", succeeded: "Thành công", failed: "Lỗi hoặc chưa xác minh", cancelled: "Đã dừng" };
     const choices = (label, dictionary) => el("select", { "aria-label": label },
       el("option", { value: "" }, "Tất cả"),
@@ -2079,13 +2079,11 @@ function renderGithub(container) {
       event.preventDefault();
       run(async () => {
         report.replaceChildren();
-        const done = await runRead("github_preview_releases", {
-          account: account(), repository, options: {
-            days: days.valueAsNumber, keep_stable: stable.valueAsNumber,
-            keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value,
-          },
-        }, report, "Xem trước bản phát hành");
-        if (done?.data) draw(done.data, 1);
+        const options = { days: days.valueAsNumber, keep_stable: stable.valueAsNumber,
+          keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value };
+        const done = await runRead("github_preview_releases",
+          { account: account(), repository, options }, report, "Xem trước bản phát hành");
+        if (done?.data) draw(done.data, 1, options);
       });
     } }, el("label", {}, "Số ngày kể từ khi công bố ", days),
     el("label", {}, "Giữ bản ổn định mới nhất ", stable),
@@ -2095,20 +2093,55 @@ function renderGithub(container) {
     box.append(form, report);
 
     const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
-    function draw(data, page) {
+    function draw(data, page, options) {
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
       const rows = data.entries.slice((page - 1) * 50, page * 50);
       report.replaceChildren(
         el("p", { class: "hint" }, number.format(data.review_count) + " bản cần xem xét trong " +
           data.repository + ". Dung lượng tệp của các bản này: " + bytes(data.review_bytes) + "."),
-        table(["Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước"],
+        table(["Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước", "Dọn dẹp"],
           rows.map((entry) => {
             const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
             const release = entry.assets?.length ? el("details", {}, el("summary", {}, title),
-              el("ul", {}, entry.assets.map((asset) => el("li", {}, asset.name + " · " + bytes(asset.size))))) : title;
-            return [release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason];
+              el("ul", {}, entry.assets.map((asset) => el("li", {}, asset.name + " · " + bytes(asset.size),
+                entry.review && asset.download_count === 0 && /\.(txt|log)$/i.test(asset.name)
+                  ? button("Kiểm tra để xóa tệp", () => remove(entry.id, String(asset.id), options)) : null)))) : title;
+            return [release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason,
+              entry.review && entry.assets?.length === 0
+                ? button("Kiểm tra để xóa Release", () => remove(entry.id, null, options)) : null];
           })),
-        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next)));
+        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options)));
+    }
+
+    async function remove(releaseId, assetId, options) {
+      const task = el("div", {});
+      report.prepend(task);
+      const accountId = account();
+      const prepared = await runRead("github_prepare_release_delete", {
+        account: accountId, repository, releaseId, assetId, options,
+      }, task, "Kiểm tra Release trước khi xóa");
+      if (!prepared?.data) return;
+      const plan = prepared.data;
+      const value = el("input", { type: "text", autocomplete: "off", "aria-label": "Nội dung xác nhận xóa Release" });
+      const agreed = await showModal(assetId ? "Xóa tệp Release" : "Xóa Release", [
+        el("p", {}, repository + " · " + plan.tag + (plan.title ? " · " + plan.title : "")),
+        el("p", {}, "PC Tool sao lưu trước khi xóa. Tag Git được giữ."),
+        el("label", {}, "Gõ chính xác " + plan.confirmation + " để xác nhận ", value),
+      ], "Chọn thư mục và xóa");
+      if (!agreed || value.value !== plan.confirmation) {
+        await invoke("github_discard_cache_delete");
+        task.replaceChildren(el("p", { class: "hint" }, agreed ? "Nội dung xác nhận không khớp." : "Đã bỏ kế hoạch xóa."));
+        return;
+      }
+      task.replaceChildren();
+      const job = await invoke("github_execute_release_delete", { account: accountId, planId: plan.plan, confirmation: value.value });
+      if (job == null) return;
+      const done = await watchJob(job, task, "Sao lưu và xóa dữ liệu Release");
+      if (done?.data) {
+        task.append(el("p", { class: "mono" }, done.data.path));
+        report.replaceChildren(task);
+        return loadInventory(1);
+      }
     }
   }
 

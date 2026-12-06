@@ -61,6 +61,12 @@ pub use windows::{
     prepare_workflow_delete,
 };
 
+#[cfg(windows)]
+pub use windows::{
+    ReleaseDeleteState, ReleaseDeletion, ReleasePlanView, execute_release_delete,
+    prepare_release_delete,
+};
+
 #[cfg(any(windows, test))]
 fn parse_pinned(text: &str) -> Result<std::collections::HashSet<u64>, &'static str> {
     if text.len() > 4096 {
@@ -210,10 +216,15 @@ pub struct InventoryRow {
 
 #[derive(Deserialize, Serialize)]
 pub struct ReleaseAsset {
+    #[serde(serialize_with = "serialize_github_id")]
     pub id: u64,
     pub name: String,
     pub size: Option<u64>,
     pub download_count: Option<u64>,
+}
+
+fn serialize_github_id<S: serde::Serializer>(id: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&id.to_string())
 }
 
 #[derive(Clone, Copy, Deserialize)]

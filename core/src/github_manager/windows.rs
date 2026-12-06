@@ -1,3 +1,9 @@
+mod release_delete;
+pub use release_delete::{
+    ReleaseDeleteState, ReleaseDeletion, ReleasePlanView, execute_release_delete,
+    prepare_release_delete,
+};
+
 mod actions_delete;
 pub use actions_delete::{
     ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, WorkflowDeleteState,

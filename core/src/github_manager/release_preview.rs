@@ -44,9 +44,10 @@ struct ReleaseDecision {
     bytes: Option<u64>,
     reason: &'static str,
     assets: Option<Vec<ReleaseAsset>>,
+    review: bool,
 }
 
-fn protected_asset(name: &str) -> bool {
+pub(super) fn protected_asset(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.contains("checksum")
         || name.contains("sha256")
@@ -60,6 +61,29 @@ fn protected_asset(name: &str) -> bool {
         || name.ends_with(".appinstaller")
         || name.ends_with(".msix")
         || name.ends_with(".msixbundle")
+}
+
+#[cfg(windows)]
+impl ReleasePreview {
+    pub(super) fn allows_review(&self, id: u64) -> bool {
+        let id = id.to_string();
+        self.entries
+            .iter()
+            .any(|entry| entry.id == id && entry.review)
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn safe_auxiliary_asset(name: &str, downloads: Option<u64>) -> bool {
+    let name = name.to_ascii_lowercase();
+    downloads == Some(0)
+        && !protected_asset(&name)
+        && !["manifest", "update", "signature", "changelog", "sums"]
+            .iter()
+            .any(|part| name.contains(part))
+        && [".log", ".txt"]
+            .iter()
+            .any(|extension| name.ends_with(extension))
 }
 
 pub(super) fn preview(
@@ -158,6 +182,7 @@ pub(super) fn preview(
                     "Cần xác minh updater, nhu cầu quay lui và sao lưu trước khi cân nhắc xóa",
                 ),
                 assets: release.assets,
+                review: reason.is_none(),
             },
         ));
     }
@@ -201,6 +226,22 @@ mod tests {
             keep_prerelease: 1,
             pinned: String::new(),
         }
+    }
+
+    #[test]
+    fn keeps_protected_or_downloaded_assets() {
+        assert!(safe_auxiliary_asset("job.log", Some(0)));
+        for name in [
+            "SHA256SUMS.txt",
+            "update.txt",
+            "release-manifest.txt",
+            "app.zip",
+            "installer.txt",
+        ] {
+            assert!(!safe_auxiliary_asset(name, Some(0)));
+        }
+        assert!(!safe_auxiliary_asset("job.log", Some(1)));
+        assert!(!safe_auxiliary_asset("job.log", None));
     }
 
     #[test]
