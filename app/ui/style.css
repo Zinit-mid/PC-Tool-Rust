@@ -335,3 +335,9 @@ details.nb-entry summary { cursor: pointer; }
 .speed-label { color: var(--muted); font-weight: 600; }
 .speed-value { font-size: 30px; font-weight: 700; color: var(--navy); }
 .speed-unit { font-size: 15px; font-weight: 600; color: var(--muted); }
+
+.github-data-groups button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+  color: #fff;
+}

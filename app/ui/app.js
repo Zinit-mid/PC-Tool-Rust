@@ -1736,8 +1736,25 @@ function renderGithub(container) {
     ["artifacts", "Artifacts"], ["runs", "Lượt chạy Actions"], ["caches", "Cache"],
     ["releases", "Bản phát hành"], ["branches", "Nhánh"], ["tags", "Thẻ"],
   ];
-  const kind = el("select", { "aria-label": "Nhóm dữ liệu" },
-    groups.map(([value, label]) => el("option", { value }, label)));
+  let selectedGroup = groups[0][0];
+  const groupButtons = groups.map(([value, label]) => el("button", {
+    type: "button",
+    "aria-pressed": String(value === selectedGroup),
+    onClick: () => run(async () => {
+      if (value === selectedGroup) return;
+      selectedGroup = value;
+      groupButtons.forEach((control, index) => {
+        control.setAttribute("aria-pressed", String(groups[index][0] === value));
+      });
+      inventoryPage = 1;
+      cleanupPreviewControls();
+      inventoryView.querySelector(".github-backup-result")?.replaceChildren();
+      inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
+      return loadInventory(1);
+    }),
+  }, label));
+  const groupPicker = el("div", { class: "row github-data-groups", role: "group",
+    "aria-label": "Nhóm dữ liệu" }, groupButtons);
   let repoPage = 1;
   let inventoryPage = 1;
   let repository = null;
@@ -1747,7 +1764,8 @@ function renderGithub(container) {
   async function run(action) {
     if (busy) return;
     busy = true;
-    accounts.disabled = kind.disabled = true;
+    accounts.disabled = true;
+    groupButtons.forEach((control) => { control.disabled = true; });
     container.setAttribute("aria-busy", "true");
     status.className = "hint";
     status.textContent = "Đang xử lý…";
@@ -1758,7 +1776,8 @@ function renderGithub(container) {
       status.textContent = errorText(error);
     } finally {
       busy = false;
-      accounts.disabled = kind.disabled = false;
+      accounts.disabled = false;
+      groupButtons.forEach((control) => { control.disabled = false; });
       container.setAttribute("aria-busy", "false");
     }
   }
@@ -1953,7 +1972,8 @@ function renderGithub(container) {
     inventoryPage = 1;
     inventoryView.replaceChildren(el("div", { class: "card" },
       el("h3", {}, name),
-      el("div", { class: "row" }, kind, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
+      groupPicker,
+      el("div", { class: "row" }, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
       el("div", { class: "github-cleanup-preview" }),
       el("div", { class: "github-backup-result" }),
       el("div", { class: "github-inventory-result" })));
@@ -1963,7 +1983,7 @@ function renderGithub(container) {
 
   async function loadInventory(page) {
     const result = inventoryView.querySelector(".github-inventory-result");
-    const group = kind.value;
+    const group = selectedGroup;
     const data = await invoke("github_inventory", { account: account(), repository, kind: group, page });
     inventoryPage = page;
     const canBackup = ["releases", "artifacts", "runs"].includes(group);
@@ -2143,7 +2163,7 @@ function renderGithub(container) {
   function cleanupPreviewControls() {
     const box = inventoryView.querySelector(".github-cleanup-preview");
     box.replaceChildren();
-    const group = kind.value;
+    const group = selectedGroup;
     if (group === "releases") {
       releasePreviewControls(box);
       return;
@@ -2177,7 +2197,12 @@ function renderGithub(container) {
       scanningRuns ? "Giữ lượt thành công mỗi workflow " : "Giữ mỗi workflow và tên artifact ", keep),
     el("label", {}, "ID ghim cho lần xem trước này ", pinned),
     el("button", { type: "submit" }, "Xem trước " + label));
-    box.append(form, report);
+    box.append(form);
+    if (scanningCache) {
+      box.append(el("p", { class: "hint" },
+        "Sau khi xem trước, tìm nút Xóa cache ở cột Dọn dẹp. Chỉ các dòng đủ điều kiện mới có nút này."));
+    }
+    box.append(report);
 
     function draw(data, page, policy) {
       const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
@@ -2190,9 +2215,13 @@ function renderGithub(container) {
         : ["Tên", "ID", "Ngày tạo", ...(scanningRuns ? [] : ["Dung lượng"]), "Kết quả xem trước", "Dọn dẹp"];
       report.replaceChildren(
         el("p", { class: "hint" }, summary),
+        ...(scanningCache && data.review_count === 0
+          ? [el("p", { class: "hint" }, "Không có cache đủ điều kiện để xóa theo tùy chọn hiện tại.")]
+          : []),
         table(headings, visible.map((entry) => scanningCache
           ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason,
-            entry.review ? button("Kiểm tra để xóa", () => confirmRemoval(entry.id, policy)) : null]
+            entry.review ? el("button", { type: "button", class: "danger",
+              onClick: () => run(() => confirmRemoval(entry.id, policy)) }, "Xóa cache") : null]
           : [entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason,
             entry.review ? button("Kiểm tra để xóa", () => confirmRemoval(entry.id, policy)) : null])),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, policy)));
@@ -2385,12 +2414,6 @@ function renderGithub(container) {
     }
   }
 
-  kind.addEventListener("change", () => {
-    inventoryPage = 1;
-    cleanupPreviewControls();
-    inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
-    run(() => loadInventory(1));
-  });
   accounts.addEventListener("change", () => {
     resetViews();
     invoke("github_discard_cache_delete").catch(() => {});
