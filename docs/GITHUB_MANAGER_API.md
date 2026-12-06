@@ -15,6 +15,9 @@
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
 | `github_verify_release_backup` | Mở manifest bằng hộp thoại Windows, đọc và đối chiếu kích thước/SHA-256 của từng tệp cục bộ. |
 | `github_recover_release_backup` | Chọn manifest và thư mục, sau đó phục hồi các tệp đã xác minh vào thư mục mới. |
+| `github_backup_artifact` | Chọn thư mục, đọc metadata Artifact và tải ZIP từ `GET /repos/{owner}/{repo}/actions/artifacts/{id}/zip`. |
+| `github_audit` | Đọc các sự kiện GitHub đã lưu trong nhật ký PC Tool theo bộ lọc. |
+| `github_export_audit` | Xuất CSV, JSON hoặc HTML sang thư mục được chọn. |
 | `github_backup_release` | Chọn thư mục bằng hộp thoại Windows, tải metadata và các asset theo ID, cuối cùng ghi manifest cục bộ. |
 | `github_prepare_cache_delete` | Chỉ đọc tài khoản, kho, Cache, Actions và Branches để lập kế hoạch một ID. |
 | `github_execute_cache_delete` | Tiêu thụ kế hoạch đã xác nhận, đọc lại toàn bộ điều kiện, `DELETE /repos/{owner}/{repo}/actions/caches/{cache_id}` và đọc lại để xác minh. |
@@ -28,3 +31,5 @@ Rust gọi bản curl trong System32 với argv riêng và truyền header xác 
 Sao lưu tệp dùng `GET /repos/{owner}/{repo}/releases/{id}/assets` để đọc danh sách, rồi `GET /repos/{owner}/{repo}/releases/assets/{asset_id}` với media type nhị phân. Nếu API trả HTTP 302, Rust kiểm tra hostname và mở một yêu cầu riêng tới kho tệp GitHub qua HTTPS. Chỉ yêu cầu tới GitHub API mang PAT. [REST release assets](https://docs.github.com/en/rest/releases/assets)
 
 Kế hoạch xóa Cache giữ ID kho, tài khoản, dấu vân tay token và dữ liệu cache trong bộ nhớ. Nhật ký dùng các ID của kế hoạch, tài khoản, kho và cache. Lỗi mạng khi gửi DELETE có thể để lại trạng thái chưa xác định, nên PC Tool yêu cầu quét lại và không tự thử DELETE lần nữa. [REST Actions cache](https://docs.github.com/en/rest/actions/cache)
+
+Endpoint tải Artifact dùng `application/vnd.github+json` để lấy chuyển hướng. Yêu cầu tải ZIP tiếp theo chỉ gửi đến máy chủ lưu trữ đã được kiểm tra. PAT chỉ dùng cho GitHub API. [REST Actions artifact](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact)

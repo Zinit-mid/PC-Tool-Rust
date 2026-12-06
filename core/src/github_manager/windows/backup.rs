@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::ptr::null_mut;
 
+use super::super::audit::{self, AuditAction};
 use super::super::{
     Repository,
     release_backup::{
-        AssetMetadata, Manifest, ReleaseBackup, ReleaseMetadata, SavedAsset, copy_verified,
+        ArtifactManifest, ArtifactMetadata, AssetMetadata, Manifest, ReleaseBackup,
+        ReleaseMetadata, SavedAsset, copy_verified, copy_verified_zip, signed_artifact_url,
         signed_release_url,
     },
 };
@@ -70,14 +72,145 @@ pub fn backup_release(
         let result = download_release(root, &directory, &base, release_id, token, progress, cancel);
         result.map_err(|error| error.to_string())
     });
-    match result {
+    let result = match result {
         Ok(backup) => Ok(backup),
         Err(_) if cancel.is_cancelled() => Err(Error::Cancelled),
         Err(error) => Err(Error::other(error)),
-    }
+    };
+    audit::record(
+        AuditAction::ReleaseBackup,
+        audit::operation_result(&result),
+        account,
+        repository,
+        release_id,
+        None,
+        result.as_ref().ok().map(|backup| backup.bytes),
+    );
+    result
 }
 
-fn lock_local_folder(root: &Path) -> Result<Vec<File>, Error> {
+pub fn backup_artifact(
+    account: u64,
+    repository: &str,
+    artifact_id: u64,
+    directory: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<ReleaseBackup, Error> {
+    cancel.check()?;
+    if artifact_id == 0 || !valid_repository(repository) {
+        return Err(Error::other("Kho mã hoặc ID Artifact không hợp lệ."));
+    }
+    let directory = crate::cleanup::folder_guard::check(directory).map_err(Error::other)?;
+    let root = Path::new(&directory);
+    let _locks = lock_local_folder(root)?;
+    let base = format!("https://api.github.com/repos/{repository}");
+    let result = with_token(account, |token| {
+        Ok(download_artifact(
+            root,
+            &directory,
+            &base,
+            artifact_id,
+            token,
+            progress,
+            cancel,
+        ))
+    });
+    let result = match result {
+        Ok(Ok(backup)) => Ok(backup),
+        Ok(Err(_)) | Err(_) if cancel.is_cancelled() => Err(Error::Cancelled),
+        Ok(Err(error)) => Err(error),
+        Err(error) => Err(Error::other(error)),
+    };
+    audit::record(
+        AuditAction::ArtifactBackup,
+        audit::operation_result(&result),
+        account,
+        repository,
+        artifact_id,
+        None,
+        result.as_ref().ok().map(|backup| backup.bytes),
+    );
+    result
+}
+
+fn download_artifact(
+    root: &Path,
+    directory: &str,
+    base: &str,
+    artifact_id: u64,
+    token: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<ReleaseBackup, Error> {
+    progress("Đang đọc metadata của Artifact…");
+    let repo: Repository = serde_json::from_str(&get(base, token).map_err(Error::other)?.body)
+        .map_err(|_| Error::other("GitHub trả metadata kho mã không hợp lệ."))?;
+    cancel.check()?;
+    let endpoint = format!("{base}/actions/artifacts/{artifact_id}");
+    let artifact: ArtifactMetadata =
+        serde_json::from_str(&get(&endpoint, token).map_err(Error::other)?.body)
+            .map_err(|_| Error::other("GitHub trả metadata Artifact không hợp lệ."))?;
+    if artifact.id != artifact_id {
+        return Err(Error::other("ID Artifact không khớp dữ liệu GitHub."));
+    }
+    let stamp = crate::hardware::unix_now();
+    if artifact.expired
+        || artifact
+            .expires_at
+            .as_deref()
+            .and_then(crate::hardware::parse_iso8601)
+            .is_some_and(|expires| expires <= stamp)
+    {
+        return Err(Error::other(
+            "Artifact đã hết hạn. GitHub không còn cung cấp bản tải.",
+        ));
+    }
+    check_free_space(directory, artifact.size_in_bytes)?;
+    cancel.check()?;
+    let path = root.join(format!("pctool-artifact-{}-{artifact_id}-{stamp}", repo.id));
+    fs::create_dir(&path).map_err(local_error)?;
+    let mut backup = PendingBackup {
+        path,
+        created: Vec::new(),
+        committed: false,
+    };
+    let _lock = lock_directory(&backup.path)?;
+    let asset = AssetMetadata {
+        id: artifact.id,
+        name: format!("{}.zip", artifact.name),
+        size: artifact.size_in_bytes,
+        digest: artifact.digest.clone(),
+    };
+    progress("Đang tải và xác minh ZIP của Artifact…");
+    let mut file = backup.create(&format!("artifact-{artifact_id}.zip"))?;
+    let saved = download_asset(
+        &format!("{endpoint}/zip"),
+        token,
+        &mut file,
+        &asset,
+        DownloadKind::Artifact,
+        cancel,
+    )?;
+    file.sync_all().map_err(local_error)?;
+    if file.metadata().map_err(local_error)?.len() != saved.size {
+        return Err(Error::other("Kích thước ZIP đã lưu không khớp bản tải."));
+    }
+    drop(file);
+    cancel.check()?;
+    backup.manifest(&ArtifactManifest {
+        schema_version: 1, repository_id: repo.id, repository: repo.full_name, downloaded_at_unix: stamp,
+        artifact, assets: vec![saved],
+        recovery: "Kiểm tra SHA-256 và phục hồi ZIP vào thư mục cục bộ. GitHub không khôi phục được Artifact nguyên trạng từ bản sao này.",
+    })?;
+    Ok(ReleaseBackup {
+        path: backup.path.to_string_lossy().into_owned(),
+        assets: 1,
+        bytes: asset.size,
+    })
+}
+
+pub(super) fn lock_local_folder(root: &Path) -> Result<Vec<File>, Error> {
     let mut ancestors = root
         .ancestors()
         .filter(|path| !path.as_os_str().is_empty())
@@ -117,7 +250,7 @@ fn open_backup(manifest: &Path, cancel: &CancelToken) -> Result<OpenBackup, Erro
     cancel.check()?;
     if manifest.file_name().and_then(|name| name.to_str()) != Some("manifest.json") {
         return Err(Error::other(
-            "Hãy chọn tệp manifest.json của bản sao Release.",
+            "Hãy chọn tệp manifest.json của bản sao GitHub.",
         ));
     }
     let folder = manifest
@@ -176,10 +309,7 @@ fn recover_files(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| Error::other("Giờ hệ thống không hợp lệ."))?
         .as_millis();
-    let path = destination_root.join(format!(
-        "pctool-recovered-{}-{stamp}",
-        backup.index.release.id
-    ));
+    let path = destination_root.join(format!("pctool-recovered-{}-{stamp}", backup.index.id()));
     fs::create_dir(&path).map_err(local_error)?;
     let mut output = PendingBackup {
         path,
@@ -264,9 +394,10 @@ fn verify_files(
             state,
         });
     }
+    let title = index.title().to_owned();
     Ok(BackupVerification {
         repository: index.repository,
-        tag: index.release.tag_name,
+        tag: title,
         rows,
         verified,
     })
@@ -356,7 +487,14 @@ fn download_release(
         ));
         let mut file = backup.create(&asset.local_name())?;
         let asset_url = format!("{base}/releases/assets/{}", asset.id);
-        let output = download_asset(&asset_url, token, &mut file, asset, cancel)?;
+        let output = download_asset(
+            &asset_url,
+            token,
+            &mut file,
+            asset,
+            DownloadKind::Release,
+            cancel,
+        )?;
         file.sync_all().map_err(local_error)?;
         if file.metadata().map_err(local_error)?.len() != output.size {
             return Err(Error::other("Kích thước tệp đã lưu không khớp bản tải."));
@@ -374,15 +512,7 @@ fn download_release(
         assets: saved,
         recovery: PACKING_HINT,
     };
-    let final_manifest = backup.path.join("manifest.json");
-    let temp_manifest = backup.path.join("manifest.json.tmp");
-    let mut file = backup.create("manifest.json.tmp")?;
-    serde_json::to_writer_pretty(&mut file, &manifest)
-        .map_err(|_| Error::other("Không ghi được manifest."))?;
-    file.sync_all().map_err(local_error)?;
-    drop(file);
-    publish_manifest(&temp_manifest, &final_manifest)?;
-    backup.committed = true;
+    backup.manifest(&manifest)?;
     Ok(ReleaseBackup {
         path: backup.path.to_string_lossy().into_owned(),
         assets: count,
@@ -405,7 +535,7 @@ fn check_free_space(directory: &str, size: u64) -> Result<(), Error> {
     Ok(())
 }
 
-fn publish_manifest(source: &Path, target: &Path) -> Result<(), Error> {
+pub(super) fn publish_manifest(source: &Path, target: &Path) -> Result<(), Error> {
     use std::os::windows::ffi::OsStrExt;
     let source = source
         .as_os_str()
@@ -454,6 +584,20 @@ struct PendingBackup {
 }
 
 impl PendingBackup {
+    fn manifest(&mut self, value: &impl serde::Serialize) -> Result<(), Error> {
+        let mut file = self.create("manifest.json.tmp")?;
+        serde_json::to_writer_pretty(&mut file, value)
+            .map_err(|_| Error::other("Không ghi được manifest."))?;
+        file.sync_all().map_err(local_error)?;
+        drop(file);
+        publish_manifest(
+            &self.path.join("manifest.json.tmp"),
+            &self.path.join("manifest.json"),
+        )?;
+        self.committed = true;
+        Ok(())
+    }
+
     fn create(&mut self, name: &str) -> Result<File, Error> {
         let path = self.path.join(name);
         let file = OpenOptions::new()
@@ -478,11 +622,18 @@ impl Drop for PendingBackup {
     }
 }
 
+#[derive(Clone, Copy)]
+enum DownloadKind {
+    Release,
+    Artifact,
+}
+
 fn download_asset(
     url: &str,
     token: &str,
     file: &mut File,
     asset: &AssetMetadata,
+    kind: DownloadKind,
     cancel: &CancelToken,
 ) -> Result<SavedAsset, Error> {
     let _request = REQUEST
@@ -491,29 +642,35 @@ fn download_asset(
     if !super::valid_token(token) {
         return Err(Error::other("Token GitHub không đúng định dạng."));
     }
-    let (mut reply, response) = AssetResponse::open(url, Some(token))?;
+    let (mut reply, response) = AssetResponse::open(url, Some(token), kind)?;
     if response.status == 200 {
-        return reply.save(file, asset, cancel);
+        return reply.save(file, asset, kind, cancel);
     }
     let redirect = response
         .location
-        .filter(|target| response.status == 302 && signed_release_url(target))
+        .filter(|target| {
+            response.status == 302
+                && match kind {
+                    DownloadKind::Release => signed_release_url(target),
+                    DownloadKind::Artifact => signed_artifact_url(target),
+                }
+        })
         .ok_or_else(|| {
             Error::other(format!(
-                "Không tải được tệp phát hành (HTTP {}).",
+                "Không tải được tệp sao lưu (HTTP {}).",
                 response.status
             ))
         })?;
     drop(reply);
     cancel.check()?;
-    let (mut reply, response) = AssetResponse::open(&redirect, None)?;
+    let (mut reply, response) = AssetResponse::open(&redirect, None, kind)?;
     if response.status != 200 {
         return Err(Error::other(format!(
-            "Máy chủ tệp phát hành trả HTTP {}.",
+            "Máy chủ tệp sao lưu trả HTTP {}.",
             response.status
         )));
     }
-    reply.save(file, asset, cancel)
+    reply.save(file, asset, kind, cancel)
 }
 
 struct AssetResponse {
@@ -527,7 +684,7 @@ struct Headers {
 }
 
 impl AssetResponse {
-    fn open(url: &str, token: Option<&str>) -> Result<(Self, Headers), Error> {
+    fn open(url: &str, token: Option<&str>, kind: DownloadKind) -> Result<(Self, Headers), Error> {
         let process = Command::new(system_curl().map_err(Error::other)?)
             .creation_flags(0x08000000)
             .env_remove("SSLKEYLOGFILE")
@@ -567,7 +724,11 @@ impl AssetResponse {
             .take()
             .ok_or_else(|| Error::other("Không mở được yêu cầu tải tệp."))?;
         if let Some(token) = token {
-            writeln!(input, "header = \"Authorization: Bearer {token}\"\nheader = \"Accept: application/octet-stream\"\nheader = \"X-GitHub-Api-Version: 2022-11-28\"")
+            let accept = match kind {
+                DownloadKind::Release => "application/octet-stream",
+                DownloadKind::Artifact => "application/vnd.github+json",
+            };
+            writeln!(input, "header = \"Authorization: Bearer {token}\"\nheader = \"Accept: {accept}\"\nheader = \"X-GitHub-Api-Version: 2022-11-28\"")
                 .map_err(|_| Error::other("Không gửi được yêu cầu tải tệp."))?;
         }
         writeln!(input, "url = \"{url}\"")
@@ -588,13 +749,17 @@ impl AssetResponse {
         &mut self,
         file: &mut File,
         asset: &AssetMetadata,
+        kind: DownloadKind,
         cancel: &CancelToken,
     ) -> Result<SavedAsset, Error> {
         let mut body = self
             .body
             .take()
             .ok_or_else(|| Error::other("Không đọc được tệp tải."))?;
-        let saved = copy_verified(&mut body, file, asset, cancel)?;
+        let saved = match kind {
+            DownloadKind::Release => copy_verified(&mut body, file, asset, cancel),
+            DownloadKind::Artifact => copy_verified_zip(&mut body, file, asset, cancel),
+        }?;
         let status = self
             .process
             .wait()

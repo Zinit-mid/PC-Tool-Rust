@@ -18,6 +18,37 @@ pub(super) struct ReleaseMetadata {
     pub published_at: Option<String>,
 }
 
+#[cfg(windows)]
+#[derive(Deserialize, Serialize)]
+pub(super) struct ArtifactMetadata {
+    pub id: u64,
+    pub name: String,
+    pub size_in_bytes: u64,
+    pub expired: bool,
+    pub created_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub digest: Option<String>,
+    pub workflow_run: Option<ArtifactWorkflow>,
+}
+
+#[cfg(windows)]
+#[derive(Deserialize, Serialize)]
+pub(super) struct ArtifactWorkflow {
+    pub id: u64,
+}
+
+#[cfg(windows)]
+#[derive(Serialize)]
+pub(super) struct ArtifactManifest {
+    pub schema_version: u32,
+    pub repository_id: u64,
+    pub repository: String,
+    pub downloaded_at_unix: i64,
+    pub artifact: ArtifactMetadata,
+    pub assets: Vec<SavedAsset>,
+    pub recovery: &'static str,
+}
+
 #[derive(Deserialize)]
 pub(super) struct AssetMetadata {
     pub id: u64,
@@ -66,7 +97,8 @@ pub(super) struct BackupIndex {
     pub schema_version: u32,
     pub repository_id: u64,
     pub repository: String,
-    pub release: BackupReleaseIdentity,
+    release: Option<BackupReleaseIdentity>,
+    artifact: Option<BackupArtifactIdentity>,
     pub assets: Vec<SavedAsset>,
 }
 
@@ -76,15 +108,30 @@ pub(super) struct BackupReleaseIdentity {
     pub tag_name: String,
 }
 
+#[derive(Deserialize)]
+struct BackupArtifactIdentity {
+    id: u64,
+    name: String,
+}
+
 impl BackupIndex {
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
         let index: Self = serde_json::from_slice(data)
-            .map_err(|_| Error::other("Manifest không đúng định dạng bản sao Release."))?;
+            .map_err(|_| Error::other("Manifest không đúng định dạng bản sao GitHub."))?;
+        let identity = match (&index.release, &index.artifact) {
+            (Some(release), None) => release.id > 0 && !release.tag_name.is_empty(),
+            (None, Some(artifact)) => {
+                artifact.id > 0
+                    && !artifact.name.is_empty()
+                    && index.assets.len() == 1
+                    && index.assets[0].remote_id == artifact.id
+            }
+            _ => false,
+        };
         if index.schema_version != 1
             || index.repository_id == 0
-            || index.release.id == 0
+            || !identity
             || index.repository.is_empty()
-            || index.release.tag_name.is_empty()
             || index.assets.len() > 10000
         {
             return Err(Error::other(
@@ -93,9 +140,14 @@ impl BackupIndex {
         }
         let mut ids = std::collections::HashSet::new();
         for asset in &index.assets {
+            let expected_path = if index.artifact.is_some() {
+                format!("artifact-{}.zip", asset.remote_id)
+            } else {
+                format!("asset-{}.bin", asset.remote_id)
+            };
             if asset.remote_id == 0
                 || !ids.insert(asset.remote_id)
-                || asset.path != format!("asset-{}.bin", asset.remote_id)
+                || asset.path != expected_path
                 || asset.sha256.len() != 64
                 || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
             {
@@ -105,6 +157,22 @@ impl BackupIndex {
             }
         }
         Ok(index)
+    }
+
+    pub fn id(&self) -> u64 {
+        self.release
+            .as_ref()
+            .map(|source| source.id)
+            .or_else(|| self.artifact.as_ref().map(|source| source.id))
+            .unwrap_or_default()
+    }
+
+    pub fn title(&self) -> &str {
+        self.release
+            .as_ref()
+            .map(|source| source.tag_name.as_str())
+            .or_else(|| self.artifact.as_ref().map(|source| source.name.as_str()))
+            .unwrap_or_default()
     }
 }
 
@@ -185,26 +253,66 @@ fn is_windows_filename(name: &str) -> bool {
         })
 }
 
-pub(super) fn signed_release_url(url: &str) -> bool {
+fn signed_storage_host(url: &str) -> Option<&str> {
     if url.len() > 8192
         || url
             .bytes()
             .any(|byte| !byte.is_ascii_graphic() || matches!(byte, b'"' | b'\\' | b'#'))
     {
-        return false;
+        return None;
     }
-    let Some((host, path)) = url
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split_once('/'))
-    else {
-        return false;
-    };
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    (!path.is_empty()).then_some(host)
+}
+
+pub(super) fn signed_release_url(url: &str) -> bool {
     matches!(
-        host,
-        "release-assets.githubusercontent.com"
-            | "objects.githubusercontent.com"
-            | "github-releases.githubusercontent.com"
-    ) && !path.is_empty()
+        signed_storage_host(url),
+        Some(
+            "release-assets.githubusercontent.com"
+                | "objects.githubusercontent.com"
+                | "github-releases.githubusercontent.com"
+        )
+    )
+}
+
+pub(super) fn signed_artifact_url(url: &str) -> bool {
+    signed_storage_host(url).is_some_and(|host| {
+        if matches!(
+            host,
+            "pipelines.actions.githubusercontent.com"
+                | "results-receiver.actions.githubusercontent.com"
+        ) {
+            return true;
+        }
+        host.strip_prefix("productionresultssa")
+            .and_then(|account| account.strip_suffix(".blob.core.windows.net"))
+            .is_some_and(|suffix| {
+                !suffix.is_empty()
+                    && suffix.len() <= 3
+                    && suffix.bytes().all(|b| b.is_ascii_digit())
+            })
+    })
+}
+
+pub(super) fn copy_verified_zip(
+    reader: &mut impl Read,
+    target: &mut impl Write,
+    asset: &AssetMetadata,
+    cancel: &CancelToken,
+) -> Result<SavedAsset, Error> {
+    cancel.check()?;
+    let mut magic = [0u8; 4];
+    reader
+        .read_exact(&mut magic)
+        .map_err(|_| Error::other("Phản hồi Artifact không có tiêu đề ZIP đầy đủ."))?;
+    if !matches!(&magic, b"PK\x03\x04" | b"PK\x05\x06") {
+        return Err(Error::other("GitHub không trả nội dung ZIP của Artifact."));
+    }
+    let mut full = magic.as_slice().chain(reader);
+    let mut saved = copy_verified(&mut full, target, asset, cancel)?;
+    saved.path = format!("artifact-{}.zip", asset.id);
+    Ok(saved)
 }
 
 pub(super) fn copy_verified(
@@ -367,7 +475,8 @@ mod tests {
         });
         let index = BackupIndex::parse(&serde_json::to_vec(&valid).unwrap()).unwrap();
         assert_eq!(index.repository, "owner/repo");
-        assert_eq!(index.release.tag_name, "v1");
+        assert_eq!(index.title(), "v1");
+        assert_eq!(index.id(), 20);
         let mut invalid = valid.clone();
         invalid["assets"][0]["path"] = "../asset-42.bin".into();
         assert!(BackupIndex::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
@@ -421,6 +530,46 @@ mod tests {
                 "asset-8.bin"
             ]
         );
+    }
+
+    #[test]
+    fn artifacts_accept_only_constrained_storage_redirects() {
+        for url in [
+            "https://productionresultssa15.blob.core.windows.net/archive?sig=x",
+            "https://pipelines.actions.githubusercontent.com/archive",
+        ] {
+            assert!(signed_artifact_url(url));
+        }
+        for url in [
+            "https://arbitrary.blob.core.windows.net/archive",
+            "https://productionresultssa15.blob.core.windows.net.attacker.test/archive",
+            "https://productionresultssa15.blob.core.windows.net@attacker.test/archive",
+            "https://productionresultssabad.blob.core.windows.net/archive",
+        ] {
+            assert!(!signed_artifact_url(url));
+        }
+    }
+
+    #[test]
+    fn artifact_backup_keeps_zip_header_and_accepts_its_manifest() {
+        let bytes = b"PK\x03\x04example";
+        let cancel = CancelToken::new();
+        let mut result = Vec::new();
+        let metadata = asset(bytes.len() as u64, Some(crate::sha256::hex_of_bytes(bytes)));
+        let saved =
+            copy_verified_zip(&mut bytes.as_slice(), &mut result, &metadata, &cancel).unwrap();
+        assert_eq!(result, bytes);
+        assert_eq!(saved.path, "artifact-42.zip");
+        assert!(
+            copy_verified_zip(&mut &b"<html>bad"[..], &mut Vec::new(), &metadata, &cancel).is_err()
+        );
+        let manifest = serde_json::json!({
+            "schema_version": 1, "repository_id": 10, "repository": "owner/repo",
+            "artifact": {"id": 42, "name": "bundle"}, "assets": [saved],
+        });
+        let index = BackupIndex::parse(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(index.title(), "bundle");
+        assert_eq!(index.id(), 42);
     }
 
     #[test]

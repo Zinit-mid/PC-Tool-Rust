@@ -139,6 +139,11 @@ impl CachePlan {
         format!("{} {}", self.proof.repository, self.proof.cache.id)
     }
 
+    #[cfg(windows)]
+    pub fn audit_id(&self) -> u64 {
+        self.id
+    }
+
     pub fn audit_label(&self) -> String {
         format!(
             "kế hoạch {} tài khoản {} kho {} ID kho {} cache {}",

@@ -12,6 +12,8 @@ Test xóa Cache dùng bộ thực thi giả lập để kiểm tra xác nhận, 
 
 Test phục hồi Release kiểm tra manifest giả, tên trùng hoặc dành riêng, tệp thiếu, sai kích thước/SHA-256 và phục hồi cục bộ với tên hợp lệ. Kiểm tra symlink/reparse point và hard link trước khi đọc các tệp cục bộ.
 
+Test Artifact kiểm tra tiêu đề ZIP, manifest khớp ID, SHA-256 và hostname chuyển hướng. Test nhật ký đọc đúng phạm vi tệp, lọc sự kiện, escape HTML và ngăn công thức trong CSV.
+
 Trên Windows x64 chạy workflow CI hiện hữu để biên dịch EXE và tự kiểm WebView2. Với PAT chỉ đọc tạo cho kho thử nghiệm, xác minh kết nối, mở lại app, chuyển giữa hai tài khoản, phân trang, hiển thị nhóm dữ liệu, lỗi quyền/giới hạn và gỡ kết nối. Kiểm tra Credential Manager, nhật ký và tham số tiến trình để xác minh vị trí lưu và truyền token. Dùng kho thử nghiệm đủ hơn 100 mục nhằm kiểm tra nút trang tiếp.
 
 Bản ghi kết quả từng môi trường nằm trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

@@ -1,5 +1,6 @@
 //! Kiểm tra đầy đủ cache và ref trước khi gọi DELETE theo ID.
 
+use super::super::audit::{self, AuditAction, AuditResult};
 use std::time::Instant;
 
 use serde::Deserialize;
@@ -102,6 +103,15 @@ pub fn execute_cache_delete(
                     .map_err(Error::other)
             },
             || {
+                audit::record(
+                    AuditAction::CacheDelete,
+                    AuditResult::Started,
+                    account,
+                    repo,
+                    id,
+                    Some(plan.audit_id()),
+                    plan.proof.cache.size_in_bytes,
+                );
                 logger::info(&format!("GitHub chuẩn bị xóa {audit}"));
                 delete_cache(&format!("{base}/actions/caches/{id}"), token)
             },
@@ -128,6 +138,15 @@ pub fn execute_cache_delete(
     })
     .map_err(Error::other)
     .and_then(|result| result);
+    audit::record(
+        AuditAction::CacheDelete,
+        audit::operation_result(&result),
+        account,
+        repo,
+        id,
+        Some(plan.audit_id()),
+        plan.proof.cache.size_in_bytes,
+    );
     match &result {
         Ok(_) => logger::info(&format!("GitHub đã xác minh xóa {audit}")),
         Err(error) => logger::warn(&format!("GitHub xóa {audit}: {error}")),

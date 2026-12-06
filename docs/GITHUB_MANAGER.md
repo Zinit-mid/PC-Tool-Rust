@@ -22,6 +22,12 @@ Từ kết quả **Xem trước cache**, bấm **Kiểm tra để xóa** trên m
 
 Ở **Bản phát hành**, bấm **Sao lưu** trên dòng cần lưu và chọn một thư mục con trên ổ cục bộ hoặc USB. PC Tool tạo thư mục riêng cho bản sao, kiểm tra dung lượng trống, tải từng tệp và ghi `manifest.json` sau khi tất cả tệp đạt kiểm tra. Manifest ghi tag, metadata, tên tệp gốc, tên lưu cục bộ, kích thước và SHA-256. Cờ `github_digest_verified` cho biết đã đối chiếu với checksum từ GitHub. Khi GitHub không cung cấp checksum, manifest ghi checksum tính từ tệp tải để kiểm tra bản sao về sau. Nút **Dừng** hủy bản sao chưa hoàn tất.
 
-Bấm **Kiểm tra bản sao Release** và mở `manifest.json` để xem tệp nào khớp, thiếu hoặc sai kích thước hay SHA-256. Bấm **Phục hồi tệp Release ra thư mục** để tạo bản sao mới của các tệp đã kiểm tra. PC Tool dùng lại tên gốc hợp lệ, giữ tên theo ID nếu trùng hoặc không an toàn và không ghi đè tệp có sẵn. Cả hai thao tác chạy cục bộ và không cần PAT.
+Trong **Artifacts**, nút **Sao lưu** tải ZIP của một Artifact còn hiệu lực. Thư mục bản sao chứa ZIP theo ID và `manifest.json` ghi kho, Artifact, lượt chạy nếu GitHub cung cấp, kích thước và SHA-256. Có thể kiểm tra và phục hồi lại ZIP cục bộ bằng manifest này. Bản sao ZIP không tái tạo được Artifact gốc trên GitHub.
+
+Bấm **Kiểm tra bản sao GitHub** và mở `manifest.json` để xem tệp nào khớp, thiếu hoặc sai kích thước hay SHA-256. Bấm **Phục hồi tệp GitHub ra thư mục** để tạo bản sao mới của các tệp đã kiểm tra. PC Tool dùng lại tên gốc hợp lệ, giữ tên theo ID nếu trùng hoặc không an toàn và không ghi đè tệp có sẵn. Cả hai thao tác chạy cục bộ và không cần PAT.
 
 Có thể dùng các tệp đã phục hồi để tải lại lên Release khi có quyền. Mã nguồn Git, tag trong kho và lịch sử lượt tải nằm ngoài phạm vi bản sao này. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).
+
+## Nhật ký GitHub
+
+Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Xóa Cache ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.

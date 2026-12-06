@@ -244,6 +244,51 @@ async fn github_backup_release(
 }
 
 #[tauri::command]
+async fn github_backup_artifact(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    artifact_id: String,
+) -> Result<Option<u64>, String> {
+    let id: u64 = artifact_id
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID Artifact không hợp lệ.")?;
+    let directory = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu Artifact")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(directory)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu Artifact GitHub",
+            move |progress, cancel| {
+                let result = github_manager::backup_artifact(
+                    account,
+                    &repository,
+                    id,
+                    &directory,
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã sao lưu ZIP của Artifact và ghi manifest.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
 fn github_discard_cache_delete(state: State<'_, AppState>) {
     state.github_cache.discard();
 }
@@ -324,7 +369,7 @@ async fn github_verify_release_backup(
         .start_timed(
             sink(&app),
             crate::bridge::JobKind::ReadOnly,
-            "Kiểm tra bản sao GitHub Release",
+            "Kiểm tra bản sao GitHub",
             move |progress, cancel| {
                 let report = github_manager::verify_release_backup(&path, progress, cancel);
                 crate::bridge::findings::read_output(report, "Đã kiểm tra các tệp theo manifest.")
@@ -354,7 +399,7 @@ async fn github_recover_release_backup(
         .start_timed(
             sink(&app),
             crate::bridge::JobKind::ChangesPc,
-            "Phục hồi tệp GitHub Release ra thư mục",
+            "Phục hồi tệp GitHub ra thư mục",
             move |progress, cancel| {
                 let output =
                     github_manager::recover_release_backup(&path, &destination, progress, cancel);
@@ -370,7 +415,7 @@ async fn github_recover_release_backup(
 fn pick_release_manifest(app: &AppHandle) -> Result<Option<std::path::PathBuf>, String> {
     app.dialog()
         .file()
-        .set_title("Chọn manifest.json của bản sao GitHub Release")
+        .set_title("Chọn manifest.json của bản sao GitHub")
         .add_filter("Manifest JSON", &["json"])
         .blocking_pick_file()
         .map(|path| {
@@ -378,6 +423,39 @@ fn pick_release_manifest(app: &AppHandle) -> Result<Option<std::path::PathBuf>, 
                 .map_err(|_| "Không đọc được đường dẫn đã chọn.".to_string())
         })
         .transpose()
+}
+
+#[tauri::command]
+async fn github_audit(
+    filter: github_manager::audit::AuditFilter,
+) -> Result<Vec<github_manager::audit::AuditRecord>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::audit::recent(&pctool_core::framework::paths::log_dir(), &filter)
+            .map_err(|error| format!("Không đọc được nhật ký GitHub: {error}"))
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ đọc nhật ký.")?
+}
+
+#[tauri::command]
+async fn github_export_audit(
+    app: AppHandle,
+    filter: github_manager::audit::AuditFilter,
+    format: github_manager::audit::AuditFormat,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục xuất nhật ký GitHub")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::export_audit(&directory, &filter, format).map(Some)
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ xuất nhật ký.")?
 }
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -1758,6 +1836,9 @@ pub fn run() {
             github_preview_releases,
             github_preview_packages,
             github_backup_release,
+            github_backup_artifact,
+            github_audit,
+            github_export_audit,
             github_verify_release_backup,
             github_recover_release_backup,
             bao_san_sang,

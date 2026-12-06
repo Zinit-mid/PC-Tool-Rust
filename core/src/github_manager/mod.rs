@@ -36,19 +36,22 @@ mod cache_delete;
 #[cfg(windows)]
 pub use cache_delete::{CacheDeleteOptions, CacheDeleteState, CacheDeletion, CachePlanView};
 
+pub mod audit;
+
 #[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    ActionsPreviewOptions, accounts, backup_release, check_account, connect, disconnect, inventory,
-    list_packages, list_repositories, preview_actions, preview_caches, preview_packages,
-    preview_releases,
+    ActionsPreviewOptions, accounts, backup_artifact, backup_release, check_account, connect,
+    disconnect, inventory, list_packages, list_repositories, preview_actions, preview_caches,
+    preview_packages, preview_releases,
 };
 
 #[cfg(windows)]
 pub use windows::{
-    execute_cache_delete, prepare_cache_delete, recover_release_backup, verify_release_backup,
+    execute_cache_delete, export_audit, prepare_cache_delete, recover_release_backup,
+    verify_release_backup,
 };
 
 #[cfg(any(windows, test))]
