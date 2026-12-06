@@ -22,7 +22,7 @@ Trong báo cáo **Xem trước lượt chạy Actions**, nút **Kiểm tra để
 
 **Xem trước bản phát hành** dùng ngày công bố, mặc định giữ 5 bản ổn định và 2 bản thử nghiệm mới nhất, với ngưỡng tuổi 90 ngày. Báo cáo giữ bản Latest, bản ghim, bản nháp và bản có bộ cài hoặc tệp nhận diện được của updater. Mọi bản phát hành của kho PC Tool được giữ để bảo vệ bộ cài và khả năng quay lui. Khi GitHub chưa xác minh được Latest, báo cáo giữ các bản phát hành để xem lại dữ liệu.
 
-Với bản phát hành ngoài diện giữ, **Kiểm tra để xóa Release** chỉ áp dụng khi Release không có tệp đính kèm và xác minh được tag Git. **Kiểm tra để xóa tệp** chỉ áp dụng cho một tệp log hoặc văn bản phụ trợ chưa được tải, có SHA-256 do GitHub cung cấp. PC Tool sao lưu trước, kiểm tra lại bản Latest rồi xác minh kết quả sau DELETE. Tag Git được giữ nguyên.
+Mục **Bản phát hành** mặc định giữ 5 bản mới nhất theo ngày công bố. Tích các bản cũ có thể chọn rồi bấm **Xóa các bản đã chọn**. Có thể chọn bản không kèm tệp hoặc bản có toàn bộ tệp là log hoặc văn bản phụ trợ chưa có lượt tải và có SHA-256 do GitHub cung cấp. PC Tool xác minh bản sao của từng tệp, kiểm tra lại bản Latest và xác minh kết quả sau khi xóa. Tag Git được giữ nguyên.
 
 **Xem trước phiên bản package** mặc định giữ 5 phiên bản mới nhất. Báo cáo giữ các phiên bản có tag container, có ID ghim hoặc thiếu dữ liệu cần thiết. Phiên bản container không có tag có thể vẫn được tham chiếu qua digest. Trạng thái cần xem xét yêu cầu kiểm tra dự án, workflow và deployment đang sử dụng phiên bản đó.
 

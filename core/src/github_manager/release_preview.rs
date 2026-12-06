@@ -47,6 +47,7 @@ struct ReleaseDecision {
     reason: &'static str,
     assets: Option<Vec<ReleaseAsset>>,
     review: bool,
+    can_remove_release: bool,
 }
 
 pub(super) fn protected_asset(name: &str) -> bool {
@@ -86,6 +87,21 @@ pub(super) fn safe_auxiliary_asset(name: &str, downloads: Option<u64>) -> bool {
         && [".log", ".txt"]
             .iter()
             .any(|extension| name.ends_with(extension))
+}
+
+pub(super) fn safe_release_attachment(asset: &ReleaseAsset, after_backup: bool) -> bool {
+    let count = asset
+        .download_count
+        .filter(|count| *count <= u64::from(after_backup))
+        .map(|_| 0);
+    asset.id > 0
+        && asset.size.is_some()
+        && safe_auxiliary_asset(&asset.name, count)
+        && asset
+            .digest
+            .as_deref()
+            .and_then(crate::update::parse_sha256)
+            .is_some()
 }
 
 pub(super) fn preview(
@@ -184,6 +200,12 @@ pub(super) fn preview(
                 .zip(bytes)
                 .and_then(|(total, size)| total.checked_add(size));
         }
+        let can_remove_release = reason.is_none()
+            && release.assets.as_ref().is_some_and(|assets| {
+                assets
+                    .iter()
+                    .all(|asset| safe_release_attachment(asset, false))
+            });
         classified.push((
             reason.is_none(),
             ReleaseDecision {
@@ -198,6 +220,7 @@ pub(super) fn preview(
                 ),
                 assets: release.assets,
                 review: reason.is_none(),
+                can_remove_release,
             },
         ));
     }
@@ -258,6 +281,41 @@ mod tests {
         }
         assert!(!safe_auxiliary_asset("job.log", Some(1)));
         assert!(!safe_auxiliary_asset("job.log", None));
+    }
+
+    #[test]
+    fn whole_release_requires_an_unused_verified_auxiliary_file() {
+        let asset = |name: &str, count: u64, digest: Option<String>| -> ReleaseAsset {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "name": name, "size": 2, "download_count": count, "digest": digest,
+            }))
+            .unwrap()
+        };
+        let hash = format!("sha256:{}", "a".repeat(64));
+        assert!(safe_release_attachment(
+            &asset("build.log", 0, Some(hash.clone())),
+            false
+        ));
+        assert!(!safe_release_attachment(
+            &asset("build.log", 1, Some(hash.clone())),
+            false
+        ));
+        assert!(safe_release_attachment(
+            &asset("build.log", 1, Some(hash.clone())),
+            true
+        ));
+        assert!(!safe_release_attachment(
+            &asset("build.log", 2, Some(hash.clone())),
+            true
+        ));
+        assert!(!safe_release_attachment(
+            &asset("setup.exe", 0, Some(hash)),
+            false
+        ));
+        assert!(!safe_release_attachment(
+            &asset("build.log", 0, None),
+            false
+        ));
     }
 
     #[test]

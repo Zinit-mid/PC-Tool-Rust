@@ -524,7 +524,8 @@ pub(super) fn verify_artifact_backup(
 pub(super) fn with_verified_release(
     path: &Path,
     identity: (u64, u64, &str),
-    asset: Option<&AssetMetadata>,
+    assets: &[AssetMetadata],
+    whole_release: bool,
     cancel: &CancelToken,
     action: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -534,31 +535,34 @@ pub(super) fn with_verified_release(
     {
         return Err(Error::other("Manifest không khớp kho hoặc bản phát hành."));
     }
-    let Some(asset) = asset else {
-        if !backup.index.assets.is_empty() {
-            return Err(Error::other("Bản sao có tệp đính kèm. Hãy quét lại."));
-        }
-        cancel.check()?;
-        return action();
-    };
-    let digest = asset
-        .digest
-        .as_deref()
-        .and_then(crate::update::parse_sha256)
-        .ok_or_else(|| Error::other("GitHub không cung cấp SHA-256 của tệp."))?;
-    let saved = backup
-        .index
-        .assets
-        .iter()
-        .find(|entry| {
-            entry.remote_id == asset.id
-                && entry.size == asset.size
-                && entry.github_digest_verified
-                && entry.sha256.eq_ignore_ascii_case(&digest)
-        })
-        .ok_or_else(|| Error::other("Chưa xác minh bản sao tệp theo SHA-256 GitHub."))?;
-    let mut input = open_local_file(&backup.root.join(&saved.path)).map_err(local_error)?;
-    copy_verified(&mut input, &mut std::io::sink(), asset, cancel)?;
+    if whole_release && backup.index.assets.len() != assets.len() {
+        return Err(Error::other(
+            "Số tệp trong bản sao không khớp Release đã kiểm tra.",
+        ));
+    }
+    let mut files = Vec::with_capacity(assets.len());
+    for asset in assets {
+        let digest = asset
+            .digest
+            .as_deref()
+            .and_then(crate::update::parse_sha256)
+            .ok_or_else(|| Error::other("GitHub không cung cấp SHA-256 của tệp."))?;
+        let saved = backup
+            .index
+            .assets
+            .iter()
+            .find(|entry| {
+                entry.remote_id == asset.id
+                    && entry.original_name == asset.name
+                    && entry.size == asset.size
+                    && entry.github_digest_verified
+                    && entry.sha256.eq_ignore_ascii_case(&digest)
+            })
+            .ok_or_else(|| Error::other("Chưa xác minh bản sao tệp theo SHA-256 GitHub."))?;
+        let mut input = open_local_file(&backup.root.join(&saved.path)).map_err(local_error)?;
+        copy_verified(&mut input, &mut std::io::sink(), asset, cancel)?;
+        files.push(input);
+    }
     cancel.check()?;
     action()
 }
@@ -1209,6 +1213,91 @@ mod tests {
                 "Thiếu tệp"
             ]
         );
+    }
+
+    #[test]
+    fn release_removal_requires_every_expected_attachment_to_match() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "pctool-release-verify-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
+        let mut fixture = PendingBackup {
+            path,
+            created: Vec::new(),
+            committed: false,
+        };
+        let digest = crate::sha256::hex_of_bytes(b"log");
+        let assets: Vec<_> = (1..=2)
+            .map(|id| AssetMetadata {
+                id,
+                name: format!("build-{id}.log"),
+                size: 3,
+                digest: Some(digest.clone()),
+            })
+            .collect();
+        let index: Vec<_> = assets
+            .iter()
+            .map(|asset| {
+                serde_json::json!({
+                    "remote_id": asset.id, "original_name": asset.name, "path": asset.local_name(),
+                    "size": 3, "sha256": digest, "github_digest_verified": true
+                })
+            })
+            .collect();
+        serde_json::to_writer(
+            fixture.create("manifest.json").unwrap(),
+            &serde_json::json!({
+                "schema_version": 1, "repository_id": 1, "repository": "owner/repo",
+                "release": { "id": 5, "tag_name": "v1" }, "assets": index,
+            }),
+        )
+        .unwrap();
+        fixture
+            .create(&assets[0].local_name())
+            .unwrap()
+            .write_all(b"log")
+            .unwrap();
+        fixture
+            .create(&assets[1].local_name())
+            .unwrap()
+            .write_all(b"bad")
+            .unwrap();
+        let cancel = CancelToken::new();
+        assert!(
+            with_verified_release(
+                &fixture.path,
+                (1, 5, "v1"),
+                &assets,
+                true,
+                &cancel,
+                || panic!("Không được xóa khi tệp thứ hai sai SHA-256")
+            )
+            .is_err()
+        );
+        fs::write(fixture.path.join(assets[1].local_name()), b"log").unwrap();
+        assert!(
+            with_verified_release(
+                &fixture.path,
+                (1, 5, "v1"),
+                &assets[..1],
+                true,
+                &cancel,
+                || panic!("Không được xóa khi số lượng tệp không khớp")
+            )
+            .is_err()
+        );
+        let mut called = false;
+        with_verified_release(&fixture.path, (1, 5, "v1"), &assets, true, &cancel, || {
+            called = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(called);
     }
 
     #[test]

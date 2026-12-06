@@ -9,6 +9,7 @@ use super::super::cache_delete::{CacheDeleteOptions, DeleteProof, DeleteState};
 use super::super::release_backup::{AssetMetadata, ReleaseMetadata};
 use super::super::release_preview::{
     Release, ReleasePreviewOptions, preview, protected_asset, safe_auxiliary_asset,
+    safe_release_attachment,
 };
 use super::super::{ReleaseAsset, Repository, parse_pinned};
 use super::{backup_release, get, http_status, request, scan_array, valid_repository, with_token};
@@ -23,6 +24,7 @@ pub struct ReleaseProof {
     latest: u64,
     release: ReleaseMetadata,
     attachment: Option<AssetSnapshot>,
+    release_assets: Vec<AssetMetadata>,
     tag_sha: Option<String>,
     prerelease_keep: usize,
     keep_recent: bool,
@@ -143,7 +145,16 @@ pub fn execute_release_delete(
     let release_id = proof.release.id;
     let asset_id = proof.attachment.as_ref().map(|asset| asset.id);
     let log_id = asset_id.unwrap_or(release_id);
-    let bytes = proof.attachment.as_ref().map(|asset| asset.size);
+    let bytes = proof
+        .attachment
+        .as_ref()
+        .map(|asset| asset.size)
+        .or_else(|| {
+            proof
+                .release_assets
+                .iter()
+                .try_fold(0u64, |total, asset| total.checked_add(asset.size))
+        });
     let action = if asset_id.is_some() {
         AuditAction::ReleaseAssetDelete
     } else {
@@ -190,7 +201,11 @@ pub fn execute_release_delete(
         let verified = super::backup::with_verified_release(
             Path::new(&backup.path),
             (proof.repository_id, release_id, &proof.release.tag_name),
-            expected.as_ref(),
+            expected
+                .as_ref()
+                .map(std::slice::from_ref)
+                .unwrap_or(&proof.release_assets),
+            asset_id.is_none(),
             cancel,
             || {
                 with_token(account, |token| {
@@ -344,6 +359,7 @@ fn inspect(
     if assets.iter().any(|asset| protected_asset(&asset.name)) {
         return Err("Release có tệp cài đặt, updater hoặc chữ ký phải giữ.".into());
     }
+    let mut release_assets = Vec::new();
     let (attachment, tag_sha) = if let Some(asset_id) = asset_id {
         let asset = assets
             .iter()
@@ -377,9 +393,21 @@ fn inspect(
             None,
         )
     } else {
-        if !assets.is_empty() {
-            return Err("Chỉ xóa cả Release khi không có tệp đính kèm.".into());
+        for asset in assets {
+            if !safe_release_attachment(&asset, after_backup) {
+                return Err("Chỉ xóa cả Release khi mọi tệp là log hoặc văn bản phụ trợ, chưa có lượt tải và có SHA-256.".into());
+            }
+            release_assets.push(AssetMetadata {
+                id: asset.id,
+                name: asset.name,
+                size: asset.size.ok_or("Thiếu kích thước tệp.")?,
+                digest: asset
+                    .digest
+                    .as_deref()
+                    .and_then(crate::update::parse_sha256),
+            });
         }
+        release_assets.sort_by_key(|asset| asset.id);
         (None, Some(tag_sha(&base, &direct.tag_name, token)?))
     };
     if decode::<Id>(&get(&format!("{base}/releases/latest"), token)?.body)?.id != latest {
@@ -391,6 +419,7 @@ fn inspect(
         latest,
         release: direct,
         attachment,
+        release_assets,
         tag_sha,
         prerelease_keep: options.keep_prerelease,
         keep_recent: options.keep_recent,

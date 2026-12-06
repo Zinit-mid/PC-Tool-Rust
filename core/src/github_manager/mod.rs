@@ -250,6 +250,8 @@ pub struct ReleaseAsset {
     pub name: String,
     pub size: Option<u64>,
     pub download_count: Option<u64>,
+    #[serde(skip_serializing)]
+    pub digest: Option<String>,
 }
 
 fn serialize_github_id<S: serde::Serializer>(id: &u64, serializer: S) -> Result<S::Ok, S::Error> {

@@ -66,7 +66,7 @@ pub(super) struct WorkflowLogIdentity {
     pub name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub(super) struct AssetMetadata {
     pub id: u64,
     pub name: String,

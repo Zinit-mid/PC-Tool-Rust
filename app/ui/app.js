@@ -2193,7 +2193,7 @@ function renderGithub(container) {
         showCount(artifactDetails, "Artifact", data ? number.format(data.review_count) + " đề xuất kiểm tra để xóa" : null);
       });
       const releases = releasePreviewControls(releaseDetails, (data) => {
-        const removable = data?.entries.filter((entry) => entry.review && entry.assets?.length === 0).length;
+        const removable = data?.entries.filter((entry) => entry.can_remove_release === true).length;
         showCount(releaseDetails, "Bản phát hành", data ? number.format(data.review_count) + " cần xem xét, " +
           number.format(removable) + " bản có thể kiểm tra để xóa cả bản" : null);
       });
@@ -2283,6 +2283,7 @@ function renderGithub(container) {
       const input = el("input", { type: "text", autocomplete: "off", "aria-label": "Xác nhận xóa nhiều mục" });
       const agreed = await showModal("Xóa " + targets.length + " " + label, [
         el("p", {}, repository + " · App kiểm tra và sao lưu từng mục vào thư mục bạn chọn trước khi xóa."),
+        isRelease ? el("p", {}, "Xóa bản phát hành sẽ xóa cả tệp đính kèm. Tag Git được giữ.") : null,
         el("ul", { class: "github-batch-targets" }, targets.map((item) => el("li", {}, item.name + " · ID " + item.id))),
         isRelease ? null : el("label", {}, "Gõ chính xác " + expected + " để xác nhận ", input),
       ].filter(Boolean), isRelease ? "Xác nhận xóa" : "Chọn thư mục và xóa các mục đã chọn");
@@ -2480,7 +2481,7 @@ function renderGithub(container) {
     box.append(el("div", { class: "row" }, el("label", {}, "Giữ lại ", keep, " bản phát hành mới nhất")), report);
 
     function draw(data, page, options, selection = new Set()) {
-      const eligible = data.entries.filter((entry) => entry.review && entry.assets?.length === 0)
+      const eligible = data.entries.filter((entry) => entry.can_remove_release === true)
         .map((entry) => ({ id: entry.id, name: entry.tag }));
       const batch = eligible.length ? cleanupBatch(report, "release", options, eligible, selection, onResult,
         () => keep.valueAsNumber === options.keep_stable) : null;
@@ -2488,15 +2489,15 @@ function renderGithub(container) {
       const rows = data.entries.slice((page - 1) * 50, page * 50);
       report.replaceChildren(
         batch?.toolbar ?? unavailableBatch(data.review_count > 0
-          ? "Chỉ có thể xóa cả bản phát hành nếu bản đó không có tệp đính kèm."
+          ? "Chỉ có thể xóa cả bản nếu các tệp đính kèm đều là log hoặc văn bản phụ trợ đủ điều kiện sao lưu."
           : "Không có bản phát hành đủ điều kiện để xóa.", "Xóa các bản đã chọn"),
         table(["Chọn", "Bản phát hành", "Ngày công bố", "Trạng thái"],
           rows.map((entry) => {
             const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
-            const selectable = entry.review && entry.assets?.length === 0;
+            const selectable = entry.can_remove_release === true;
             return [selectable ? batch.checkbox({ id: entry.id, name: entry.tag }) : null,
               title, date(entry.published_at), selectable ? "Bản cũ · có thể chọn"
-                : entry.review ? "Bản cũ · có tệp đính kèm" : entry.reason];
+                : entry.review ? "Bản cũ · tệp đính kèm chưa đủ điều kiện" : entry.reason];
           })),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options, selection)));
     }
