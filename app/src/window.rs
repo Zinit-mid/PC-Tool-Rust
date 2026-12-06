@@ -17,7 +17,7 @@ use pctool_core::github_manager::{
 use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use pctool_core::system::{PowerShellRunner, ScriptRunner};
 use pctool_core::word::PowerShellWordRunner;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::bridge::doctor::{self, DoctorInfo, DoctorServices, RealDoctor};
@@ -678,11 +678,18 @@ async fn github_execute_cleanup_batch(
         })
         .collect::<Option<_>>()
         .ok_or("Danh sách có ID không hợp lệ hoặc trùng nhau.")?;
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Chọn thư mục sao lưu cho các mục đã chọn")
-        .blocking_pick_folder();
+    let picked = match &policy {
+        GitHubBatchOptions::Artifact(_) => app
+            .dialog()
+            .file()
+            .set_title("Chọn thư mục sao lưu cho các mục đã chọn")
+            .blocking_pick_folder(),
+        GitHubBatchOptions::Release(_) => Some(tauri_plugin_dialog::FilePath::Path(
+            app.path()
+                .download_dir()
+                .map_err(|_| "Không tìm được thư mục Downloads để sao lưu.")?,
+        )),
+    };
     let Some(directory) = path_text(picked)? else {
         return Ok(None);
     };

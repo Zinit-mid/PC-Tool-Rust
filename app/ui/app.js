@@ -1747,10 +1747,12 @@ function renderGithub(container) {
         control.setAttribute("aria-pressed", String(groups[index][0] === value));
       });
       inventoryPage = 1;
-      const scan = cleanupPreviewControls();
+      cleanupPreviewControls();
       inventoryView.querySelector(".github-backup-result")?.replaceChildren();
       inventoryView.querySelector(".github-inventory-result")?.replaceChildren();
-      if (scan) await scan();
+      if (value === "releases") {
+        inventoryView.querySelector(".github-release-cleanup")?.scrollIntoView({ block: "start" });
+      }
       return loadInventory(1);
     }),
   }, label));
@@ -1973,22 +1975,22 @@ function renderGithub(container) {
   async function openRepository(name, scanSuggestions = false) {
     repository = name;
     inventoryPage = 1;
+    const releaseCleanup = el("section", { class: "github-release-cleanup" },
+      el("h4", {}, "Dọn bản phát hành cũ"));
+    const scanReleases = releasePreviewControls(releaseCleanup);
     const suggestions = cleanupSuggestions();
     inventoryView.replaceChildren(el("div", { class: "card" },
       el("h3", {}, name),
-      suggestions.section,
+      releaseCleanup,
+      suggestions,
       groupPicker,
       el("div", { class: "row" }, button("Đọc dữ liệu", () => loadInventory(inventoryPage))),
       el("div", { class: "github-cleanup-preview" }),
       el("div", { class: "github-backup-result" }),
       el("div", { class: "github-inventory-result" })));
-    const scan = cleanupPreviewControls();
-    if (scanSuggestions) {
-      suggestions.section.scrollIntoView({ block: "start" });
-      await suggestions.scan();
-    } else if (scan) {
-      await scan();
-    }
+    cleanupPreviewControls();
+    if (scanSuggestions) releaseCleanup.scrollIntoView({ block: "start" });
+    await scanReleases();
     return loadInventory(1);
   }
 
@@ -2173,52 +2175,18 @@ function renderGithub(container) {
 
   function cleanupSuggestions() {
     const results = el("div", {});
-    const section = el("section", { class: "github-cleanup-suggestions" },
-      el("div", { class: "row" }, el("button", { type: "button", class: "primary",
-        onClick: () => run(scan) }, "Gợi ý xóa bớt")),
+    return el("section", { class: "github-cleanup-suggestions" },
+      el("div", { class: "row" }, button("Gợi ý xóa Artifact", async () => {
+        results.replaceChildren();
+        await actionPreviewControls(results, "artifacts")();
+      })),
       results);
-    return { section, scan };
-
-    async function scan() {
-      const artifactDetails = el("details", {}, el("summary", {}, "Artifact · đang chờ quét"));
-      const releaseDetails = el("details", {}, el("summary", {}, "Bản phát hành · đang chờ quét"));
-      results.replaceChildren(
-        el("p", { class: "hint" }, "Mở từng nhóm để xem lý do và nút xóa. App sẽ kiểm tra lại từng mục trước khi yêu cầu xác nhận."),
-        artifactDetails, releaseDetails);
-
-      function showCount(details, label, count) {
-        details.firstElementChild.textContent = count == null ? label + " · chưa có kết quả" : label + " · " + count;
-      }
-      const artifacts = actionPreviewControls(artifactDetails, "artifacts", (data) => {
-        showCount(artifactDetails, "Artifact", data ? number.format(data.review_count) + " đề xuất kiểm tra để xóa" : null);
-      });
-      const releases = releasePreviewControls(releaseDetails, (data) => {
-        const removable = data?.entries.filter((entry) => entry.can_remove_release === true).length;
-        showCount(releaseDetails, "Bản phát hành", data ? number.format(data.review_count) + " cần xem xét, " +
-          number.format(removable) + " bản có thể kiểm tra để xóa cả bản" : null);
-      });
-      artifactDetails.open = true;
-      const finish = await artifacts();
-      artifactDetails.open = false;
-      if (finish?.outcome === "cancelled") {
-        artifactDetails.open = true;
-        showCount(releaseDetails, "Bản phát hành", null);
-        return;
-      }
-      releaseDetails.open = true;
-      const releaseResult = await releases();
-      const canReviewReleases = releaseResult?.data?.review_count > 0;
-      artifactDetails.open = finish?.data?.review_count > 0 || !canReviewReleases;
-      releaseDetails.open = !artifactDetails.open;
-    }
   }
 
   function cleanupPreviewControls() {
     const box = inventoryView.querySelector(".github-cleanup-preview");
     box.replaceChildren();
-    if (selectedGroup === "releases") {
-      return releasePreviewControls(box);
-    } else if (["caches", "runs", "artifacts"].includes(selectedGroup)) {
+    if (["caches", "runs", "artifacts"].includes(selectedGroup)) {
       actionPreviewControls(box, selectedGroup);
     }
   }
@@ -2235,11 +2203,11 @@ function renderGithub(container) {
       el("span", { class: "hint", role: "status" }, message));
   }
 
-  function cleanupBatch(report, kind, options, eligible, selection, onResult, matchesPreview) {
+  function cleanupBatch(report, kind, options, eligible, selection, onResult, matchesPreview, refresh) {
     const isRelease = kind === "release";
     const label = isRelease ? "bản phát hành" : "Artifact";
     const count = el("span", { class: "hint", role: "status" });
-    const remove = button(isRelease ? "Xóa các bản đã chọn" : "Xóa các mục đã chọn", submit);
+    const remove = button(isRelease ? "Xóa " + selection.size + " bản cũ" : "Xóa các mục đã chọn", submit);
     remove.classList.add("danger");
     const pick = el("button", { type: "button", onClick: () => {
       selection.clear();
@@ -2252,8 +2220,9 @@ function renderGithub(container) {
     } }, "Bỏ chọn");
     const controls = new Map();
     function sync() {
-      count.textContent = selection.size > 0 ? selection.size + " mục đã chọn"
-        : eligible.length + (isRelease ? " bản cũ có thể chọn." : " mục có thể chọn. Tích dòng hoặc bấm Chọn tất cả mục đề xuất.");
+      count.textContent = isRelease ? (eligible.length > 100 ? "Mỗi lần xử lý tối đa 100 bản." : "")
+        : selection.size > 0 ? selection.size + " mục đã chọn"
+          : eligible.length + " mục có thể chọn. Tích dòng hoặc bấm Chọn tất cả mục đề xuất.";
       remove.disabled = selection.size === 0;
       clear.disabled = selection.size === 0;
       for (const [id, input] of controls) {
@@ -2282,7 +2251,9 @@ function renderGithub(container) {
       const expected = repository + " " + kind + " " + targets.length;
       const input = el("input", { type: "text", autocomplete: "off", "aria-label": "Xác nhận xóa nhiều mục" });
       const agreed = await showModal("Xóa " + targets.length + " " + label, [
-        el("p", {}, repository + " · App kiểm tra và sao lưu từng mục vào thư mục bạn chọn trước khi xóa."),
+        el("p", {}, repository + (isRelease
+          ? " · App sao lưu các bản vào thư mục Downloads trước khi xóa."
+          : " · App kiểm tra và sao lưu từng mục vào thư mục bạn chọn trước khi xóa.")),
         isRelease ? el("p", {}, "Xóa bản phát hành sẽ xóa cả tệp đính kèm. Tag Git được giữ.") : null,
         el("ul", { class: "github-batch-targets" }, targets.map((item) => el("li", {}, item.name + " · ID " + item.id))),
         isRelease ? null : el("label", {}, "Gõ chính xác " + expected + " để xác nhận ", input),
@@ -2298,7 +2269,7 @@ function renderGithub(container) {
       });
       if (job == null) return;
       const task = el("div", {});
-      report.replaceChildren(task);
+      report.replaceChildren(isRelease ? unavailableBatch("Đang xử lý các bản cũ…", "Xóa bản cũ") : null, task);
       onResult?.();
       const done = await watchJob(job, task, "Sao lưu và xóa các mục đã chọn");
       if (!done?.data) return;
@@ -2314,6 +2285,10 @@ function renderGithub(container) {
         table(["ID", "Kết quả", "Chi tiết"], entries.map((entry) =>
           [entry.id, labels[entry.status], entry.detail])),
       );
+      if (refresh) {
+        report.replaceChildren(unavailableBatch("Quét lại để cập nhật số bản cũ còn lại.", "Xóa bản cũ"),
+          task, button("Quét lại", refresh));
+      }
       return loadInventory(1);
     }
 
@@ -2447,59 +2422,44 @@ function renderGithub(container) {
     return scan;
   }
 
-  function releasePreviewControls(box, onResult) {
-    const keep = el("input", { type: "number", value: 5, min: 1, max: 10000, required: true,
-      "aria-label": "Số bản phát hành mới nhất cần giữ" });
+  function releasePreviewControls(box) {
+    const keep = el("select", { "aria-label": "Số bản phát hành mới nhất cần giữ" },
+      [5, 10].map((value) => el("option", { value }, "Giữ " + value + " bản mới nhất")));
     const report = el("div", {});
-    const readOptions = () => ({ days: 1, keep_stable: keep.valueAsNumber,
+    const readOptions = () => ({ days: 1, keep_stable: Number(keep.value),
       keep_prerelease: 1, keep_recent: true, pinned: "" });
     async function scan() {
-      report.replaceChildren();
+      const step = el("div", {});
+      report.replaceChildren(unavailableBatch("Đang quét bản phát hành…", "Xóa bản cũ"), step);
       const options = readOptions();
       keep.disabled = true;
       try {
         const done = await runRead("github_preview_releases",
-          { account: account(), repository, options }, report, "Đang đánh dấu các bản cũ");
-        if (done?.data) draw(done.data, 1, options);
-        else report.append(unavailableBatch("Chưa đọc được danh sách bản phát hành.",
-          "Xóa các bản đã chọn"), button("Thử lại", scan));
-        onResult?.(done?.data);
-        return done;
+          { account: account(), repository, options }, step, "Đọc bản phát hành");
+        if (done?.data) draw(done.data, options);
+        else report.replaceChildren(unavailableBatch("Chưa có kết quả quét.", "Xóa bản cũ"),
+          step, button("Quét lại", scan));
       } finally {
         keep.disabled = false;
       }
     }
-    keep.addEventListener("input", () => {
-      if (!busy) {
-        report.replaceChildren(unavailableBatch("Đổi xong số lượng để cập nhật danh sách.", "Xóa các bản đã chọn"));
-        onResult?.();
-      }
-    });
-    keep.addEventListener("change", () => {
-      if (keep.reportValidity()) run(scan);
-    });
-    box.append(el("div", { class: "row" }, el("label", {}, "Giữ lại ", keep, " bản phát hành mới nhất")), report);
+    keep.addEventListener("change", () => run(scan));
+    box.append(el("div", { class: "row" }, keep), report);
 
-    function draw(data, page, options, selection = new Set()) {
+    function draw(data, options) {
       const eligible = data.entries.filter((entry) => entry.can_remove_release === true)
         .map((entry) => ({ id: entry.id, name: entry.tag }));
-      const batch = eligible.length ? cleanupBatch(report, "release", options, eligible, selection, onResult,
-        () => keep.valueAsNumber === options.keep_stable) : null;
-      const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
-      const rows = data.entries.slice((page - 1) * 50, page * 50);
+      const selection = new Set(eligible.slice(0, 100).map((entry) => entry.id));
+      const batch = eligible.length ? cleanupBatch(report, "release", options, eligible, selection, null,
+        () => Number(keep.value) === options.keep_stable, scan) : null;
+      const published = data.entries.filter((entry) => entry.channel !== "Bản nháp").length;
+      const summary = "Quét được " + number.format(published) + " bản đã phát hành · Có thể xóa " +
+        number.format(eligible.length) + " bản cũ.";
       report.replaceChildren(
+        el("p", { role: "status" }, summary),
         batch?.toolbar ?? unavailableBatch(data.review_count > 0
-          ? "Chỉ có thể xóa cả bản nếu các tệp đính kèm đều là log hoặc văn bản phụ trợ đủ điều kiện sao lưu."
-          : "Không có bản phát hành đủ điều kiện để xóa.", "Xóa các bản đã chọn"),
-        table(["Chọn", "Bản phát hành", "Ngày công bố", "Trạng thái"],
-          rows.map((entry) => {
-            const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
-            const selectable = entry.can_remove_release === true;
-            return [selectable ? batch.checkbox({ id: entry.id, name: entry.tag }) : null,
-              title, date(entry.published_at), selectable ? "Bản cũ · có thể chọn"
-                : entry.review ? "Bản cũ · tệp đính kèm chưa đủ điều kiện" : entry.reason];
-          })),
-        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, options, selection)));
+          ? "Các bản cũ có tệp đính kèm chưa đủ điều kiện xóa."
+          : "Không có bản cũ đủ điều kiện xóa.", "Xóa bản cũ"));
     }
     return scan;
   }
