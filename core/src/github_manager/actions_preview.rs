@@ -250,28 +250,10 @@ pub(super) fn artifacts(
     report(repository.full_name.clone(), entries, true)
 }
 
-pub(super) fn parse_pinned(text: &str) -> Result<HashSet<u64>, &'static str> {
-    if text.len() > 4096 {
-        return Err("Danh sách ID ghim quá dài.");
-    }
-    text.split(|character: char| character == ',' || character.is_ascii_whitespace())
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            if !part.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(
-                    "ID ghim phải là số nguyên dương, cách nhau bằng dấu phẩy hoặc khoảng trắng.",
-                );
-            }
-            part.parse::<u64>().ok().filter(|id| *id > 0).ok_or(
-                "ID ghim phải là số nguyên dương, cách nhau bằng dấu phẩy hoặc khoảng trắng.",
-            )
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::github_manager::parse_pinned;
 
     fn repo() -> super::super::Repository {
         serde_json::from_value(serde_json::json!({

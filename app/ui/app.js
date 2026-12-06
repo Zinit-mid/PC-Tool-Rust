@@ -1855,6 +1855,10 @@ function renderGithub(container) {
     const box = inventoryView.querySelector(".github-cleanup-preview");
     box.replaceChildren();
     const group = kind.value;
+    if (group === "releases") {
+      releasePreviewControls(box);
+      return;
+    }
     if (!["caches", "runs", "artifacts"].includes(group)) return;
     const scanningCache = group === "caches";
     const scanningRuns = group === "runs";
@@ -1904,6 +1908,51 @@ function renderGithub(container) {
     }
   }
 
+  function releasePreviewControls(box) {
+    const numericInput = (value, max) => el("input", { type: "number", value, min: 1, max, required: true });
+    const days = numericInput(90, 3650);
+    const stable = numericInput(5, 10000);
+    const prerelease = numericInput(2, 10000);
+    const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
+      placeholder: "Ví dụ 123, 456" });
+    const report = el("div", {});
+    const form = el("form", { class: "row", onSubmit: (event) => {
+      event.preventDefault();
+      run(async () => {
+        report.replaceChildren();
+        const done = await runRead("github_preview_releases", {
+          account: account(), repository, options: {
+            days: days.valueAsNumber, keep_stable: stable.valueAsNumber,
+            keep_prerelease: prerelease.valueAsNumber, pinned: pinned.value,
+          },
+        }, report, "Xem trước bản phát hành");
+        if (done?.data) draw(done.data, 1);
+      });
+    } }, el("label", {}, "Số ngày kể từ khi công bố ", days),
+    el("label", {}, "Giữ bản ổn định mới nhất ", stable),
+    el("label", {}, "Giữ bản thử nghiệm mới nhất ", prerelease),
+    el("label", {}, "ID ghim cho lần xem trước này ", pinned),
+    el("button", { type: "submit" }, "Xem trước bản phát hành"));
+    box.append(form, report);
+
+    const bytes = (value) => value == null ? "Chưa xác định" : number.format(value) + " byte";
+    function draw(data, page) {
+      const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
+      const rows = data.entries.slice((page - 1) * 50, page * 50);
+      report.replaceChildren(
+        el("p", { class: "hint" }, number.format(data.review_count) + " bản cần xem xét trong " +
+          data.repository + ". Dung lượng tệp của các bản này: " + bytes(data.review_bytes) + "."),
+        table(["Thẻ và tệp đính kèm", "ID", "Kênh", "Ngày công bố", "Dung lượng tệp", "Kết quả xem trước"],
+          rows.map((entry) => {
+            const title = entry.name && entry.name !== entry.tag ? entry.tag + " · " + entry.name : entry.tag;
+            const release = entry.assets?.length ? el("details", {}, el("summary", {}, title),
+              el("ul", {}, entry.assets.map((asset) => el("li", {}, asset.name + " · " + bytes(asset.size))))) : title;
+            return [release, entry.id, entry.channel, date(entry.published_at), bytes(entry.bytes), entry.reason];
+          })),
+        navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next)));
+    }
+  }
+
   function openPackages() {
     const organization = el("input", { type: "text", maxlength: 100, autocomplete: "off",
       "aria-label": "Tên tổ chức", placeholder: "Tổ chức (để trống nếu là cá nhân)" });
@@ -1918,12 +1967,46 @@ function renderGithub(container) {
         return read(scope, null, 1);
       })), results));
 
+    function previewControls(scope, packageName) {
+      const keep = el("input", { type: "number", value: 5, min: 1, max: 10000, required: true });
+      const pinned = el("input", { type: "text", maxlength: 4096, autocomplete: "off",
+        placeholder: "Ví dụ 123, 456" });
+      const report = el("div", {});
+      const form = el("form", { class: "row", onSubmit: (event) => {
+        event.preventDefault();
+        run(async () => {
+          report.replaceChildren();
+          const done = await runRead("github_preview_packages", {
+            account: scope.account,
+            options: { organization: scope.organization, kind: scope.kind, package: packageName,
+              keep: keep.valueAsNumber, pinned: pinned.value },
+          }, report, "Xem trước phiên bản package");
+          if (done?.data) draw(done.data, 1);
+        });
+      } }, el("label", {}, "Giữ số phiên bản mới nhất ", keep),
+      el("label", {}, "ID ghim cho lần xem trước này ", pinned),
+      el("button", { type: "submit" }, "Xem trước phiên bản package"));
+
+      function draw(data, page) {
+        const totalPages = Math.max(1, Math.ceil(data.entries.length / 50));
+        const rows = data.entries.slice((page - 1) * 50, page * 50);
+        report.replaceChildren(
+          el("p", { class: "hint" }, number.format(data.review_count) + " phiên bản cần xem xét của " + data.package + "."),
+          table(["Phiên bản", "ID", "Ngày tạo", "Tag container", "Kết quả xem trước"],
+            rows.map((entry) => [entry.name, entry.id, date(entry.created_at),
+              entry.tags == null ? "Chưa xác định" : entry.tags.join(", ") || "Không có tag", entry.reason])),
+          navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next)));
+      }
+      return el("div", {}, form, report);
+    }
+
     async function read(scope, packageName, page) {
       const data = await invoke("github_packages", { ...scope, package: packageName, page });
       results.replaceChildren(
         el("h4", {}, (scope.organization || "Tài khoản cá nhân") + " · " + scope.kind +
           (packageName ? " · " + packageName : "")),
         packageName ? button("Về danh sách package", () => read(scope, null, 1)) : null,
+        packageName ? previewControls(scope, packageName) : null,
         table([packageName ? "Phiên bản" : "Package", "ID", "Ngày tạo", "Chi tiết", "Kho liên kết"],
           data.entries.map((entry) => [
             packageName ? entry.name : button(entry.name, () => read(scope, entry.name, 1)),

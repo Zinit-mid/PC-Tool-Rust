@@ -15,6 +15,8 @@
     "allow-github-packages",
     "allow-github-preview-caches",
     "allow-github-preview-actions",
+    "allow-github-preview-releases",
+    "allow-github-preview-packages",
     "allow-bao-san-sang",
     "allow-lay-cai-dat",
     "allow-doi-cai-dat",

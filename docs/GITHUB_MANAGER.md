@@ -14,4 +14,8 @@ Nút **Packages** đọc package và phiên bản theo tài khoản cá nhân ho
 
 **Xem trước artifacts** liên kết artifact với lượt chạy, rồi nhóm theo workflow và tên artifact. Mặc định giữ 2 mục mới nhất trong mỗi nhóm và xem xét các mục cũ hơn 30 ngày. Cả hai báo cáo đều giữ dữ liệu đang chạy, thuộc nhánh mặc định hoặc có dấu hiệu chưa loại trừ việc sử dụng cho phát hành. Có thể nhập ID ghim cho từng lần xem trước. Kết quả chỉ phục vụ xem xét trước khi chọn thao tác dọn dẹp.
 
+**Xem trước bản phát hành** dùng ngày công bố, mặc định giữ 5 bản ổn định và 2 bản thử nghiệm mới nhất, với ngưỡng tuổi 90 ngày. Báo cáo giữ bản Latest, bản ghim, bản nháp và bản có bộ cài hoặc tệp nhận diện được của updater. Mọi bản phát hành của kho PC Tool được giữ để bảo vệ bộ cài và khả năng quay lui. Khi GitHub chưa xác minh được Latest, báo cáo giữ các bản phát hành để xem lại dữ liệu.
+
+**Xem trước phiên bản package** mặc định giữ 5 phiên bản mới nhất. Báo cáo giữ các phiên bản có tag container, có ID ghim hoặc thiếu dữ liệu cần thiết. Phiên bản container không có tag có thể vẫn được tham chiếu qua digest. Trạng thái cần xem xét yêu cầu kiểm tra dự án, workflow và deployment đang sử dụng phiên bản đó.
+
 Phiên bản hiện tại phục vụ kiểm tra dữ liệu GitHub. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

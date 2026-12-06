@@ -437,8 +437,7 @@ pub fn preview_actions(
     cancel: &crate::framework::CancelToken,
 ) -> Result<super::ActionsPreview, crate::framework::Error> {
     use super::actions_preview::{self, ActionsPreviewKind, Artifact, Run};
-    let pinned =
-        actions_preview::parse_pinned(&options.pinned).map_err(crate::framework::Error::other)?;
+    let pinned = super::parse_pinned(&options.pinned).map_err(crate::framework::Error::other)?;
     read_preview(
         account,
         repository,
@@ -481,6 +480,147 @@ pub fn preview_actions(
             })
         },
     )
+}
+
+pub fn preview_releases(
+    account: u64,
+    repository: &str,
+    options: super::ReleasePreviewOptions,
+    progress: &mut dyn FnMut(&str),
+    cancel: &crate::framework::CancelToken,
+) -> Result<super::ReleasePreview, crate::framework::Error> {
+    use super::release_preview::{self, Release};
+    use crate::framework::Error;
+
+    let pinned = super::parse_pinned(&options.pinned).map_err(Error::other)?;
+    if !(1..=10000).contains(&options.keep_prerelease) {
+        return Err(Error::other("Số bản thử nghiệm cần giữ không hợp lệ."));
+    }
+    read_preview(
+        account,
+        repository,
+        options.days,
+        options.keep_stable,
+        cancel,
+        |base, token, repo, cutoff| {
+            let endpoint = format!("{base}/releases");
+            let latest_url = format!("{endpoint}/latest");
+            let latest_release = || -> Option<u64> {
+                let response = get(&latest_url, token).ok()?;
+                let release: serde_json::Value = serde_json::from_str(&response.body).ok()?;
+                release["id"].as_u64()
+            };
+            let before = latest_release();
+            let releases = scan_array(
+                &endpoint,
+                "releases",
+                "bản phát hành",
+                token,
+                progress,
+                cancel,
+                |release: &Release| release.id,
+            )?;
+            let latest = before.filter(|_| !cancel.is_cancelled() && latest_release() == before);
+            Ok(release_preview::preview(
+                &repo, &options, cutoff, latest, &pinned, releases,
+            ))
+        },
+    )
+}
+
+fn scan_array<T: serde::de::DeserializeOwned>(
+    path: &str,
+    suffix: &str,
+    label: &str,
+    token: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &crate::framework::CancelToken,
+    id: impl Fn(&T) -> u64,
+) -> Result<Vec<T>, String> {
+    let mut entries = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut page = 1;
+    while !cancel.is_cancelled() {
+        progress(&format!("Đang đọc {label}, trang {page}…"));
+        let response = get(&format!("{path}?per_page=100&page={page}"), token)?;
+        let batch: Vec<T> = serde_json::from_str(&response.body)
+            .map_err(|_| format!("GitHub trả về danh sách {label} không hợp lệ."))?;
+        if batch.iter().any(|item| !seen.insert(id(item))) {
+            return Err(format!(
+                "Danh sách {label} đã thay đổi trong lúc quét. Hãy quét lại."
+            ));
+        }
+        let link = response.header("link");
+        let following = inventory_next(link, path, suffix, page);
+        if following.is_some_and(|next| next > 100 || batch.is_empty()) || batch.len() > 100 {
+            return Err(format!("Không đọc được đủ các trang của {label}."));
+        }
+        entries.extend(batch);
+        match following {
+            Some(next) => page = next,
+            None if link.is_some_and(|header| {
+                header
+                    .split(';')
+                    .any(|part| part.trim_start().starts_with(r#"rel="next""#))
+            }) =>
+            {
+                return Err(format!(
+                    "GitHub trả liên kết phân trang {label} không hợp lệ."
+                ));
+            }
+            None => return Ok(entries),
+        }
+    }
+    Err("Đã dừng theo yêu cầu.".into())
+}
+
+pub fn preview_packages(
+    account: u64,
+    options: super::PackagePreviewOptions,
+    progress: &mut dyn FnMut(&str),
+    cancel: &crate::framework::CancelToken,
+) -> Result<super::PackagePreview, crate::framework::Error> {
+    use super::package_preview::{self, PackageVersion};
+    use crate::framework::Error;
+    cancel.check()?;
+    if !(1..=10000).contains(&options.keep)
+        || options
+            .organization
+            .as_deref()
+            .is_some_and(|org| !valid_segment(org))
+    {
+        return Err(Error::other(
+            "Tên tổ chức hoặc số bản cần giữ không hợp lệ.",
+        ));
+    }
+    let pinned = super::parse_pinned(&options.pinned).map_err(Error::other)?;
+    let scope = options
+        .organization
+        .as_ref()
+        .map_or_else(|| "user".into(), |org| format!("orgs/{org}"));
+    let encoded = super::package_segment(&options.package)
+        .ok_or_else(|| Error::other("Tên package không hợp lệ."))?;
+    let endpoint = format!(
+        "https://api.github.com/{scope}/packages/{}/{encoded}/versions",
+        options.kind.api_name()
+    );
+    let result = with_token(account, |token| {
+        scan_array(
+            &endpoint,
+            "versions",
+            "phiên bản package",
+            token,
+            progress,
+            cancel,
+            |version: &PackageVersion| version.id,
+        )
+    });
+    cancel.check()?;
+    Ok(package_preview::preview(
+        &options,
+        &pinned,
+        result.map_err(Error::other)?,
+    ))
 }
 
 fn valid_repository(repository: &str) -> bool {

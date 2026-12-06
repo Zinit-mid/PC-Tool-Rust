@@ -12,6 +12,8 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 
 - Báo cáo xem trước Actions và Artifacts giữ lượt đang chạy, nhóm theo workflow, bảo vệ nhánh mặc định và dữ liệu thiếu liên kết. Preview Actions không ước lượng bytes để tránh cộng trùng với Artifacts.
 
+- Báo cáo xem trước Releases giữ riêng các kênh ổn định và thử nghiệm, xác minh Latest và bảo vệ tệp bộ cài/updater đã nhận diện. Báo cáo Packages giữ theo tuổi phiên bản, ID ghim và tag container.
+
 ## Kiểm chứng
 
 - Linux: kiểm tra cú pháp JavaScript và định dạng các tệp Rust đã sửa. `cargo fmt --all --check` báo định dạng có sẵn trong `core/src/system/process.rs`. Clippy có một cảnh báo có sẵn trong `core/src/perf/machine.rs`. Chạy kiểm thử workspace với quyền mở socket loopback cho test AI hiện có.
@@ -21,5 +23,5 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 ## Còn lại
 
 - Tổng quan nhiều kho và phân loại theo danh mục, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
-- Policy engine thực thi, Dry Run cho Releases, Packages và các nhóm còn lại, xác nhận lại dữ liệu/quyền, backup có checksum, thực thi từng ID, hủy/tạm dừng, nhật ký và xuất, lịch tự động, quản trị kho và phục hồi theo phạm vi API.
+- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, backup có checksum, thực thi từng ID, hủy/tạm dừng, nhật ký và xuất, lịch tự động, quản trị kho và phục hồi theo phạm vi API.
 - Mock HTTP nhiều tình huống, kiểm thử an toàn với repo thử nghiệm được cấp quyền và kiểm thử đóng gói/updater Windows. CI hiện có tạo EXE, manifest SHA-256 và phát hành theo số lượt chạy khi `main` đạt CI.

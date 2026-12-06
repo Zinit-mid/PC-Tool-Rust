@@ -1,0 +1,258 @@
+//! Báo cáo giữ bản phát hành theo thời điểm công bố và bằng chứng bảo vệ.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use super::{ReleaseAsset, Repository};
+use crate::hardware::parse_iso8601;
+
+#[derive(Deserialize)]
+pub struct ReleasePreviewOptions {
+    pub days: u16,
+    pub keep_stable: usize,
+    pub keep_prerelease: usize,
+    pub pinned: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Release {
+    pub id: u64,
+    tag_name: String,
+    name: Option<String>,
+    draft: bool,
+    prerelease: bool,
+    published_at: Option<String>,
+    assets: Option<Vec<ReleaseAsset>>,
+}
+
+#[derive(Serialize)]
+pub struct ReleasePreview {
+    repository: String,
+    review_count: usize,
+    review_bytes: Option<u64>,
+    entries: Vec<ReleaseDecision>,
+}
+
+#[derive(Serialize)]
+struct ReleaseDecision {
+    id: String,
+    tag: String,
+    name: Option<String>,
+    published_at: Option<String>,
+    channel: &'static str,
+    bytes: Option<u64>,
+    reason: &'static str,
+    assets: Option<Vec<ReleaseAsset>>,
+}
+
+fn protected_asset(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("checksum")
+        || name.contains("sha256")
+        || name.contains("installer")
+        || name.contains("updater")
+        || name.ends_with(".json")
+        || name.ends_with(".sig")
+        || name.ends_with(".asc")
+        || name.ends_with(".exe")
+        || name.ends_with(".msi")
+        || name.ends_with(".appinstaller")
+        || name.ends_with(".msix")
+        || name.ends_with(".msixbundle")
+}
+
+pub(super) fn preview(
+    repo: &Repository,
+    policy: &ReleasePreviewOptions,
+    cutoff: i64,
+    latest_id: Option<u64>,
+    pinned: &HashSet<u64>,
+    mut releases: Vec<Release>,
+) -> ReleasePreview {
+    let latest_id = latest_id.filter(|id| {
+        releases
+            .iter()
+            .any(|release| release.id == *id && !release.draft && !release.prerelease)
+    });
+    releases.sort_by_cached_key(|release| std::cmp::Reverse((published_at(release), release.id)));
+    let tool_pc = repo.id == 1475623873
+        || repo.full_name.split_once('/').is_some_and(|(owner, name)| {
+            owner.eq_ignore_ascii_case(crate::update::OWNER)
+                && name.eq_ignore_ascii_case(crate::update::REPO)
+        });
+    let mut stable_seen = 0;
+    let mut prerelease_seen = 0;
+    let mut review_count = 0;
+    let mut review_bytes = Some(0u64);
+    let mut classified = Vec::with_capacity(releases.len());
+    for release in releases {
+        let published = published_at(&release);
+        let (channel, retain) = if release.draft {
+            ("Bản nháp", false)
+        } else if release.prerelease {
+            if published.is_some() {
+                prerelease_seen += 1;
+            }
+            (
+                "Bản thử nghiệm",
+                published.is_some() && prerelease_seen <= policy.keep_prerelease,
+            )
+        } else {
+            if published.is_some() {
+                stable_seen += 1;
+            }
+            (
+                "Bản ổn định",
+                published.is_some() && stable_seen <= policy.keep_stable.max(1),
+            )
+        };
+        let bytes = release.assets.as_ref().and_then(|assets| {
+            assets
+                .iter()
+                .try_fold(0u64, |total, asset| total.checked_add(asset.size?))
+        });
+        let reason = if repo.archived {
+            Some("Giữ vì kho mã đã lưu trữ")
+        } else if tool_pc {
+            Some("Giữ để bảo vệ bộ cài, updater và bản quay lui của PC Tool")
+        } else if pinned.contains(&release.id) {
+            Some("Giữ theo ID được ghim")
+        } else if latest_id == Some(release.id) {
+            Some("Giữ bản Latest do GitHub xác nhận")
+        } else if release.draft {
+            Some("Giữ bản nháp")
+        } else if retain {
+            Some("Giữ theo số bản mới nhất của kênh")
+        } else if latest_id.is_none() {
+            Some("Giữ vì chưa xác minh được bản Latest")
+        } else if published.is_none() || release.assets.is_none() {
+            Some("Giữ vì thiếu thời điểm công bố hoặc danh sách tệp")
+        } else if release
+            .assets
+            .as_ref()
+            .is_some_and(|assets| assets.iter().any(|asset| protected_asset(&asset.name)))
+        {
+            Some("Giữ vì có tệp bộ cài, manifest, chữ ký hoặc checksum")
+        } else if published.is_some_and(|date| date >= cutoff) {
+            Some("Giữ theo ngưỡng tuổi đã chọn")
+        } else {
+            None
+        };
+        if reason.is_none() {
+            review_count += 1;
+            review_bytes = review_bytes
+                .zip(bytes)
+                .and_then(|(total, size)| total.checked_add(size));
+        }
+        classified.push((
+            reason.is_none(),
+            ReleaseDecision {
+                id: release.id.to_string(),
+                tag: release.tag_name,
+                name: release.name,
+                published_at: release.published_at,
+                channel,
+                bytes,
+                reason: reason.unwrap_or(
+                    "Cần xác minh updater, nhu cầu quay lui và sao lưu trước khi cân nhắc xóa",
+                ),
+                assets: release.assets,
+            },
+        ));
+    }
+    classified.sort_by_key(|(review, _)| !*review);
+    ReleasePreview {
+        repository: repo.full_name.clone(),
+        review_count,
+        review_bytes,
+        entries: classified.into_iter().map(|(_, entry)| entry).collect(),
+    }
+}
+
+fn published_at(release: &Release) -> Option<i64> {
+    release.published_at.as_deref().and_then(parse_iso8601)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(id: u64, date: &str, prerelease: bool, asset: &str) -> Release {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "tag_name": format!("v{id}"), "draft": false, "prerelease": prerelease,
+            "published_at": date, "assets": [{ "id": id, "name": asset, "size": 10 }],
+        }))
+        .unwrap()
+    }
+
+    fn repo(id: u64) -> Repository {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "full_name": "owner/repo", "default_branch": "main",
+            "archived": false, "private": false
+        }))
+        .unwrap()
+    }
+
+    fn policy() -> ReleasePreviewOptions {
+        ReleasePreviewOptions {
+            days: 90,
+            keep_stable: 1,
+            keep_prerelease: 1,
+            pinned: String::new(),
+        }
+    }
+
+    #[test]
+    fn keeps_latest_and_each_channel_using_publish_date() {
+        let releases = vec![
+            release(99, "2025-01-01T00:00:00Z", false, "source.tar.gz"),
+            release(1, "2025-05-01T00:00:00Z", false, "source.tar.gz"),
+            release(2, "2025-04-01T00:00:00Z", false, "source.tar.gz"),
+            release(3, "2025-06-01T00:00:00Z", true, "source.tar.gz"),
+            release(4, "2025-02-01T00:00:00Z", true, "LATEST.JSON"),
+            release(5, "2025-02-01T00:00:00Z", true, "source.tar.gz"),
+        ];
+        let report = preview(
+            &repo(1),
+            &policy(),
+            i64::MAX,
+            Some(2),
+            &HashSet::from([5]),
+            releases,
+        );
+        assert_eq!(report.review_count, 1);
+        assert_eq!(report.review_bytes, Some(10));
+        assert_eq!(report.entries[0].id, "99");
+        assert!(
+            report
+                .entries
+                .iter()
+                .any(|row| row.id == "2" && row.reason.contains("Latest"))
+        );
+        assert!(
+            report
+                .entries
+                .iter()
+                .any(|row| row.id == "4" && row.reason.contains("manifest"))
+        );
+    }
+
+    #[test]
+    fn holds_when_latest_is_unverified_or_repo_is_pc_tool() {
+        for (id, latest) in [(1, None), (1, Some(200)), (1475623873, Some(2))] {
+            let report = preview(
+                &repo(id),
+                &policy(),
+                i64::MAX,
+                latest,
+                &HashSet::new(),
+                vec![
+                    release(1, "2025-01-01T00:00:00Z", false, "archive.zip"),
+                    release(2, "2025-02-01T00:00:00Z", false, "archive.zip"),
+                ],
+            );
+            assert_eq!(report.review_count, 0);
+        }
+    }
+}

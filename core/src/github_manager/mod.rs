@@ -14,14 +14,46 @@ mod preview_scan;
 #[cfg(any(windows, test))]
 mod response;
 
+#[cfg(any(windows, test))]
+mod release_preview;
+
+#[cfg(any(windows, test))]
+pub use release_preview::{ReleasePreview, ReleasePreviewOptions};
+
+#[cfg(any(windows, test))]
+mod package_preview;
+
+#[cfg(any(windows, test))]
+pub use package_preview::{PackagePreview, PackagePreviewOptions};
+
 #[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
 pub use windows::{
     ActionsPreviewOptions, accounts, check_account, connect, disconnect, inventory, list_packages,
-    list_repositories, preview_actions, preview_caches,
+    list_repositories, preview_actions, preview_caches, preview_packages, preview_releases,
 };
+
+#[cfg(any(windows, test))]
+fn parse_pinned(text: &str) -> Result<std::collections::HashSet<u64>, &'static str> {
+    if text.len() > 4096 {
+        return Err("Danh sách ID ghim quá dài.");
+    }
+    text.split(|character: char| character == ',' || character.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            if !part.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(
+                    "ID ghim phải là số nguyên dương, cách nhau bằng dấu phẩy hoặc khoảng trắng.",
+                );
+            }
+            part.parse::<u64>().ok().filter(|id| *id > 0).ok_or(
+                "ID ghim phải là số nguyên dương, cách nhau bằng dấu phẩy hoặc khoảng trắng.",
+            )
+        })
+        .collect()
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct Account {

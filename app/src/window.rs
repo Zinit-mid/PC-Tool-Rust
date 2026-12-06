@@ -150,6 +150,44 @@ fn github_preview_actions(
     )
 }
 
+#[tauri::command]
+fn github_preview_releases(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    options: github_manager::ReleasePreviewOptions,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước bản phát hành",
+        move |progress, cancel| {
+            let report =
+                github_manager::preview_releases(account, &repository, options, progress, cancel);
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo bản phát hành.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_preview_packages(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    options: github_manager::PackagePreviewOptions,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước phiên bản package",
+        move |progress, cancel| {
+            let report = github_manager::preview_packages(account, options, progress, cancel);
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo phiên bản package.")
+        },
+    )
+}
+
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
 /// CI dùng để chứng minh WebView2 + giao diện + cầu nối chạy được.
 pub const SELF_TEST_ARG: &str = "--tu-kiem";
@@ -1522,6 +1560,8 @@ pub fn run() {
             github_packages,
             github_preview_caches,
             github_preview_actions,
+            github_preview_releases,
+            github_preview_packages,
             bao_san_sang,
             lay_cai_dat,
             may_yeu,
