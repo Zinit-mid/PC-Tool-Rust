@@ -291,7 +291,7 @@ fn inspect(
         );
     }
     cancel.check().map_err(|error| error.to_string())?;
-    let pull = closed_pull(&base, &run, token, false)?;
+    let pull = closed_pull(&base, &run, token, Some(repo.id))?;
     let response = get(&format!("{base}/actions/artifacts/{id}"), token)?;
     let metadata: ArtifactMetadata = decode(&response)?;
     let current: Artifact = decode(&response)?;
@@ -349,7 +349,12 @@ pub(super) fn authorized_scope_checked(
     Ok(repo)
 }
 
-fn closed_pull(base: &str, run: &Run, token: &str, require_failure: bool) -> Result<u64, String> {
+fn closed_pull(
+    base: &str,
+    run: &Run,
+    token: &str,
+    artifact_repository: Option<u64>,
+) -> Result<u64, String> {
     let direct: DirectRun = decode(&get(&format!("{base}/actions/runs/{}", run.id), token)?)?;
     if &direct.details != run
         || direct.details.status.as_deref() != Some("completed")
@@ -357,20 +362,104 @@ fn closed_pull(base: &str, run: &Run, token: &str, require_failure: bool) -> Res
     {
         return Err("Chỉ xem xét lượt pull request đã hoàn tất và còn khớp với báo cáo.".into());
     }
-    if require_failure && !direct.details.is_failed_pull_request() {
+    if artifact_repository.is_none() && !direct.details.is_failed_pull_request() {
         return Err("Chỉ xóa lượt chạy pull request thất bại hoặc bị hủy.".into());
     }
-    let [link] = direct.pull_requests.as_slice() else {
-        return Err("Chưa xác minh được một pull request duy nhất của lượt chạy.".into());
-    };
-    if link.number == 0 {
-        return Err("GitHub không trả số pull request hợp lệ.".into());
+    match direct.pull_requests.as_slice() {
+        [link] if link.number > 0 => {
+            let pull: Pull = decode(&get(&format!("{base}/pulls/{}", link.number), token)?)?;
+            if pull.number == link.number && pull.state == "closed" {
+                return Ok(pull.number);
+            }
+            Err("Pull request chưa đóng hoặc không xác minh được.".into())
+        }
+        [] => {
+            let repo_id =
+                artifact_repository.ok_or("Chưa xác minh được pull request của lượt chạy.")?;
+            let sha = run
+                .head_commit()
+                .ok_or("Lượt chạy thiếu SHA commit hợp lệ.")?;
+            let response = get(&format!("{base}/commits/{sha}/pulls?per_page=2"), token)?;
+            let pulls: Vec<CommitPull> = decode(&response)?;
+            if response.header("link").is_some() {
+                return Err("Có nhiều pull request gắn với commit của Artifact.".into());
+            }
+            linked_closed_pull(&pulls, repo_id, run.head_branch.as_deref()).ok_or_else(|| {
+                "Chưa xác minh được một pull request đã đóng cho commit của Artifact.".into()
+            })
+        }
+        _ => Err("Chưa xác minh được một pull request duy nhất của lượt chạy.".into()),
     }
-    let pull: Pull = decode(&get(&format!("{base}/pulls/{}", link.number), token)?)?;
-    if pull.number != link.number || pull.state != "closed" {
-        return Err("Pull request chưa đóng hoặc không xác minh được.".into());
+}
+
+#[derive(Deserialize)]
+struct CommitPull {
+    #[serde(flatten)]
+    pull: Pull,
+    head: PullHead,
+    base: PullHead,
+}
+
+#[derive(Deserialize)]
+struct PullHead {
+    #[serde(rename = "ref")]
+    branch: String,
+    repo: Option<PullRepository>,
+}
+
+#[derive(Deserialize)]
+struct PullRepository {
+    id: u64,
+}
+
+fn linked_closed_pull(pulls: &[CommitPull], repository: u64, branch: Option<&str>) -> Option<u64> {
+    let [linked] = pulls else { return None };
+    (linked.pull.number > 0
+        && linked.pull.state == "closed"
+        && branch == Some(linked.head.branch.as_str())
+        && linked
+            .head
+            .repo
+            .as_ref()
+            .is_some_and(|repo| repo.id == repository)
+        && linked
+            .base
+            .repo
+            .as_ref()
+            .is_some_and(|repo| repo.id == repository))
+    .then_some(linked.pull.number)
+}
+
+#[cfg(test)]
+mod pull_tests {
+    use super::*;
+
+    #[test]
+    fn commit_fallback_requires_one_closed_pull_with_matching_repository_and_branch() {
+        let raw = |state: &str, head: u64, base: u64| {
+            serde_json::json!({
+                "number": 25, "state": state,
+                "head": { "ref": "work", "repo": { "id": head } },
+                "base": { "ref": "main", "repo": { "id": base } },
+            })
+        };
+        for (state, head, base, branch, expected) in [
+            ("closed", 1, 1, "work", Some(25)),
+            ("open", 1, 1, "work", None),
+            ("closed", 2, 1, "work", None),
+            ("closed", 1, 2, "work", None),
+            ("closed", 1, 1, "other", None),
+        ] {
+            let pull = serde_json::from_value(raw(state, head, base)).unwrap();
+            assert_eq!(linked_closed_pull(&[pull], 1, Some(branch)), expected);
+        }
+        let ambiguous = serde_json::from_value::<Vec<CommitPull>>(serde_json::json!([
+            raw("closed", 1, 1),
+            raw("open", 1, 1),
+        ]))
+        .unwrap();
+        assert_eq!(linked_closed_pull(&ambiguous, 1, Some("work")), None);
     }
-    Ok(pull.number)
 }
 
 pub type WorkflowDeleteState = DeleteState<WorkflowProof>;
@@ -569,7 +658,7 @@ fn inspect_workflow(
             "Lượt chạy thuộc diện giữ lại theo tuổi, nhánh, ghim hoặc quy tắc thành công.".into(),
         );
     }
-    let pull = closed_pull(&base, &run, token, true)?;
+    let pull = closed_pull(&base, &run, token, None)?;
     let response = get(
         &format!("{base}/actions/runs/{id}/artifacts?per_page=1"),
         token,

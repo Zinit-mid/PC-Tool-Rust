@@ -33,9 +33,13 @@ impl Run {
             && self.status.as_deref() == Some("completed")
             && matches!(self.conclusion.as_deref(), Some("failure" | "cancelled"))
             && self.run_attempt.is_some_and(|number| number > 0)
-            && self.head_sha.as_deref().is_some_and(|sha| {
-                matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
+            && self.head_commit().is_some()
+    }
+
+    pub(super) fn head_commit(&self) -> Option<&str> {
+        self.head_sha.as_deref().filter(|sha| {
+            matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
     }
 }
 
