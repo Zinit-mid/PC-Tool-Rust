@@ -15,6 +15,8 @@
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
 | `github_verify_release_backup` | Mở manifest bằng hộp thoại Windows, đọc và đối chiếu kích thước/SHA-256 của từng tệp cục bộ. |
 | `github_recover_release_backup` | Chọn manifest và thư mục, sau đó phục hồi các tệp đã xác minh vào thư mục mới. |
+| `github_prepare_artifact_delete` | Quét chỉ đọc và xác minh quy tắc giữ, lượt chạy, pull request đã đóng và SHA-256. |
+| `github_execute_artifact_delete` | Tiêu thụ kế hoạch dùng một lần, sao lưu ZIP, đọc lại SHA-256, kiểm tra lại, gửi DELETE theo ID, rồi xác minh kết quả. |
 | `github_backup_artifact` | Chọn thư mục, đọc metadata Artifact và tải ZIP từ `GET /repos/{owner}/{repo}/actions/artifacts/{id}/zip`. |
 | `github_audit` | Đọc các sự kiện GitHub đã lưu trong nhật ký PC Tool theo bộ lọc. |
 | `github_export_audit` | Xuất CSV, JSON hoặc HTML sang thư mục được chọn. |

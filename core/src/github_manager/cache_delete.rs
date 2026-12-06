@@ -18,20 +18,22 @@ pub struct CacheDeleteOptions {
 }
 
 #[derive(PartialEq)]
-pub(super) struct CacheProof {
+pub struct CacheProof {
     pub repository_id: u64,
     pub repository: String,
     pub default_branch: String,
-    pub cache: Cache,
+    pub(super) cache: Cache,
     pub token_hash: String,
 }
 
-pub(super) struct CachePlan {
+pub(super) type CachePlan = DeletePlan<CacheProof>;
+
+pub(super) struct DeletePlan<P> {
     id: u64,
     account: u64,
     expires: Instant,
     pub options: CacheDeleteOptions,
-    pub proof: CacheProof,
+    pub proof: P,
 }
 
 #[derive(Serialize)]
@@ -45,12 +47,31 @@ pub struct CachePlanView {
     confirmation: String,
 }
 
-#[derive(Default)]
-pub struct CacheDeleteState {
-    store: Mutex<(u64, Option<CachePlan>)>,
+pub type CacheDeleteState = DeleteState<CacheProof>;
+
+pub struct DeleteState<P> {
+    store: Mutex<(u64, Option<DeletePlan<P>>)>,
 }
 
-impl CacheDeleteState {
+impl<P> Default for DeleteState<P> {
+    fn default() -> Self {
+        Self {
+            store: Mutex::new((0, None)),
+        }
+    }
+}
+
+pub trait DeleteProof {
+    fn confirmation(&self) -> String;
+}
+
+impl DeleteProof for CacheProof {
+    fn confirmation(&self) -> String {
+        format!("{} {}", self.repository, self.cache.id)
+    }
+}
+
+impl<P: DeleteProof> DeleteState<P> {
     pub fn discard(&self) {
         let _ = self.begin();
     }
@@ -68,14 +89,15 @@ impl CacheDeleteState {
         Ok(store.0)
     }
 
-    pub(super) fn issue(
+    pub(super) fn issue_plan<V>(
         &self,
         generation: u64,
         account: u64,
         options: CacheDeleteOptions,
-        proof: CacheProof,
+        proof: P,
         now: Instant,
-    ) -> Result<CachePlanView, Error> {
+        view: impl FnOnce(&DeletePlan<P>) -> V,
+    ) -> Result<V, Error> {
         let mut store = self
             .store
             .lock()
@@ -83,27 +105,19 @@ impl CacheDeleteState {
         if store.0 != generation || store.1.is_some() {
             return Err(Error::other("Đã đổi ngữ cảnh xem trước. Hãy quét lại."));
         }
-        let plan = CachePlan {
+        let plan = DeletePlan {
             id: generation,
             account,
             expires: now + LIFETIME,
             options,
             proof,
         };
-        let view = CachePlanView {
-            id: plan.proof.cache.id.to_string(),
-            plan: plan.id.to_string(),
-            repository: plan.proof.repository.clone(),
-            reference: plan.proof.cache.reference.clone().unwrap_or_default(),
-            key: plan.proof.cache.key.clone(),
-            bytes: plan.proof.cache.size_in_bytes,
-            confirmation: plan.confirmation(),
-        };
+        let output = view(&plan);
         store.1 = Some(plan);
-        Ok(view)
+        Ok(output)
     }
 
-    pub(super) fn is_current(&self, plan: &CachePlan) -> bool {
+    pub(super) fn is_current(&self, plan: &DeletePlan<P>) -> bool {
         self.store.lock().is_ok_and(|store| store.0 == plan.id)
     }
 
@@ -113,7 +127,7 @@ impl CacheDeleteState {
         account: u64,
         confirmation: &str,
         now: Instant,
-    ) -> Result<CachePlan, Error> {
+    ) -> Result<DeletePlan<P>, Error> {
         let mut store = self
             .store
             .lock()
@@ -134,9 +148,32 @@ impl CacheDeleteState {
     }
 }
 
-impl CachePlan {
-    fn confirmation(&self) -> String {
-        format!("{} {}", self.proof.repository, self.proof.cache.id)
+impl DeleteState<CacheProof> {
+    pub(super) fn issue(
+        &self,
+        generation: u64,
+        account: u64,
+        options: CacheDeleteOptions,
+        proof: CacheProof,
+        now: Instant,
+    ) -> Result<CachePlanView, Error> {
+        self.issue_plan(generation, account, options, proof, now, |plan| {
+            CachePlanView {
+                id: plan.proof.cache.id.to_string(),
+                plan: plan.id.to_string(),
+                repository: plan.proof.repository.clone(),
+                reference: plan.proof.cache.reference.clone().unwrap_or_default(),
+                key: plan.proof.cache.key.clone(),
+                bytes: plan.proof.cache.size_in_bytes,
+                confirmation: plan.confirmation(),
+            }
+        })
+    }
+}
+
+impl<P: DeleteProof> DeletePlan<P> {
+    pub(super) fn confirmation(&self) -> String {
+        self.proof.confirmation()
     }
 
     #[cfg(windows)]
@@ -144,6 +181,22 @@ impl CachePlan {
         self.id
     }
 
+    pub(super) fn gate(
+        &self,
+        allowed: impl FnOnce() -> bool,
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        cancel.check()?;
+        if !allowed() || Instant::now() >= self.expires {
+            return Err(Error::other(
+                "Kế hoạch hết hạn, đã bị bỏ hoặc Chế độ an toàn đang bật.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl CachePlan {
     pub fn audit_label(&self) -> String {
         format!(
             "kế hoạch {} tài khoản {} kho {} ID kho {} cache {}",
@@ -183,10 +236,7 @@ pub(super) fn confirm_and_execute(
             "Dữ liệu cache, kho hoặc tài khoản đã thay đổi. Hãy xem trước lại.",
         ));
     }
-    cancel.check()?;
-    if !allowed() || Instant::now() >= plan.expires {
-        return Err(Error::other("Kế hoạch hết hạn hoặc Chế độ an toàn đã bật."));
-    }
+    plan.gate(allowed, cancel)?;
     delete()?;
     if !matches!(verify(), Ok(true)) {
         return Err(Error::other(

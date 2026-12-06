@@ -12,6 +12,7 @@ const TAIL_BYTES: u64 = 2 * 1024 * 1024;
 pub enum AuditAction {
     CacheDelete,
     ArtifactBackup,
+    ArtifactDelete,
     ReleaseBackup,
 }
 
@@ -231,6 +232,7 @@ pub fn render(entries: &[AuditRecord], format: AuditFormat) -> Result<String, se
         let action = match item.action {
             AuditAction::CacheDelete => "Xóa Cache",
             AuditAction::ArtifactBackup => "Sao lưu Artifact",
+            AuditAction::ArtifactDelete => "Xóa Artifact",
             AuditAction::ReleaseBackup => "Sao lưu Release",
         };
         let plan = item.plan.map(|id| id.to_string()).unwrap_or_default();

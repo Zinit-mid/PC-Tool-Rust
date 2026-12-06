@@ -24,10 +24,14 @@ Từ kết quả **Xem trước cache**, bấm **Kiểm tra để xóa** trên m
 
 Trong **Artifacts**, nút **Sao lưu** tải ZIP của một Artifact còn hiệu lực. Thư mục bản sao chứa ZIP theo ID và `manifest.json` ghi kho, Artifact, lượt chạy nếu GitHub cung cấp, kích thước và SHA-256. Có thể kiểm tra và phục hồi lại ZIP cục bộ bằng manifest này. Bản sao ZIP không tái tạo được Artifact gốc trên GitHub.
 
+Trong báo cáo **Xem trước artifacts**, bấm **Kiểm tra để xóa** trên một mục cần xem xét. PC Tool chỉ lập kế hoạch cho một Artifact của lượt chạy pull request thất bại hoặc bị hủy, khi pull request đã đóng và GitHub cung cấp SHA-256. Quy tắc giữ theo tuổi, số bản mới nhất, nhánh mặc định và ID ghim vẫn áp dụng. Kho PC Tool được bảo vệ riêng.
+
+Gõ đúng tên kho và ID ở hộp thoại, rồi chọn thư mục lưu ZIP. PC Tool ghi manifest, đọc lại ZIP để đối chiếu SHA-256 và kiểm tra lại Artifact, kho, lượt chạy và pull request trước DELETE. Bạn có thể dừng trước khi gửi DELETE. Bản sao vẫn nằm ở thư mục đã chọn nếu việc xóa bị chặn sau khi đã sao lưu.
+
 Bấm **Kiểm tra bản sao GitHub** và mở `manifest.json` để xem tệp nào khớp, thiếu hoặc sai kích thước hay SHA-256. Bấm **Phục hồi tệp GitHub ra thư mục** để tạo bản sao mới của các tệp đã kiểm tra. PC Tool dùng lại tên gốc hợp lệ, giữ tên theo ID nếu trùng hoặc không an toàn và không ghi đè tệp có sẵn. Cả hai thao tác chạy cục bộ và không cần PAT.
 
 Có thể dùng các tệp đã phục hồi để tải lại lên Release khi có quyền. Mã nguồn Git, tag trong kho và lịch sử lượt tải nằm ngoài phạm vi bản sao này. Phạm vi còn lại và tình trạng kiểm thử được cập nhật trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).
 
 ## Nhật ký GitHub
 
-Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Xóa Cache ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.
+Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact, xóa Artifact và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Thao tác xóa ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.

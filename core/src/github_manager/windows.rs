@@ -1,3 +1,9 @@
+mod artifact_delete;
+pub use artifact_delete::{
+    ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, execute_artifact_delete,
+    prepare_artifact_delete,
+};
+
 mod audit_export;
 pub use audit_export::export_audit;
 
@@ -768,6 +774,17 @@ fn inventory_next(link: Option<&str>, path: &str, endpoint: &str, page: u32) -> 
 
 fn get(url: &str, token: &str) -> Result<Response, String> {
     parse_http(request("GET", url, token)?)
+}
+
+fn http_status(bytes: &[u8]) -> Option<u16> {
+    let line = bytes.split(|byte| *byte == b'\n').next()?;
+    std::str::from_utf8(line)
+        .ok()?
+        .strip_prefix("HTTP/")?
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
 }
 
 fn request(method: &str, url: &str, token: &str) -> Result<Vec<u8>, String> {

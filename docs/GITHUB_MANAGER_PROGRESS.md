@@ -23,6 +23,8 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 - Sao lưu Artifact còn hiệu lực thành ZIP có manifest, kiểm tra kích thước/SHA-256 và hỗ trợ xác minh, phục hồi ZIP cục bộ.
 - Nhật ký lưu sự kiện sao lưu Release/Artifact và xóa Cache, lọc tối đa 30 tệp nhật ký gần nhất và xuất CSV/JSON/HTML.
 
+- Bước 1 đang thực hiện. Đã thêm xóa một Artifact có xác nhận, bắt buộc sao lưu và đối chiếu SHA-256, bảo vệ kho PC Tool, ghi nhật ký và xác minh sau xóa.
+
 ## Kiểm chứng
 
 - Linux: kiểm tra cú pháp JavaScript và định dạng các tệp Rust đã sửa. `cargo fmt --all --check` báo định dạng có sẵn trong `core/src/system/process.rs`. Clippy có một cảnh báo có sẵn trong `core/src/perf/machine.rs`. Chạy kiểm thử workspace với quyền mở socket loopback cho test AI hiện có.
@@ -32,5 +34,5 @@ Nhánh `codex/github-manager` bắt đầu từ `main` tại commit `c7b214f7f61
 ## Còn lại
 
 - Tổng quan nhiều kho và phân loại theo danh mục, chi tiết bảo vệ/updater/quan hệ giữa đối tượng, điều phối API dùng chung và lịch sử lượt quét.
-- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, backup và thực thi cho các nhóm khác, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, quản trị kho và phục hồi qua API GitHub.
+- Policy engine thực thi, Dry Run cho các nhóm còn lại, xác nhận lại dữ liệu/quyền, sao lưu và xóa có xác nhận cho lượt chạy Actions, Releases, tài sản Release và Packages, tạm dừng, nhật ký các tác vụ còn lại và chính sách lưu giữ, lịch tự động, quản trị kho và phục hồi qua API GitHub.
 - Mock HTTP nhiều tình huống, kiểm thử an toàn với repo thử nghiệm được cấp quyền và kiểm thử đóng gói/updater Windows. CI hiện có tạo EXE, manifest SHA-256 và phát hành theo số lượt chạy khi `main` đạt CI.

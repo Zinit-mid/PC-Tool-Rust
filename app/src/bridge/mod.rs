@@ -57,6 +57,8 @@ pub struct AppState {
     pub viewer: Arc<viewer::ViewerState>,
     #[cfg(windows)]
     pub github_cache: Arc<pctool_core::github_manager::CacheDeleteState>,
+    #[cfg(windows)]
+    pub github_artifact: Arc<pctool_core::github_manager::ArtifactDeleteState>,
 }
 
 impl AppState {
@@ -75,6 +77,8 @@ impl AppState {
             viewer: Arc::new(viewer::ViewerState::new()),
             #[cfg(windows)]
             github_cache: Arc::new(pctool_core::github_manager::CacheDeleteState::default()),
+            #[cfg(windows)]
+            github_artifact: Arc::new(pctool_core::github_manager::ArtifactDeleteState::default()),
         }
     }
 }

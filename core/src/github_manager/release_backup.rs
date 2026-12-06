@@ -159,6 +159,13 @@ impl BackupIndex {
         Ok(index)
     }
 
+    #[cfg(windows)]
+    pub fn is_artifact(&self, id: u64) -> bool {
+        self.artifact
+            .as_ref()
+            .is_some_and(|artifact| artifact.id == id)
+    }
+
     pub fn id(&self) -> u64 {
         self.release
             .as_ref()
@@ -313,6 +320,23 @@ pub(super) fn copy_verified_zip(
     let mut saved = copy_verified(&mut full, target, asset, cancel)?;
     saved.path = format!("artifact-{}.zip", asset.id);
     Ok(saved)
+}
+
+pub(super) fn with_verified_zip(
+    input: &mut impl Read,
+    metadata: &AssetMetadata,
+    expected_digest: &str,
+    cancel: &CancelToken,
+    action: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let expected = crate::update::parse_sha256(expected_digest)
+        .ok_or_else(|| Error::other("Thiếu SHA-256 từ GitHub."))?;
+    let saved = copy_verified_zip(input, &mut std::io::sink(), metadata, cancel)?;
+    if !saved.github_digest_verified || saved.sha256 != expected {
+        return Err(Error::other("ZIP không khớp SHA-256 của GitHub."));
+    }
+    cancel.check()?;
+    action()
 }
 
 pub(super) fn copy_verified(
@@ -570,6 +594,40 @@ mod tests {
         let index = BackupIndex::parse(&serde_json::to_vec(&manifest).unwrap()).unwrap();
         assert_eq!(index.title(), "bundle");
         assert_eq!(index.id(), 42);
+    }
+
+    #[test]
+    fn only_verified_artifact_backup_reaches_the_mutation_callback() {
+        let bytes = b"PK\x03\x04example";
+        let digest = crate::sha256::hex_of_bytes(bytes);
+        let cancel = CancelToken::new();
+        let calls = std::cell::Cell::new(0);
+        let action = || {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        let unsigned = asset(bytes.len() as u64, None);
+        assert!(
+            with_verified_zip(&mut bytes.as_slice(), &unsigned, &digest, &cancel, action).is_err()
+        );
+        let signed = asset(bytes.len() as u64, Some(digest.clone()));
+        assert!(
+            with_verified_zip(
+                &mut &bytes[..bytes.len() - 1],
+                &signed,
+                &digest,
+                &cancel,
+                action
+            )
+            .is_err()
+        );
+        assert_eq!(calls.get(), 0);
+        with_verified_zip(&mut bytes.as_slice(), &signed, &digest, &cancel, action).unwrap();
+        cancel.cancel();
+        assert!(
+            with_verified_zip(&mut bytes.as_slice(), &signed, &digest, &cancel, action).is_err()
+        );
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

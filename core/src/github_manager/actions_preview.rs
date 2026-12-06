@@ -12,30 +12,39 @@ pub enum ActionsPreviewKind {
     Artifacts,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub(super) struct Run {
     pub id: u64,
     name: Option<String>,
     workflow_id: Option<u64>,
-    status: Option<String>,
+    pub(super) status: Option<String>,
     conclusion: Option<String>,
     created_at: Option<String>,
-    head_branch: Option<String>,
+    pub(super) head_branch: Option<String>,
     event: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[cfg(any(windows, test))]
+impl Run {
+    pub(super) fn is_failed_pull_request(&self) -> bool {
+        self.event.as_deref() == Some("pull_request")
+            && self.status.as_deref() == Some("completed")
+            && matches!(self.conclusion.as_deref(), Some("failure" | "cancelled"))
+    }
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
 pub(super) struct Artifact {
     pub id: u64,
     name: String,
     size_in_bytes: Option<u64>,
     created_at: Option<String>,
-    workflow_run: Option<ArtifactRun>,
+    pub(super) workflow_run: Option<ArtifactRun>,
 }
 
-#[derive(Deserialize)]
-struct ArtifactRun {
-    id: u64,
+#[derive(Clone, Deserialize, PartialEq)]
+pub(super) struct ArtifactRun {
+    pub(super) id: u64,
     head_repository_id: Option<u64>,
 }
 
@@ -55,6 +64,16 @@ struct Decision {
     bytes: Option<u64>,
     review: bool,
     reason: &'static str,
+}
+
+#[cfg(windows)]
+impl ActionsPreview {
+    pub(super) fn allows_review(&self, id: u64) -> bool {
+        let id = id.to_string();
+        self.entries
+            .iter()
+            .any(|entry| entry.id == id && entry.review)
+    }
 }
 
 struct WorkflowPolicy<'a> {
@@ -285,6 +304,21 @@ mod tests {
                 head_repository_id: Some(10),
             }),
         }
+    }
+
+    #[test]
+    fn deletion_allows_only_failed_or_cancelled_completed_pull_request_runs() {
+        assert!(run(1, "completed", "failure", "feature", "pull_request").is_failed_pull_request());
+        assert!(
+            run(1, "completed", "cancelled", "feature", "pull_request").is_failed_pull_request()
+        );
+        assert!(
+            !run(1, "in_progress", "failure", "feature", "pull_request").is_failed_pull_request()
+        );
+        assert!(
+            !run(1, "completed", "success", "feature", "pull_request").is_failed_pull_request()
+        );
+        assert!(!run(1, "completed", "failure", "feature", "release").is_failed_pull_request());
     }
 
     #[test]

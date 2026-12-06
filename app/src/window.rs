@@ -46,6 +46,7 @@ fn github_accounts() -> Result<Vec<Account>, String> {
 #[tauri::command]
 async fn github_connect(state: State<'_, AppState>, token: String) -> Result<Account, String> {
     state.github_cache.discard();
+    state.github_artifact.discard();
     tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
         .await
         .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
@@ -66,6 +67,7 @@ fn github_token_settings() -> Result<(), String> {
 #[tauri::command]
 fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), String> {
     state.github_cache.discard();
+    state.github_artifact.discard();
     github_manager::disconnect(account)
 }
 
@@ -291,6 +293,7 @@ async fn github_backup_artifact(
 #[tauri::command]
 fn github_discard_cache_delete(state: State<'_, AppState>) {
     state.github_cache.discard();
+    state.github_artifact.discard();
 }
 
 #[tauri::command]
@@ -456,6 +459,87 @@ async fn github_export_audit(
     })
     .await
     .map_err(|_| "Không chạy được tác vụ xuất nhật ký.")?
+}
+
+#[tauri::command]
+fn github_prepare_artifact_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    artifact_id: String,
+    options: github_manager::CacheDeleteOptions,
+) -> Result<u64, String> {
+    let id = artifact_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID Artifact không hợp lệ.")?;
+    let plans = Arc::clone(&state.github_artifact);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra Artifact trước khi xóa",
+        move |progress, cancel| {
+            let result = github_manager::prepare_artifact_delete(
+                &plans,
+                account,
+                &repository,
+                id,
+                options,
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa một Artifact.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_execute_artifact_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu Artifact trước khi xóa")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        state.github_artifact.discard();
+        return Ok(None);
+    };
+    let plans = Arc::clone(&state.github_artifact);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu và xóa Artifact GitHub",
+            move |progress, cancel| {
+                let result = github_manager::execute_artifact_delete(
+                    &plans,
+                    account,
+                    (&plan_id, &confirmation),
+                    &directory,
+                    || !settings.safe_mode(),
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã lưu bản sao và xác minh Artifact được xóa.",
+                )
+            },
+        )
+        .map(Some)
 }
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -1831,6 +1915,8 @@ pub fn run() {
             github_preview_caches,
             github_discard_cache_delete,
             github_prepare_cache_delete,
+            github_prepare_artifact_delete,
+            github_execute_artifact_delete,
             github_execute_cache_delete,
             github_preview_actions,
             github_preview_releases,

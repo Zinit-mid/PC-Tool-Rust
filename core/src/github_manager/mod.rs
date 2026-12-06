@@ -54,6 +54,12 @@ pub use windows::{
     verify_release_backup,
 };
 
+#[cfg(windows)]
+pub use windows::{
+    ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, execute_artifact_delete,
+    prepare_artifact_delete,
+};
+
 #[cfg(any(windows, test))]
 fn parse_pinned(text: &str) -> Result<std::collections::HashSet<u64>, &'static str> {
     if text.len() > 4096 {

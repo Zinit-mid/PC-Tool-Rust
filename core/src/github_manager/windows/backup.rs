@@ -297,6 +297,38 @@ pub fn recover_release_backup(
     recover_files(&backup, destination_root, progress, cancel)
 }
 
+pub(super) fn verify_artifact_backup(
+    path: &Path,
+    repository_id: u64,
+    artifact_id: u64,
+    expected: &str,
+    cancel: &CancelToken,
+    use_backup: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let backup = open_backup(&path.join("manifest.json"), cancel)?;
+    let asset = backup
+        .index
+        .assets
+        .first()
+        .filter(|asset| {
+            backup.index.is_artifact(artifact_id)
+                && backup.index.repository_id == repository_id
+                && asset.github_digest_verified
+                && asset.sha256.eq_ignore_ascii_case(expected)
+        })
+        .ok_or_else(|| Error::other("Bản sao không khớp Artifact và SHA-256 của GitHub."))?;
+    let mut input = open_local_file(&backup.root.join(&asset.path)).map_err(local_error)?;
+    let metadata = AssetMetadata {
+        id: artifact_id,
+        name: asset.original_name.clone(),
+        size: asset.size,
+        digest: Some(expected.to_owned()),
+    };
+    super::super::release_backup::with_verified_zip(
+        &mut input, &metadata, expected, cancel, use_backup,
+    )
+}
+
 fn recover_files(
     backup: &OpenBackup,
     destination_root: &Path,
