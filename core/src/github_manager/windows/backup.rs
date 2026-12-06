@@ -1221,7 +1221,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
+        // TEMP on Windows CI is under AppData, outside the supported backup locations.
+        let path = std::env::current_dir().unwrap().join(format!(
             "pctool-release-verify-{}-{stamp}",
             std::process::id()
         ));
