@@ -55,6 +55,20 @@ pub struct AppState {
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
     /// File đang mở ở thẻ Xem file.
     pub viewer: Arc<viewer::ViewerState>,
+    #[cfg(windows)]
+    pub github_cache: Arc<pctool_core::github_manager::CacheDeleteState>,
+    #[cfg(windows)]
+    pub github_artifact: Arc<pctool_core::github_manager::ArtifactDeleteState>,
+    #[cfg(windows)]
+    pub github_workflow: Arc<pctool_core::github_manager::WorkflowDeleteState>,
+    #[cfg(windows)]
+    pub github_release: Arc<pctool_core::github_manager::ReleaseDeleteState>,
+    #[cfg(windows)]
+    pub github_repo_archive: Arc<pctool_core::github_manager::RepositoryArchiveState>,
+    #[cfg(windows)]
+    pub github_branch: Arc<pctool_core::github_manager::BranchDeleteState>,
+    #[cfg(windows)]
+    pub github_scheduler: Arc<pctool_core::github_manager::OverviewScheduler>,
 }
 
 impl AppState {
@@ -71,6 +85,22 @@ impl AppState {
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
             viewer: Arc::new(viewer::ViewerState::new()),
+            #[cfg(windows)]
+            github_cache: Arc::new(pctool_core::github_manager::CacheDeleteState::default()),
+            #[cfg(windows)]
+            github_artifact: Arc::new(pctool_core::github_manager::ArtifactDeleteState::default()),
+            #[cfg(windows)]
+            github_workflow: Arc::new(pctool_core::github_manager::WorkflowDeleteState::default()),
+            #[cfg(windows)]
+            github_release: Arc::new(pctool_core::github_manager::ReleaseDeleteState::default()),
+            #[cfg(windows)]
+            github_repo_archive: Arc::new(
+                pctool_core::github_manager::RepositoryArchiveState::default(),
+            ),
+            #[cfg(windows)]
+            github_branch: Arc::new(pctool_core::github_manager::BranchDeleteState::default()),
+            #[cfg(windows)]
+            github_scheduler: Arc::new(pctool_core::github_manager::OverviewScheduler::default()),
         }
     }
 }

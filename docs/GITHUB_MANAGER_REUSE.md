@@ -1,0 +1,14 @@
+# Nguồn mở đã khảo sát
+
+Bảng ghi snapshot mã nguồn đã đọc. Không thêm dependency Cargo hoặc chép mã từ các ứng viên trong thay đổi này. Đường gọi REST dùng `curl.exe` hệ thống theo cách PC Tool đã dùng cho bộ cập nhật. Lệnh mở trang PAT tái sử dụng trình mở URL của PC Tool. Giao diện tiếp tục dùng Tauri, component DOM và CSS hiện có.
+
+| Dự án và commit khảo sát | License | Nền tảng và phần đã đọc | Quyết định và phần còn thiếu |
+|---|---|---|---|
+| [Octocrab](https://github.com/xampprocky/octocrab/tree/efb79e027b9b2b5728bc1b30ea530e0dabad9c93) | MIT hoặc Apache-2.0 | Rust 0.55.0 tại snapshot, có Cargo features, ví dụ và thư mục test. `src/lib.rs` cung cấp client có kiểu và hỗ trợ request thủ công. Kho có cập nhật tháng 12/2026. | Ứng viên SDK cho client chạy nhiều request. Cần đo phụ thuộc và binary, kiểm tra endpoint Packages, Cache, REST headers, redirect và Windows trước khi chọn. |
+| [GitHub CLI](https://github.com/cli/cli/tree/a2e5290fb623f189fd78b631d755e295a454ee42) | MIT | Go, có bản phân phối Windows. Đọc lệnh xóa Cache và lượt chạy. Kho có CI và acceptance tests, cập nhật tháng 12/2026. | Dùng cách phân loại endpoint làm tham chiếu. Bản hiện tại dùng API trực tiếp để không yêu cầu cài thêm gh. Các lệnh xóa hàng loạt của CLI không thay thế cơ chế duyệt kế hoạch của Tool PC. |
+| [Mattraks/delete-workflow-runs](https://github.com/Mattraks/delete-workflow-runs/tree/0cf693bc9909e5e867ee8f27b813224ba862939c) | MIT | GitHub Action JavaScript dùng Octokit. `index.js` có giữ lần chạy, dry-run và xóa nhiều lượt. Cập nhật tháng 6/2026. | Tham chiếu chính sách. Cần thêm bảo vệ lượt đang chạy, updater, ghim và giới hạn thực thi theo ID trong desktop. |
+| [rundel/gh-clear-artifacts](https://github.com/rundel/gh-clear-artifacts/tree/46dd62622e9d5a99296feeca94bc682c4fac81ea) | MIT | GitHub Action TypeScript, `src/index.ts` và thư mục test, cập nhật tháng 5/2026. | Tham chiếu lọc artifact. Cần bổ sung bằng chứng trạng thái run và thông tin release/updater trước khi thực thi. |
+| [actions/delete-package-versions](https://github.com/actions/delete-package-versions/tree/4dbb860504f6d0cde296a192842138c03915746a) | MIT | GitHub Action TypeScript có test. `src/main.ts` nhận giới hạn xóa, số bản cần giữ, lọc prerelease/untagged. Snapshot cập nhật tháng 6/2025. | Tham chiếu quy tắc package version. Desktop còn phải xác minh quyền, quan hệ package và repository, phiên bản được sử dụng và backup khi có thể. |
+| [dev-drprasad/delete-older-releases](https://github.com/dev-drprasad/delete-older-releases/tree/49df26ac460ea2b7f943d0e33244981fcdfaeea3) | MIT | GitHub Action JavaScript đã archive. `index.js` có giữ release, lọc tag và tùy chọn xóa tag. | Tham chiếu hành vi cần tránh. Cần bảo vệ updater, rollback và tag liên quan theo chính sách từng repository. |
+
+Chưa chạy test upstream, rà advisory hoặc chọn phiên bản cho tích hợp SDK. Lockfile của PC Tool giữ nguyên.

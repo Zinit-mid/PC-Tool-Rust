@@ -10,10 +10,14 @@ use pctool_core::cleanup::{
 };
 use pctool_core::defender::{DefenderControl, DefenderService, local_utc_offset_secs};
 use pctool_core::framework::{CancelToken, RestorePointService, SettingsService, logger};
+use pctool_core::github_manager::{
+    self, Account, AccountStatus, InventoryKind, InventoryPage, PackagePage, PackageType,
+    RepositoryPage,
+};
 use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use pctool_core::system::{PowerShellRunner, ScriptRunner};
 use pctool_core::word::PowerShellWordRunner;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::bridge::doctor::{self, DoctorInfo, DoctorServices, RealDoctor};
@@ -33,6 +37,1096 @@ use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, lowend,
     netspeed, overview, printer, startup,
 };
+
+#[tauri::command]
+fn github_accounts() -> Result<Vec<Account>, String> {
+    github_manager::accounts()
+}
+
+#[tauri::command]
+async fn github_connect(state: State<'_, AppState>, token: String) -> Result<Account, String> {
+    discard_github_plans(&state);
+    tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
+        .await
+        .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
+}
+
+#[tauri::command]
+async fn github_check_account(account: u64) -> Result<AccountStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || github_manager::check_account(account))
+        .await
+        .map_err(|_| "Không chạy được tác vụ kiểm tra tài khoản.")?
+}
+
+#[tauri::command]
+fn github_token_settings() -> Result<(), String> {
+    pctool_core::installer::browser::open_in_browser("https://github.com/settings/tokens")
+}
+
+#[tauri::command]
+fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), String> {
+    discard_github_plans(&state);
+    github_manager::disconnect(account)?;
+    state
+        .github_scheduler
+        .remove_account(&state.settings, account);
+    Ok(())
+}
+
+#[tauri::command]
+async fn github_repositories(account: u64, page: u32) -> Result<RepositoryPage, String> {
+    tauri::async_runtime::spawn_blocking(move || github_manager::list_repositories(account, page))
+        .await
+        .map_err(|_| "Không chạy được tác vụ đọc kho mã.")?
+}
+
+#[tauri::command]
+async fn github_inventory(
+    account: u64,
+    repository: String,
+    kind: InventoryKind,
+    page: u32,
+) -> Result<InventoryPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::inventory(account, &repository, kind, page)
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ đọc dữ liệu kho mã.")?
+}
+
+#[tauri::command]
+async fn github_packages(
+    account: u64,
+    organization: Option<String>,
+    kind: PackageType,
+    package: Option<String>,
+    page: u32,
+) -> Result<PackagePage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::list_packages(
+            account,
+            organization.as_deref(),
+            kind,
+            package.as_deref(),
+            page,
+        )
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ đọc Packages.")?
+}
+
+#[tauri::command]
+fn github_preview_caches(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    days: u16,
+    keep: usize,
+    pinned: String,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước cache GitHub",
+        move |progress, cancel| {
+            let report = github_manager::preview_caches(
+                account,
+                &repository,
+                days,
+                keep,
+                &pinned,
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo cache.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_preview_actions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    options: github_manager::ActionsPreviewOptions,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước Actions và Artifacts",
+        move |progress, cancel| {
+            let report =
+                github_manager::preview_actions(account, &repository, options, progress, cancel);
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo xem trước.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_preview_releases(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    options: github_manager::ReleasePreviewOptions,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước bản phát hành",
+        move |progress, cancel| {
+            let report =
+                github_manager::preview_releases(account, &repository, options, progress, cancel);
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo bản phát hành.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_preview_packages(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    options: github_manager::PackagePreviewOptions,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xem trước phiên bản package",
+        move |progress, cancel| {
+            let report = github_manager::preview_packages(account, options, progress, cancel);
+            crate::bridge::findings::read_output(report, "Đã tạo báo cáo phiên bản package.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_backup_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    release_id: String,
+) -> Result<Option<u64>, String> {
+    let release_id: u64 = release_id
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID bản phát hành không hợp lệ.")?;
+    let directory = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục lưu bản sao GitHub Release")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(directory)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu bản phát hành GitHub",
+            move |progress, cancel| {
+                let backup = github_manager::backup_release(
+                    account,
+                    &repository,
+                    release_id,
+                    &directory,
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    backup,
+                    "Đã sao lưu bản phát hành và ghi manifest.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+async fn github_backup_artifact(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    artifact_id: String,
+) -> Result<Option<u64>, String> {
+    let id: u64 = artifact_id
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID Artifact không hợp lệ.")?;
+    let directory = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu Artifact")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(directory)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu Artifact GitHub",
+            move |progress, cancel| {
+                let result = github_manager::backup_artifact(
+                    account,
+                    &repository,
+                    id,
+                    &directory,
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã sao lưu ZIP của Artifact và ghi manifest.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_discard_cache_delete(state: State<'_, AppState>) {
+    discard_github_plans(&state);
+}
+
+#[tauri::command]
+fn github_prepare_cache_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    cache_id: String,
+    options: github_manager::CacheDeleteOptions,
+) -> Result<u64, String> {
+    let id: u64 = cache_id
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID cache không hợp lệ.")?;
+    let plans = Arc::clone(&state.github_cache);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra cache trước khi xóa",
+        move |progress, cancel| {
+            let report = github_manager::prepare_cache_delete(
+                &plans,
+                account,
+                &repository,
+                id,
+                options,
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(report, "Đã tạo kế hoạch xóa một cache.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_execute_cache_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<u64, String> {
+    let plans = Arc::clone(&state.github_cache);
+    let settings = Arc::clone(&state.settings);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ChangesPc,
+        "Xóa cache GitHub đã xác nhận",
+        move |progress, cancel| {
+            let result = github_manager::execute_cache_delete(
+                &plans,
+                account,
+                &plan_id,
+                &confirmation,
+                || !settings.safe_mode(),
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(result, "Đã xác minh cache được xóa.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_verify_release_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<u64>, String> {
+    let Some(path) = pick_release_manifest(&app)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ReadOnly,
+            "Kiểm tra bản sao GitHub",
+            move |progress, cancel| {
+                let report = github_manager::verify_release_backup(&path, progress, cancel);
+                crate::bridge::findings::read_output(report, "Đã kiểm tra các tệp theo manifest.")
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+async fn github_recover_release_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<u64>, String> {
+    let Some(path) = pick_release_manifest(&app)? else {
+        return Ok(None);
+    };
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục lưu tệp phục hồi")
+        .blocking_pick_folder();
+    let Some(destination) = path_text(picked)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Phục hồi tệp GitHub ra thư mục",
+            move |progress, cancel| {
+                let output =
+                    github_manager::recover_release_backup(&path, &destination, progress, cancel);
+                crate::bridge::findings::read_output(
+                    output,
+                    "Đã kiểm tra SHA-256 và phục hồi tệp cục bộ.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+fn pick_release_manifest(app: &AppHandle) -> Result<Option<std::path::PathBuf>, String> {
+    app.dialog()
+        .file()
+        .set_title("Chọn manifest.json của bản sao GitHub")
+        .add_filter("Manifest JSON", &["json"])
+        .blocking_pick_file()
+        .map(|path| {
+            path.into_path()
+                .map_err(|_| "Không đọc được đường dẫn đã chọn.".to_string())
+        })
+        .transpose()
+}
+
+#[tauri::command]
+async fn github_audit(
+    filter: github_manager::audit::AuditFilter,
+) -> Result<Vec<github_manager::audit::AuditRecord>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::audit::recent(&pctool_core::framework::paths::log_dir(), &filter)
+            .map_err(|error| format!("Không đọc được nhật ký GitHub: {error}"))
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ đọc nhật ký.")?
+}
+
+#[tauri::command]
+async fn github_export_audit(
+    app: AppHandle,
+    filter: github_manager::audit::AuditFilter,
+    format: github_manager::audit::AuditFormat,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục xuất nhật ký GitHub")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        github_manager::export_audit(&directory, &filter, format).map(Some)
+    })
+    .await
+    .map_err(|_| "Không chạy được tác vụ xuất nhật ký.")?
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ActionsRemoval {
+    Artifact,
+    Workflow,
+}
+
+#[tauri::command]
+fn github_prepare_actions_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    item_id: String,
+    options: github_manager::CacheDeleteOptions,
+    kind: ActionsRemoval,
+) -> Result<u64, String> {
+    let id = item_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID Actions không hợp lệ.")?;
+    discard_github_plans(&state);
+    let artifacts = Arc::clone(&state.github_artifact);
+    let workflows = Arc::clone(&state.github_workflow);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra dữ liệu Actions trước khi xóa",
+        move |progress, cancel| {
+            let result = match kind {
+                ActionsRemoval::Artifact => github_manager::prepare_artifact_delete(
+                    &artifacts,
+                    account,
+                    &repository,
+                    id,
+                    options,
+                    progress,
+                    cancel,
+                ),
+                ActionsRemoval::Workflow => github_manager::prepare_workflow_delete(
+                    &workflows,
+                    account,
+                    &repository,
+                    id,
+                    options,
+                    progress,
+                    cancel,
+                ),
+            };
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa một mục Actions.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_execute_actions_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+    kind: ActionsRemoval,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu dữ liệu Actions trước khi xóa")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        state.github_artifact.discard();
+        state.github_workflow.discard();
+        state.github_release.discard();
+        state.github_repo_archive.discard();
+        return Ok(None);
+    };
+    let artifacts = Arc::clone(&state.github_artifact);
+    let workflows = Arc::clone(&state.github_workflow);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu và xóa dữ liệu Actions",
+            move |progress, cancel| {
+                let allowed = || !settings.safe_mode();
+                let result = match kind {
+                    ActionsRemoval::Artifact => github_manager::execute_artifact_delete(
+                        &artifacts,
+                        account,
+                        (&plan_id, &confirmation),
+                        &directory,
+                        allowed,
+                        progress,
+                        cancel,
+                    ),
+                    ActionsRemoval::Workflow => github_manager::execute_workflow_delete(
+                        &workflows,
+                        account,
+                        (&plan_id, &confirmation),
+                        &directory,
+                        allowed,
+                        progress,
+                        cancel,
+                    ),
+                };
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã lưu bản sao và xác minh mục Actions được xóa.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_prepare_release_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    release_id: String,
+    asset_id: Option<String>,
+    options: github_manager::ReleasePreviewOptions,
+) -> Result<u64, String> {
+    let id = release_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID Release không hợp lệ.")?;
+    let attachment = asset_id
+        .as_deref()
+        .map(str::parse::<u64>)
+        .transpose()
+        .map_err(|_| "ID tệp không hợp lệ.")?;
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    let plans = Arc::clone(&state.github_release);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra trước khi xóa dữ liệu Release",
+        move |progress, cancel| {
+            let result = github_manager::prepare_release_delete(
+                &plans,
+                account,
+                &repository,
+                (id, attachment),
+                options,
+                progress,
+                cancel,
+            );
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa dữ liệu Release.")
+        },
+    )
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", content = "options", rename_all = "snake_case")]
+enum GitHubBatchOptions {
+    Artifact(github_manager::CacheDeleteOptions),
+    Release(github_manager::ReleasePreviewOptions),
+}
+
+#[derive(serde::Serialize)]
+struct GitHubBatchEntry {
+    id: String,
+    status: &'static str,
+    detail: String,
+}
+
+#[derive(serde::Serialize)]
+struct GitHubBatchResult {
+    entries: Vec<GitHubBatchEntry>,
+    total: usize,
+    directory: String,
+}
+
+#[tauri::command]
+async fn github_execute_cleanup_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    ids: Vec<String>,
+    policy: GitHubBatchOptions,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    if ids.is_empty() || ids.len() > 100 {
+        return Err("Chọn từ 1 đến 100 mục mỗi lần.".into());
+    }
+    let kind = match &policy {
+        GitHubBatchOptions::Artifact(_) => "artifact",
+        GitHubBatchOptions::Release(_) => "release",
+    };
+    if confirmation != format!("{repository} {kind} {}", ids.len()) {
+        return Err("Nội dung xác nhận không khớp.".into());
+    }
+    let mut unique = std::collections::HashSet::new();
+    let ids: Vec<u64> = ids
+        .iter()
+        .map(|id| {
+            id.parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0 && unique.insert(*id))
+        })
+        .collect::<Option<_>>()
+        .ok_or("Danh sách có ID không hợp lệ hoặc trùng nhau.")?;
+    let picked = match &policy {
+        GitHubBatchOptions::Artifact(_) => app
+            .dialog()
+            .file()
+            .set_title("Chọn thư mục sao lưu cho các mục đã chọn")
+            .blocking_pick_folder(),
+        GitHubBatchOptions::Release(_) => Some(tauri_plugin_dialog::FilePath::Path(
+            app.path()
+                .download_dir()
+                .map_err(|_| "Không tìm được thư mục Downloads để sao lưu.")?,
+        )),
+    };
+    let Some(directory) = path_text(picked)? else {
+        return Ok(None);
+    };
+    discard_github_plans(&state);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu và xóa các mục GitHub đã chọn",
+            move |progress, cancel| {
+                let artifacts = github_manager::ArtifactDeleteState::default();
+                let releases = github_manager::ReleaseDeleteState::default();
+                let allowed = || !settings.safe_mode();
+                let mut results = Vec::new();
+                for (index, id) in ids.iter().copied().enumerate() {
+                    if cancel.is_cancelled() || !allowed() {
+                        break;
+                    }
+                    progress(&format!(
+                        "Đang xử lý mục {}/{} (ID {id})…",
+                        index + 1,
+                        ids.len()
+                    ));
+                    let prepared = match &policy {
+                        GitHubBatchOptions::Artifact(options) => {
+                            github_manager::prepare_artifact_delete(
+                                &artifacts,
+                                account,
+                                &repository,
+                                id,
+                                options.clone(),
+                                progress,
+                                cancel,
+                            )
+                            .map(|plan| (plan.plan, plan.confirmation))
+                        }
+                        GitHubBatchOptions::Release(options) => {
+                            github_manager::prepare_release_delete(
+                                &releases,
+                                account,
+                                &repository,
+                                (id, None),
+                                options.clone(),
+                                progress,
+                                cancel,
+                            )
+                            .map(|plan| (plan.plan, plan.confirmation))
+                        }
+                    };
+                    let (plan, confirmed) = match prepared {
+                        Ok(plan) => plan,
+                        Err(_) if cancel.is_cancelled() => break,
+                        Err(error) => {
+                            results.push(GitHubBatchEntry {
+                                id: id.to_string(),
+                                status: "skipped",
+                                detail: error.to_string(),
+                            });
+                            continue;
+                        }
+                    };
+                    let attempted = match &policy {
+                        GitHubBatchOptions::Artifact(_) => github_manager::execute_artifact_delete(
+                            &artifacts,
+                            account,
+                            (&plan, &confirmed),
+                            &directory,
+                            allowed,
+                            progress,
+                            cancel,
+                        )
+                        .map(|_| ()),
+                        GitHubBatchOptions::Release(_) => github_manager::execute_release_delete(
+                            &releases,
+                            account,
+                            (&plan, &confirmed),
+                            &directory,
+                            allowed,
+                            progress,
+                            cancel,
+                        )
+                        .map(|_| ()),
+                    };
+                    match attempted {
+                        Ok(()) => results.push(GitHubBatchEntry {
+                            id: id.to_string(),
+                            status: "deleted",
+                            detail: "Đã xác minh xóa.".into(),
+                        }),
+                        Err(error) => {
+                            results.push(GitHubBatchEntry {
+                                id: id.to_string(),
+                                status: "unverified",
+                                detail: error.to_string(),
+                            });
+                            break;
+                        }
+                    }
+                }
+                let completed = results.len() == ids.len()
+                    && results.iter().all(|entry| entry.status == "deleted");
+                let mut output = crate::bridge::findings::read_output(
+                    Ok(GitHubBatchResult {
+                        entries: results,
+                        total: ids.len(),
+                        directory,
+                    }),
+                    "Đã xác minh xóa tất cả mục đã chọn.",
+                );
+                if output.data.is_some() && !completed {
+                    output.result = if cancel.is_cancelled() {
+                        pctool_core::framework::FixResult::cancelled(
+                            "Đã dừng đợt xóa. Xem kết quả từng mục.",
+                        )
+                    } else {
+                        pctool_core::framework::FixResult::failed(
+                            "Chưa xóa được tất cả mục đã chọn. Xem lỗi ở bảng bên dưới.",
+                        )
+                    };
+                }
+                output
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+async fn github_execute_release_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu Release trước khi xóa")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        state.github_release.discard();
+        state.github_repo_archive.discard();
+        return Ok(None);
+    };
+    let plans = Arc::clone(&state.github_release);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu và xóa dữ liệu Release",
+            move |progress, cancel| {
+                let result = github_manager::execute_release_delete(
+                    &plans,
+                    account,
+                    (&plan_id, &confirmation),
+                    &directory,
+                    || !settings.safe_mode(),
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã lưu bản sao và xác minh dữ liệu Release được xóa.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_review_ref(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    kind: github_manager::RefReviewKind,
+    name: String,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Kiểm tra nhánh hoặc tag GitHub",
+        move |progress, cancel| {
+            let result =
+                github_manager::review_ref(account, &repository, kind, &name, progress, cancel);
+            crate::bridge::findings::read_output(result, "Đã đọc bằng chứng của ref.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_prepare_repo_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    archived: bool,
+) -> Result<u64, String> {
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    state.github_release.discard();
+    let plans = Arc::clone(&state.github_repo_archive);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xác minh quyền quản trị kho",
+        move |_, cancel| {
+            let result = github_manager::prepare_repo_archive(
+                &plans,
+                account,
+                &repository,
+                archived,
+                cancel,
+            );
+            crate::bridge::findings::read_output(
+                result,
+                "Đã xác minh kho và tạo kế hoạch đổi trạng thái.",
+            )
+        },
+    )
+}
+
+#[tauri::command]
+fn github_apply_repo_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<u64, String> {
+    let plans = Arc::clone(&state.github_repo_archive);
+    let settings = Arc::clone(&state.settings);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ChangesPc,
+        "Đổi trạng thái lưu trữ của kho",
+        move |progress, cancel| {
+            progress("Đang kiểm tra lại quyền và trạng thái của kho…");
+            let result = github_manager::apply_repo_archive(
+                &plans,
+                account,
+                &plan_id,
+                &confirmation,
+                || !settings.safe_mode(),
+                cancel,
+            );
+            crate::bridge::findings::read_output(
+                result,
+                "Đã xác minh trạng thái lưu trữ mới của kho.",
+            )
+        },
+    )
+}
+
+fn discard_github_plans(state: &AppState) {
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    state.github_release.discard();
+    state.github_repo_archive.discard();
+    state.github_branch.discard();
+}
+
+#[tauri::command]
+fn github_prepare_branch_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    name: String,
+) -> Result<u64, String> {
+    discard_github_plans(&state);
+    let plans = Arc::clone(&state.github_branch);
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Xác minh nhánh đã merge",
+        move |_, cancel| {
+            let result =
+                github_manager::prepare_branch_delete(&plans, account, &repository, &name, cancel);
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa một nhánh.")
+        },
+    )
+}
+
+#[tauri::command]
+async fn github_execute_branch_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    plan_id: String,
+    confirmation: String,
+) -> Result<Option<u64>, String> {
+    if state.settings.safe_mode() {
+        return Err("Chế độ an toàn đang bật.".into());
+    }
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu ref của nhánh")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        state.github_branch.discard();
+        return Ok(None);
+    };
+    let plans = Arc::clone(&state.github_branch);
+    let settings = Arc::clone(&state.settings);
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu ref và xóa nhánh",
+            move |progress, cancel| {
+                progress("Đang sao lưu SHA và kiểm tra lại nhánh trước khi xóa…");
+                let result = github_manager::execute_branch_delete(
+                    &plans,
+                    account,
+                    (&plan_id, &confirmation),
+                    &directory,
+                    || !settings.safe_mode(),
+                    cancel,
+                );
+                crate::bridge::findings::read_output(
+                    result,
+                    "Đã lưu ref và xác minh nhánh được xóa.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+fn github_repositories_overview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repositories: Vec<String>,
+) -> Result<u64, String> {
+    state.jobs.start_timed(
+        sink(&app),
+        crate::bridge::JobKind::ReadOnly,
+        "Tổng quan kho GitHub",
+        move |progress, cancel| {
+            let result =
+                github_manager::repositories_overview(account, &repositories, progress, cancel);
+            crate::bridge::findings::read_output(result, "Đã đọc tổng quan các kho.")
+        },
+    )
+}
+
+#[tauri::command]
+fn github_schedule_status(
+    state: State<'_, AppState>,
+) -> Option<github_manager::schedule::OverviewSchedule> {
+    state.settings.data().github_schedule
+}
+
+#[tauri::command]
+fn github_schedule_set(
+    state: State<'_, AppState>,
+    account: u64,
+    repositories: Vec<String>,
+    every_days: u16,
+) -> Result<(), String> {
+    let next = github_manager::schedule::OverviewSchedule::new(
+        account,
+        repositories,
+        every_days,
+        unix_now(),
+    )
+    .ok_or("Lịch tổng quan không hợp lệ.")?;
+    if state.github_scheduler.replace(&state.settings, Some(next)) {
+        Ok(())
+    } else {
+        Err("Không lưu được lịch hoặc cấu hình vừa thay đổi.".into())
+    }
+}
+
+#[tauri::command]
+fn github_schedule_stop(state: State<'_, AppState>) -> Result<(), String> {
+    if state.github_scheduler.replace(&state.settings, None) {
+        Ok(())
+    } else {
+        Err("Không tắt được lịch hoặc cấu hình vừa thay đổi.".into())
+    }
+}
+
+#[tauri::command]
+async fn github_backup_workflow_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account: u64,
+    repository: String,
+    run_id: String,
+) -> Result<Option<u64>, String> {
+    let id = run_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or("ID lượt chạy không hợp lệ.")?;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục sao lưu log Actions")
+        .blocking_pick_folder();
+    let Some(directory) = path_text(picked)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Sao lưu log Actions",
+            move |progress, cancel| {
+                let result = github_manager::backup_workflow_run(
+                    account,
+                    &repository,
+                    id,
+                    &directory,
+                    progress,
+                    cancel,
+                );
+                crate::bridge::findings::read_output(result, "Đã sao lưu ZIP log cùng manifest.")
+            },
+        )
+        .map(Some)
+}
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
 /// CI dùng để chứng minh WebView2 + giao diện + cầu nối chạy được.
@@ -1332,6 +2426,8 @@ pub fn run() {
     }
     let state = AppState::new(settings, Arc::new(RestorePointService::new()));
     let log_buffer = Arc::clone(&state.log);
+    let overview_scheduler = Arc::clone(&state.github_scheduler);
+    let scheduler_settings = Arc::clone(&state.settings);
     // PDF tạm của lần xem file Word / Excel / PowerPoint trước (thư mục riêng của Tool PC).
     pctool_core::office::clear_temp(&pctool_core::office::temp_root());
 
@@ -1384,6 +2480,9 @@ pub fn run() {
                 app_update::version_text()
             ));
             app_update::cleanup_on_start(&RealUpdate);
+            if !self_test {
+                overview_scheduler.clone().start(scheduler_settings.clone());
+            }
             if self_test {
                 logger::info("Chạy tự kiểm (--tu-kiem).");
                 std::thread::spawn(|| {
@@ -1396,6 +2495,42 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ping,
+            github_accounts,
+            github_connect,
+            github_check_account,
+            github_token_settings,
+            github_disconnect,
+            github_repositories,
+            github_inventory,
+            github_packages,
+            github_preview_caches,
+            github_discard_cache_delete,
+            github_prepare_cache_delete,
+            github_prepare_actions_delete,
+            github_execute_actions_delete,
+            github_execute_cache_delete,
+            github_preview_actions,
+            github_preview_releases,
+            github_review_ref,
+            github_repositories_overview,
+            github_schedule_status,
+            github_schedule_set,
+            github_schedule_stop,
+            github_prepare_branch_delete,
+            github_execute_branch_delete,
+            github_prepare_repo_archive,
+            github_apply_repo_archive,
+            github_prepare_release_delete,
+            github_execute_release_delete,
+            github_execute_cleanup_batch,
+            github_preview_packages,
+            github_backup_release,
+            github_backup_artifact,
+            github_backup_workflow_run,
+            github_audit,
+            github_export_audit,
+            github_verify_release_backup,
+            github_recover_release_backup,
             bao_san_sang,
             lay_cai_dat,
             may_yeu,

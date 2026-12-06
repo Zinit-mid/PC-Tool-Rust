@@ -335,3 +335,27 @@ details.nb-entry summary { cursor: pointer; }
 .speed-label { color: var(--muted); font-weight: 600; }
 .speed-value { font-size: 30px; font-weight: 700; color: var(--navy); }
 .speed-unit { font-size: 15px; font-weight: 600; color: var(--muted); }
+
+.github-data-groups button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+  color: #fff;
+}
+
+.github-cleanup-suggestions > div > details {
+  border: 1px solid var(--button-border);
+  border-radius: 5px;
+  padding: 8px 10px;
+  margin: 6px 0;
+}
+
+.github-cleanup-suggestions > div > details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.github-batch-targets {
+  max-height: 13rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
