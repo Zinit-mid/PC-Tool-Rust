@@ -10,6 +10,8 @@ Test sao lưu kiểm tra streaming SHA-256, kích thước sai, hủy, URL chuy�
 
 Test xóa Cache dùng bộ thực thi giả lập để kiểm tra xác nhận, hết hạn, sai tài khoản, phát hiện thay đổi cache, dừng, Chế độ an toàn và xác minh sau xóa. DELETE thật chỉ dùng kho thử nghiệm riêng khi có ủy quyền.
 
+Test phục hồi Release kiểm tra manifest giả, tên trùng hoặc dành riêng, tệp thiếu, sai kích thước/SHA-256 và phục hồi cục bộ với tên hợp lệ. Kiểm tra symlink/reparse point và hard link trước khi đọc các tệp cục bộ.
+
 Trên Windows x64 chạy workflow CI hiện hữu để biên dịch EXE và tự kiểm WebView2. Với PAT chỉ đọc tạo cho kho thử nghiệm, xác minh kết nối, mở lại app, chuyển giữa hai tài khoản, phân trang, hiển thị nhóm dữ liệu, lỗi quyền/giới hạn và gỡ kết nối. Kiểm tra Credential Manager, nhật ký và tham số tiến trình để xác minh vị trí lưu và truyền token. Dùng kho thử nghiệm đủ hơn 100 mục nhằm kiểm tra nút trang tiếp.
 
 Bản ghi kết quả từng môi trường nằm trong [tiến độ](GITHUB_MANAGER_PROGRESS.md).

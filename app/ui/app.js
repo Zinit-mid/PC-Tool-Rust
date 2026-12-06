@@ -1727,6 +1727,7 @@ function renderGithub(container) {
   const repositoryView = el("div", {});
   const inventoryView = el("div", {});
   const packageView = el("div", {});
+  const verificationView = el("div", {});
   const groups = [
     ["artifacts", "Artifacts"], ["runs", "Lượt chạy Actions"], ["caches", "Cache"],
     ["releases", "Bản phát hành"], ["branches", "Nhánh"], ["tags", "Thẻ"],
@@ -1865,6 +1866,42 @@ function renderGithub(container) {
       el("p", {}, number.format(result.assets) + " tệp · " + number.format(result.bytes) + " byte"),
       el("p", { class: "mono" }, result.path),
       el("p", { class: "hint" }, "Manifest lưu tên tệp gốc và SHA-256 để đối chiếu."));
+  }
+
+  async function verifyReleaseBackup() {
+    const job = await invoke("github_verify_release_backup");
+    if (job == null) return;
+    verificationView.replaceChildren();
+    const done = await watchJob(job, verificationView, "Kiểm tra bản sao GitHub Release");
+    if (!done.data) return;
+    const data = done.data;
+    const output = el("div", {});
+    verificationView.append(el("p", { class: "note " + (data.verified === data.rows.length ? "ok" : "warn") },
+      data.repository + " · " + data.tag + " · " + number.format(data.verified) + "/" +
+      number.format(data.rows.length) + " tệp khớp manifest."), output);
+    draw(1);
+
+    function draw(page) {
+      const last = Math.max(1, Math.ceil(data.rows.length / 50));
+      output.replaceChildren(
+        table(["Tên gốc", "Tệp lưu", "Kết quả"],
+          data.rows.slice((page - 1) * 50, page * 50).map((entry) => [entry.name, entry.path, entry.state])),
+        navigation(page, page < last ? page + 1 : null, draw));
+    }
+  }
+
+  async function recoverReleaseBackup() {
+    const job = await invoke("github_recover_release_backup");
+    if (job == null) return;
+    verificationView.replaceChildren();
+    const done = await watchJob(job, verificationView, "Phục hồi tệp GitHub Release ra thư mục");
+    if (!done.data) return;
+    const data = done.data;
+    verificationView.append(
+      el("p", {}, number.format(data.files) + " tệp đã phục hồi và đối chiếu SHA-256."),
+      el("p", { class: "mono" }, data.path),
+      data.renamed ? el("p", { class: "hint" }, number.format(data.renamed) +
+        " tệp giữ tên theo ID do tên gốc trùng hoặc không an toàn.") : null);
   }
 
   function cleanupPreviewControls() {
@@ -2089,7 +2126,9 @@ function renderGithub(container) {
 
   container.append(el("div", { class: "card" }, el("h3", {}, "Kết nối tài khoản"),
     form,
-    button("Mở trang tạo token GitHub", () => invoke("github_token_settings")),
+    el("div", { class: "row" }, button("Mở trang tạo token GitHub", () => invoke("github_token_settings")),
+      button("Kiểm tra bản sao Release", verifyReleaseBackup),
+      button("Phục hồi tệp Release ra thư mục", recoverReleaseBackup)),
     el("p", { class: "hint" }, "Dùng PAT fine-grained hoặc Classic. Token được lưu trong Windows Credential Manager."),
     el("div", { class: "row" }, accounts, button("Đọc kho mã", () => loadRepos(repoPage)),
       button("Packages", () => { account(); openPackages(); }),
@@ -2113,7 +2152,7 @@ function renderGithub(container) {
         resetViews();
         await refreshAccounts();
         return "Đã xóa token đã lưu.";
-      }))), status, repositoryView, inventoryView, packageView);
+      }))), status, repositoryView, inventoryView, packageView, verificationView);
   run(() => refreshAccounts());
 }
 

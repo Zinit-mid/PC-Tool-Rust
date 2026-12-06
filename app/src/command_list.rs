@@ -18,6 +18,8 @@ pub const COMMANDS: &[&str] = &[
     "github_preview_releases",
     "github_preview_packages",
     "github_backup_release",
+    "github_verify_release_backup",
+    "github_recover_release_backup",
     "bao_san_sang",
     "lay_cai_dat",
     "doi_cai_dat",

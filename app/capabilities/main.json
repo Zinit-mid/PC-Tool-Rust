@@ -21,6 +21,8 @@
     "allow-github-preview-releases",
     "allow-github-preview-packages",
     "allow-github-backup-release",
+    "allow-github-verify-release-backup",
+    "allow-github-recover-release-backup",
     "allow-bao-san-sang",
     "allow-lay-cai-dat",
     "allow-doi-cai-dat",

@@ -13,6 +13,8 @@
 | `github_preview_actions` | Đọc kho, lượt chạy và khi cần Artifacts. Báo cáo chính sách giữ theo workflow, tuổi và ID ghim. |
 | `github_preview_releases` | Đọc các trang bản phát hành và đối chiếu Latest trước/sau lượt quét. |
 | `github_preview_packages` | Đọc và phân loại các trang phiên bản của một package thuộc tài khoản hoặc tổ chức đã chọn. |
+| `github_verify_release_backup` | Mở manifest bằng hộp thoại Windows, đọc và đối chiếu kích thước/SHA-256 của từng tệp cục bộ. |
+| `github_recover_release_backup` | Chọn manifest và thư mục, sau đó phục hồi các tệp đã xác minh vào thư mục mới. |
 | `github_backup_release` | Chọn thư mục bằng hộp thoại Windows, tải metadata và các asset theo ID, cuối cùng ghi manifest cục bộ. |
 | `github_prepare_cache_delete` | Chỉ đọc tài khoản, kho, Cache, Actions và Branches để lập kế hoạch một ID. |
 | `github_execute_cache_delete` | Tiêu thụ kế hoạch đã xác nhận, đọc lại toàn bộ điều kiện, `DELETE /repos/{owner}/{repo}/actions/caches/{cache_id}` và đọc lại để xác minh. |

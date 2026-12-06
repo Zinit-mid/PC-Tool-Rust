@@ -29,7 +29,7 @@ pub use package_preview::{PackagePreview, PackagePreviewOptions};
 #[cfg(any(windows, test))]
 mod release_backup;
 #[cfg(windows)]
-pub use release_backup::ReleaseBackup;
+pub use release_backup::{BackupRecovery, BackupVerification, ReleaseBackup};
 
 #[cfg(any(windows, test))]
 mod cache_delete;
@@ -47,7 +47,9 @@ pub use windows::{
 };
 
 #[cfg(windows)]
-pub use windows::{execute_cache_delete, prepare_cache_delete};
+pub use windows::{
+    execute_cache_delete, prepare_cache_delete, recover_release_backup, verify_release_backup,
+};
 
 #[cfg(any(windows, test))]
 fn parse_pinned(text: &str) -> Result<std::collections::HashSet<u64>, &'static str> {

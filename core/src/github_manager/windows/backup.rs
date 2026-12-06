@@ -20,8 +20,26 @@ use crate::framework::{CancelToken, Error};
 
 const PACKING_HINT: &str = "Dùng original_name và SHA-256 để kiểm tra và tải lại tệp vào release khi có quyền. Bản sao gồm metadata release và tệp đính kèm, không chứa Git refs, mã nguồn hoặc lịch sử tải.";
 
+#[repr(C)]
+struct FileInformation {
+    attributes: u32,
+    creation: [u32; 2],
+    accessed: [u32; 2],
+    written: [u32; 2],
+    volume: u32,
+    size_high: u32,
+    size_low: u32,
+    links: u32,
+    index_high: u32,
+    index_low: u32,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GetFileInformationByHandle(
+        handle: std::os::windows::io::RawHandle,
+        info: *mut FileInformation,
+    ) -> i32;
     fn GetDriveTypeW(root: *const u16) -> u32;
     fn MoveFileW(source: *const u16, target: *const u16) -> i32;
     fn GetDiskFreeSpaceExW(
@@ -46,6 +64,20 @@ pub fn backup_release(
     }
     let directory = crate::cleanup::folder_guard::check(directory).map_err(Error::other)?;
     let root = Path::new(&directory);
+    let _locks = lock_local_folder(root)?;
+    let base = format!("https://api.github.com/repos/{repository}");
+    let result = with_token(account, |token| {
+        let result = download_release(root, &directory, &base, release_id, token, progress, cancel);
+        result.map_err(|error| error.to_string())
+    });
+    match result {
+        Ok(backup) => Ok(backup),
+        Err(_) if cancel.is_cancelled() => Err(Error::Cancelled),
+        Err(error) => Err(Error::other(error)),
+    }
+}
+
+fn lock_local_folder(root: &Path) -> Result<Vec<File>, Error> {
     let mut ancestors = root
         .ancestors()
         .filter(|path| !path.as_os_str().is_empty())
@@ -61,20 +93,209 @@ pub fn backup_release(
         return Err(Error::other("Hãy chọn thư mục trên ổ cục bộ hoặc ổ USB."));
     }
 
-    let _locks = ancestors
-        .into_iter()
-        .map(lock_directory)
-        .collect::<Result<Vec<_>, _>>()?;
-    let base = format!("https://api.github.com/repos/{repository}");
-    let result = with_token(account, |token| {
-        let result = download_release(root, &directory, &base, release_id, token, progress, cancel);
-        result.map_err(|error| error.to_string())
-    });
-    match result {
-        Ok(backup) => Ok(backup),
-        Err(_) if cancel.is_cancelled() => Err(Error::Cancelled),
-        Err(error) => Err(Error::other(error)),
+    ancestors.into_iter().map(lock_directory).collect()
+}
+
+pub fn verify_release_backup(
+    manifest: &Path,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<super::super::release_backup::BackupVerification, Error> {
+    let backup = open_backup(manifest, cancel)?;
+    verify_files(&backup.root, backup.index, progress, cancel)
+}
+
+struct OpenBackup {
+    root: PathBuf,
+    _locks: Vec<File>,
+    index: super::super::release_backup::BackupIndex,
+}
+
+fn open_backup(manifest: &Path, cancel: &CancelToken) -> Result<OpenBackup, Error> {
+    use super::super::release_backup::BackupIndex;
+
+    cancel.check()?;
+    if manifest.file_name().and_then(|name| name.to_str()) != Some("manifest.json") {
+        return Err(Error::other(
+            "Hãy chọn tệp manifest.json của bản sao Release.",
+        ));
     }
+    let folder = manifest
+        .parent()
+        .and_then(|parent| parent.to_str())
+        .ok_or_else(|| Error::other("Đường dẫn bản sao không hợp lệ."))?;
+    let folder = crate::cleanup::folder_guard::check(folder).map_err(Error::other)?;
+    let root = PathBuf::from(folder);
+    let _locks = lock_local_folder(&root)?;
+    let manifest = open_local_file(&root.join("manifest.json")).map_err(local_error)?;
+    let limit = 16 * 1024 * 1024;
+    let mut data = Vec::new();
+    manifest
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(local_error)?;
+    if data.len() as u64 > limit {
+        return Err(Error::other("Manifest vượt giới hạn 16 MB."));
+    }
+    Ok(OpenBackup {
+        root,
+        _locks,
+        index: BackupIndex::parse(&data)?,
+    })
+}
+
+pub fn recover_release_backup(
+    manifest: &Path,
+    destination: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<super::super::release_backup::BackupRecovery, Error> {
+    let backup = open_backup(manifest, cancel)?;
+    let destination = crate::cleanup::folder_guard::check(destination).map_err(Error::other)?;
+    let destination_root = Path::new(&destination);
+    let _destination_locks = lock_local_folder(destination_root)?;
+    let size = backup
+        .index
+        .assets
+        .iter()
+        .try_fold(0u64, |size, asset| size.checked_add(asset.size))
+        .ok_or_else(|| Error::other("Không xác định được dung lượng cần phục hồi."))?;
+    check_free_space(&destination, size)?;
+    recover_files(&backup, destination_root, progress, cancel)
+}
+
+fn recover_files(
+    backup: &OpenBackup,
+    destination_root: &Path,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<super::super::release_backup::BackupRecovery, Error> {
+    use super::super::release_backup::{BackupRecovery, recovery_names};
+    cancel.check()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Error::other("Giờ hệ thống không hợp lệ."))?
+        .as_millis();
+    let path = destination_root.join(format!(
+        "pctool-recovered-{}-{stamp}",
+        backup.index.release.id
+    ));
+    fs::create_dir(&path).map_err(local_error)?;
+    let mut output = PendingBackup {
+        path,
+        created: Vec::new(),
+        committed: false,
+    };
+    let _lock = lock_directory(&output.path)?;
+    let names = recovery_names(&backup.index.assets);
+    let mut renamed = 0;
+    for (position, (asset, name)) in backup.index.assets.iter().zip(&names).enumerate() {
+        cancel.check()?;
+        progress(&format!(
+            "Đang phục hồi tệp {}/{}…",
+            position + 1,
+            names.len()
+        ));
+        let mut source = open_local_file(&backup.root.join(&asset.path))
+            .map_err(|_| Error::other(format!("Không đọc được tệp bản sao {}.", asset.path)))?;
+        let mut target = output.create(name)?;
+        let expected = AssetMetadata {
+            id: asset.remote_id,
+            name: asset.original_name.clone(),
+            size: asset.size,
+            digest: Some(asset.sha256.clone()),
+        };
+        copy_verified(&mut source, &mut target, &expected, cancel)?;
+        target.sync_all().map_err(local_error)?;
+        renamed += usize::from(asset.original_name != *name);
+    }
+    cancel.check()?;
+    output.committed = true;
+    Ok(BackupRecovery {
+        path: output.path.to_string_lossy().into_owned(),
+        files: names.len(),
+        renamed,
+    })
+}
+
+fn verify_files(
+    root: &Path,
+    index: super::super::release_backup::BackupIndex,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<super::super::release_backup::BackupVerification, Error> {
+    use super::super::release_backup::{BackupFileVerification, BackupVerification};
+    let mut verified = 0;
+    let mut rows = Vec::with_capacity(index.assets.len());
+    for (position, asset) in index.assets.iter().enumerate() {
+        cancel.check()?;
+        progress(&format!(
+            "Đang kiểm tra tệp {}/{}…",
+            position + 1,
+            index.assets.len()
+        ));
+        let state = match open_local_file(&root.join(&asset.path)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "Thiếu tệp",
+            Err(_) => "Không đọc được hoặc tệp là liên kết",
+            Ok(mut file) => match file.metadata() {
+                Ok(info) if info.len() != asset.size => "Sai kích thước",
+                Err(_) => "Không đọc được thông tin tệp",
+                Ok(_) => {
+                    let expected = AssetMetadata {
+                        id: asset.remote_id,
+                        name: asset.original_name.clone(),
+                        size: asset.size,
+                        digest: Some(asset.sha256.clone()),
+                    };
+                    match copy_verified(&mut file, &mut std::io::sink(), &expected, cancel) {
+                        Ok(_) => {
+                            verified += 1;
+                            "Khớp manifest"
+                        }
+                        Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(_) => "Sai SHA-256 hoặc lỗi đọc dữ liệu",
+                    }
+                }
+            },
+        };
+        rows.push(BackupFileVerification {
+            name: asset.original_name.clone(),
+            path: asset.path.clone(),
+            state,
+        });
+    }
+    Ok(BackupVerification {
+        repository: index.repository,
+        tag: index.release.tag_name,
+        rows,
+        verified,
+    })
+}
+
+fn open_local_file(path: &Path) -> std::io::Result<File> {
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::other("Tệp không phải file thường."));
+    }
+    use std::os::windows::io::AsRawHandle;
+    let mut info = std::mem::MaybeUninit::<FileInformation>::uninit();
+    // Handle đang mở và hệ thống ghi đủ cấu trúc khi trả thành công.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if unsafe { info.assume_init() }.links != 1 {
+        return Err(std::io::Error::other(
+            "Tệp có liên kết cứng hoặc không xác định được liên kết.",
+        ));
+    }
+    Ok(file)
 }
 
 fn download_release(
@@ -114,17 +335,7 @@ fn download_release(
         .iter()
         .try_fold(0u64, |total, asset| total.checked_add(asset.size))
         .ok_or_else(|| Error::other("Không thể xác định tổng dung lượng bản sao."))?;
-    let mut available = 0;
-    let wide_name = wide(directory);
-    // Con trỏ UTF-16 và nơi nhận số byte sống tới hết lời gọi.
-    if unsafe { GetDiskFreeSpaceExW(wide_name.as_ptr(), &mut available, null_mut(), null_mut()) }
-        == 0
-        || available < size.saturating_add(4 * 1024 * 1024)
-    {
-        return Err(Error::other(
-            "Thư mục chọn không đủ dung lượng hoặc không đọc được dung lượng trống.",
-        ));
-    }
+    check_free_space(directory, size)?;
     cancel.check()?;
     let stamp = crate::hardware::unix_now();
     let path = root.join(format!("pctool-github-{}-{release_id}-{stamp}", repo.id));
@@ -177,6 +388,21 @@ fn download_release(
         assets: count,
         bytes: size,
     })
+}
+
+fn check_free_space(directory: &str, size: u64) -> Result<(), Error> {
+    let mut available = 0;
+    let wide_name = wide(directory);
+    // Con trỏ UTF-16 và nơi nhận số byte sống tới hết lời gọi.
+    if unsafe { GetDiskFreeSpaceExW(wide_name.as_ptr(), &mut available, null_mut(), null_mut()) }
+        == 0
+        || available < size.saturating_add(4 * 1024 * 1024)
+    {
+        return Err(Error::other(
+            "Thư mục chọn không đủ dung lượng hoặc không đọc được dung lượng trống.",
+        ));
+    }
+    Ok(())
 }
 
 fn publish_manifest(source: &Path, target: &Path) -> Result<(), Error> {
@@ -445,6 +671,112 @@ mod tests {
     fn rejects_ambiguous_signed_locations() {
         let mut input = &b"HTTP/2 302\r\nLocation: https://release-assets.githubusercontent.com/one\r\nLocation: two\r\n\r\n"[..];
         assert!(read_headers(&mut input).is_err());
+    }
+
+    #[test]
+    fn local_verification_checks_missing_size_and_hash() {
+        use super::super::super::release_backup::BackupIndex;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("pctool-verify-test-{}-{stamp}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let mut directory = PendingBackup {
+            path,
+            created: Vec::new(),
+            committed: false,
+        };
+        let _lock = lock_directory(&directory.path).unwrap();
+        let expected = crate::sha256::hex_of_bytes(b"old");
+        let assets = (1..=4)
+            .map(|id| {
+                serde_json::json!({
+                    "remote_id": id, "original_name": "file", "path": format!("asset-{id}.bin"),
+                    "size": 3, "sha256": expected, "github_digest_verified": true,
+                })
+            })
+            .collect::<Vec<_>>();
+        for (id, bytes) in [(1, &b"old"[..]), (2, &b"new"[..]), (3, &b"x"[..])] {
+            let filename = format!("asset-{id}.bin");
+            directory
+                .create(&filename)
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        }
+        let index = BackupIndex::parse(
+            &serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1, "repository_id": 1, "repository": "owner/repo",
+                "release": { "id": 1, "tag_name": "v1" }, "assets": assets,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let result =
+            verify_files(&directory.path, index, &mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!(result.verified, 1);
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|entry| entry.state)
+                .collect::<Vec<_>>(),
+            [
+                "Khớp manifest",
+                "Sai SHA-256 hoặc lỗi đọc dữ liệu",
+                "Sai kích thước",
+                "Thiếu tệp"
+            ]
+        );
+    }
+
+    #[test]
+    fn local_recovery_copies_verified_asset_and_rejects_hardlinks() {
+        use super::super::super::release_backup::BackupIndex;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "pctool-recover-test-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
+        let mut fixture = PendingBackup {
+            path,
+            created: Vec::new(),
+            committed: false,
+        };
+        let _lock = lock_directory(&fixture.path).unwrap();
+        fixture
+            .create("asset-1.bin")
+            .unwrap()
+            .write_all(b"old")
+            .unwrap();
+        let index = BackupIndex::parse(&serde_json::to_vec(&serde_json::json!({
+            "schema_version": 1, "repository_id": 1, "repository": "owner/repo",
+            "release": { "id": 1, "tag_name": "v1" },
+            "assets": [{ "remote_id": 1, "original_name": "setup.exe", "path": "asset-1.bin",
+                "size": 3, "sha256": crate::sha256::hex_of_bytes(b"old"), "github_digest_verified": true }],
+        })).unwrap()).unwrap();
+        let backup = OpenBackup {
+            root: fixture.path.clone(),
+            _locks: vec![],
+            index,
+        };
+        let outcome =
+            recover_files(&backup, &fixture.path, &mut |_| {}, &CancelToken::new()).unwrap();
+        let recovered = PathBuf::from(outcome.path);
+        assert_eq!(fs::read(recovered.join("setup.exe")).unwrap(), b"old");
+        fs::remove_file(recovered.join("setup.exe")).unwrap();
+        fs::remove_dir(recovered).unwrap();
+        let alias = fixture.path.join("alias");
+        if fs::hard_link(fixture.path.join("asset-1.bin"), &alias).is_ok() {
+            fixture.created.push(alias.clone());
+            assert!(open_local_file(&alias).is_err());
+        }
     }
 
     #[test]

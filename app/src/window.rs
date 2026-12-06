@@ -311,6 +311,75 @@ fn github_execute_cache_delete(
     )
 }
 
+#[tauri::command]
+async fn github_verify_release_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<u64>, String> {
+    let Some(path) = pick_release_manifest(&app)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ReadOnly,
+            "Kiểm tra bản sao GitHub Release",
+            move |progress, cancel| {
+                let report = github_manager::verify_release_backup(&path, progress, cancel);
+                crate::bridge::findings::read_output(report, "Đã kiểm tra các tệp theo manifest.")
+            },
+        )
+        .map(Some)
+}
+
+#[tauri::command]
+async fn github_recover_release_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<u64>, String> {
+    let Some(path) = pick_release_manifest(&app)? else {
+        return Ok(None);
+    };
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn thư mục lưu tệp phục hồi")
+        .blocking_pick_folder();
+    let Some(destination) = path_text(picked)? else {
+        return Ok(None);
+    };
+    state
+        .jobs
+        .start_timed(
+            sink(&app),
+            crate::bridge::JobKind::ChangesPc,
+            "Phục hồi tệp GitHub Release ra thư mục",
+            move |progress, cancel| {
+                let output =
+                    github_manager::recover_release_backup(&path, &destination, progress, cancel);
+                crate::bridge::findings::read_output(
+                    output,
+                    "Đã kiểm tra SHA-256 và phục hồi tệp cục bộ.",
+                )
+            },
+        )
+        .map(Some)
+}
+
+fn pick_release_manifest(app: &AppHandle) -> Result<Option<std::path::PathBuf>, String> {
+    app.dialog()
+        .file()
+        .set_title("Chọn manifest.json của bản sao GitHub Release")
+        .add_filter("Manifest JSON", &["json"])
+        .blocking_pick_file()
+        .map(|path| {
+            path.into_path()
+                .map_err(|_| "Không đọc được đường dẫn đã chọn.".to_string())
+        })
+        .transpose()
+}
+
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
 /// CI dùng để chứng minh WebView2 + giao diện + cầu nối chạy được.
 pub const SELF_TEST_ARG: &str = "--tu-kiem";
@@ -1689,6 +1758,8 @@ pub fn run() {
             github_preview_releases,
             github_preview_packages,
             github_backup_release,
+            github_verify_release_backup,
+            github_recover_release_backup,
             bao_san_sang,
             lay_cai_dat,
             may_yeu,

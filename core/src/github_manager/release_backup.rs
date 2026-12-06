@@ -32,7 +32,7 @@ impl AssetMetadata {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub(super) struct SavedAsset {
     pub remote_id: u64,
     pub original_name: String,
@@ -59,6 +59,130 @@ pub struct ReleaseBackup {
     pub path: String,
     pub assets: usize,
     pub bytes: u64,
+}
+
+#[derive(Deserialize)]
+pub(super) struct BackupIndex {
+    pub schema_version: u32,
+    pub repository_id: u64,
+    pub repository: String,
+    pub release: BackupReleaseIdentity,
+    pub assets: Vec<SavedAsset>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct BackupReleaseIdentity {
+    pub id: u64,
+    pub tag_name: String,
+}
+
+impl BackupIndex {
+    pub fn parse(data: &[u8]) -> Result<Self, Error> {
+        let index: Self = serde_json::from_slice(data)
+            .map_err(|_| Error::other("Manifest không đúng định dạng bản sao Release."))?;
+        if index.schema_version != 1
+            || index.repository_id == 0
+            || index.release.id == 0
+            || index.repository.is_empty()
+            || index.release.tag_name.is_empty()
+            || index.assets.len() > 10000
+        {
+            return Err(Error::other(
+                "Manifest thiếu thông tin hoặc không đúng phiên bản hỗ trợ.",
+            ));
+        }
+        let mut ids = std::collections::HashSet::new();
+        for asset in &index.assets {
+            if asset.remote_id == 0
+                || !ids.insert(asset.remote_id)
+                || asset.path != format!("asset-{}.bin", asset.remote_id)
+                || asset.sha256.len() != 64
+                || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(Error::other(
+                    "Manifest có ID, đường dẫn hoặc SHA-256 của tệp không hợp lệ.",
+                ));
+            }
+        }
+        Ok(index)
+    }
+}
+
+#[cfg(windows)]
+#[derive(Serialize)]
+pub struct BackupVerification {
+    pub repository: String,
+    pub tag: String,
+    pub rows: Vec<BackupFileVerification>,
+    pub verified: usize,
+}
+
+#[cfg(windows)]
+#[derive(Serialize)]
+pub struct BackupFileVerification {
+    pub name: String,
+    pub path: String,
+    pub state: &'static str,
+}
+
+#[cfg(windows)]
+#[derive(Serialize)]
+pub struct BackupRecovery {
+    pub path: String,
+    pub files: usize,
+    pub renamed: usize,
+}
+
+pub(super) fn recovery_names(assets: &[SavedAsset]) -> Vec<String> {
+    let mut used: std::collections::HashSet<_> = assets
+        .iter()
+        .map(|asset| asset.path.to_lowercase())
+        .collect();
+    assets
+        .iter()
+        .map(|asset| {
+            if is_windows_filename(&asset.original_name)
+                && used.insert(asset.original_name.to_lowercase())
+            {
+                asset.original_name.clone()
+            } else {
+                asset.path.clone()
+            }
+        })
+        .collect()
+}
+
+fn is_windows_filename(name: &str) -> bool {
+    if name.is_empty()
+        || name.encode_utf16().count() > 150
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_lowercase();
+    if matches!(
+        stem.as_str(),
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+    ) {
+        return false;
+    }
+    !stem
+        .strip_prefix("com")
+        .or_else(|| stem.strip_prefix("lpt"))
+        .is_some_and(|port| {
+            matches!(
+                port,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
 }
 
 pub(super) fn signed_release_url(url: &str) -> bool {
@@ -229,6 +353,74 @@ mod tests {
         assert_eq!(json["assets"][0]["path"], "asset-42.bin");
         assert_eq!(json["assets"][0]["original_name"], "../bad:filename.exe");
         assert_eq!(json["assets"][0]["github_digest_verified"], false);
+    }
+
+    #[test]
+    fn rejects_traversal_repeated_ids_and_invalid_checksum_in_manifest() {
+        let valid = serde_json::json!({
+            "schema_version": 1, "repository_id": 10, "repository": "owner/repo",
+            "release": {"id": 20, "tag_name": "v1"},
+            "assets": [{
+                "remote_id": 42, "path": "asset-42.bin", "original_name": "file.exe",
+                "size": 11, "sha256": "f".repeat(64), "github_digest_verified": false
+            }]
+        });
+        let index = BackupIndex::parse(&serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert_eq!(index.repository, "owner/repo");
+        assert_eq!(index.release.tag_name, "v1");
+        let mut invalid = valid.clone();
+        invalid["assets"][0]["path"] = "../asset-42.bin".into();
+        assert!(BackupIndex::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        let mut invalid = valid.clone();
+        invalid["assets"][0]["sha256"] = "XYZ".into();
+        assert!(BackupIndex::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        let mut invalid = valid.clone();
+        invalid["assets"]
+            .as_array_mut()
+            .unwrap()
+            .push(valid["assets"][0].clone());
+        assert!(BackupIndex::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn original_names_are_restored_without_aliases_or_traversal() {
+        let entries: Vec<_> = [
+            "Setup.exe",
+            "setup.EXE",
+            "../bad",
+            "LPT¹.zip",
+            "asset-6.bin",
+            "pkg.tar.gz",
+            "NUL.txt",
+            "d.exe ",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(position, name)| {
+            let id = position + 1;
+            SavedAsset {
+                remote_id: id as u64,
+                original_name: (*name).into(),
+                path: format!("asset-{id}.bin"),
+                size: 0,
+                sha256: "0".repeat(64),
+                github_digest_verified: false,
+            }
+        })
+        .collect();
+        assert_eq!(
+            recovery_names(&entries),
+            [
+                "Setup.exe",
+                "asset-2.bin",
+                "asset-3.bin",
+                "asset-4.bin",
+                "asset-5.bin",
+                "pkg.tar.gz",
+                "asset-7.bin",
+                "asset-8.bin"
+            ]
+        );
     }
 
     #[test]

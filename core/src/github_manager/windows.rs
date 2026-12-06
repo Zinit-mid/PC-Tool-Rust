@@ -2,7 +2,7 @@ mod cache_delete;
 pub use cache_delete::{execute_cache_delete, prepare_cache_delete};
 
 mod backup;
-pub use backup::backup_release;
+pub use backup::{backup_release, recover_release_backup, verify_release_backup};
 
 use super::response::{Response, parse_http};
 use super::{
