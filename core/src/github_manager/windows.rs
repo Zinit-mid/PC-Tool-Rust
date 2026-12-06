@@ -1,7 +1,8 @@
-mod artifact_delete;
-pub use artifact_delete::{
-    ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, execute_artifact_delete,
-    prepare_artifact_delete,
+mod actions_delete;
+pub use actions_delete::{
+    ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, WorkflowDeleteState,
+    execute_artifact_delete, execute_workflow_delete, prepare_artifact_delete,
+    prepare_workflow_delete,
 };
 
 mod audit_export;

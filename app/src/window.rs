@@ -47,6 +47,7 @@ fn github_accounts() -> Result<Vec<Account>, String> {
 async fn github_connect(state: State<'_, AppState>, token: String) -> Result<Account, String> {
     state.github_cache.discard();
     state.github_artifact.discard();
+    state.github_workflow.discard();
     tauri::async_runtime::spawn_blocking(move || github_manager::connect(&token))
         .await
         .map_err(|_| "Không chạy được tác vụ kết nối GitHub.")?
@@ -68,6 +69,7 @@ fn github_token_settings() -> Result<(), String> {
 fn github_disconnect(state: State<'_, AppState>, account: u64) -> Result<(), String> {
     state.github_cache.discard();
     state.github_artifact.discard();
+    state.github_workflow.discard();
     github_manager::disconnect(account)
 }
 
@@ -294,6 +296,7 @@ async fn github_backup_artifact(
 fn github_discard_cache_delete(state: State<'_, AppState>) {
     state.github_cache.discard();
     state.github_artifact.discard();
+    state.github_workflow.discard();
 }
 
 #[tauri::command]
@@ -461,47 +464,71 @@ async fn github_export_audit(
     .map_err(|_| "Không chạy được tác vụ xuất nhật ký.")?
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ActionsRemoval {
+    Artifact,
+    Workflow,
+}
+
 #[tauri::command]
-fn github_prepare_artifact_delete(
+fn github_prepare_actions_delete(
     app: AppHandle,
     state: State<'_, AppState>,
     account: u64,
     repository: String,
-    artifact_id: String,
+    item_id: String,
     options: github_manager::CacheDeleteOptions,
+    kind: ActionsRemoval,
 ) -> Result<u64, String> {
-    let id = artifact_id
+    let id = item_id
         .parse::<u64>()
         .ok()
         .filter(|id| *id > 0)
-        .ok_or("ID Artifact không hợp lệ.")?;
-    let plans = Arc::clone(&state.github_artifact);
+        .ok_or("ID Actions không hợp lệ.")?;
+    state.github_cache.discard();
+    state.github_artifact.discard();
+    state.github_workflow.discard();
+    let artifacts = Arc::clone(&state.github_artifact);
+    let workflows = Arc::clone(&state.github_workflow);
     state.jobs.start_timed(
         sink(&app),
         crate::bridge::JobKind::ReadOnly,
-        "Kiểm tra Artifact trước khi xóa",
+        "Kiểm tra dữ liệu Actions trước khi xóa",
         move |progress, cancel| {
-            let result = github_manager::prepare_artifact_delete(
-                &plans,
-                account,
-                &repository,
-                id,
-                options,
-                progress,
-                cancel,
-            );
-            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa một Artifact.")
+            let result = match kind {
+                ActionsRemoval::Artifact => github_manager::prepare_artifact_delete(
+                    &artifacts,
+                    account,
+                    &repository,
+                    id,
+                    options,
+                    progress,
+                    cancel,
+                ),
+                ActionsRemoval::Workflow => github_manager::prepare_workflow_delete(
+                    &workflows,
+                    account,
+                    &repository,
+                    id,
+                    options,
+                    progress,
+                    cancel,
+                ),
+            };
+            crate::bridge::findings::read_output(result, "Đã tạo kế hoạch xóa một mục Actions.")
         },
     )
 }
 
 #[tauri::command]
-async fn github_execute_artifact_delete(
+async fn github_execute_actions_delete(
     app: AppHandle,
     state: State<'_, AppState>,
     account: u64,
     plan_id: String,
     confirmation: String,
+    kind: ActionsRemoval,
 ) -> Result<Option<u64>, String> {
     if state.settings.safe_mode() {
         return Err("Chế độ an toàn đang bật.".into());
@@ -509,33 +536,47 @@ async fn github_execute_artifact_delete(
     let picked = app
         .dialog()
         .file()
-        .set_title("Chọn thư mục sao lưu Artifact trước khi xóa")
+        .set_title("Chọn thư mục sao lưu dữ liệu Actions trước khi xóa")
         .blocking_pick_folder();
     let Some(directory) = path_text(picked)? else {
         state.github_artifact.discard();
+        state.github_workflow.discard();
         return Ok(None);
     };
-    let plans = Arc::clone(&state.github_artifact);
+    let artifacts = Arc::clone(&state.github_artifact);
+    let workflows = Arc::clone(&state.github_workflow);
     let settings = Arc::clone(&state.settings);
     state
         .jobs
         .start_timed(
             sink(&app),
             crate::bridge::JobKind::ChangesPc,
-            "Sao lưu và xóa Artifact GitHub",
+            "Sao lưu và xóa dữ liệu Actions",
             move |progress, cancel| {
-                let result = github_manager::execute_artifact_delete(
-                    &plans,
-                    account,
-                    (&plan_id, &confirmation),
-                    &directory,
-                    || !settings.safe_mode(),
-                    progress,
-                    cancel,
-                );
+                let allowed = || !settings.safe_mode();
+                let result = match kind {
+                    ActionsRemoval::Artifact => github_manager::execute_artifact_delete(
+                        &artifacts,
+                        account,
+                        (&plan_id, &confirmation),
+                        &directory,
+                        allowed,
+                        progress,
+                        cancel,
+                    ),
+                    ActionsRemoval::Workflow => github_manager::execute_workflow_delete(
+                        &workflows,
+                        account,
+                        (&plan_id, &confirmation),
+                        &directory,
+                        allowed,
+                        progress,
+                        cancel,
+                    ),
+                };
                 crate::bridge::findings::read_output(
                     result,
-                    "Đã lưu bản sao và xác minh Artifact được xóa.",
+                    "Đã lưu bản sao và xác minh mục Actions được xóa.",
                 )
             },
         )
@@ -1915,8 +1956,8 @@ pub fn run() {
             github_preview_caches,
             github_discard_cache_delete,
             github_prepare_cache_delete,
-            github_prepare_artifact_delete,
-            github_execute_artifact_delete,
+            github_prepare_actions_delete,
+            github_execute_actions_delete,
             github_execute_cache_delete,
             github_preview_actions,
             github_preview_releases,

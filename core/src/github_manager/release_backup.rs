@@ -49,6 +49,23 @@ pub(super) struct ArtifactManifest {
     pub recovery: &'static str,
 }
 
+#[cfg(windows)]
+#[derive(Serialize)]
+pub(super) struct WorkflowLogManifest {
+    pub schema_version: u32,
+    pub repository_id: u64,
+    pub repository: String,
+    pub downloaded_at_unix: i64,
+    pub workflow_log: WorkflowLogIdentity,
+    pub assets: Vec<SavedAsset>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct WorkflowLogIdentity {
+    pub id: u64,
+    pub name: String,
+}
+
 #[derive(Deserialize)]
 pub(super) struct AssetMetadata {
     pub id: u64,
@@ -99,6 +116,7 @@ pub(super) struct BackupIndex {
     pub repository: String,
     release: Option<BackupReleaseIdentity>,
     artifact: Option<BackupArtifactIdentity>,
+    workflow_log: Option<WorkflowLogIdentity>,
     pub assets: Vec<SavedAsset>,
 }
 
@@ -118,13 +136,19 @@ impl BackupIndex {
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
         let index: Self = serde_json::from_slice(data)
             .map_err(|_| Error::other("Manifest không đúng định dạng bản sao GitHub."))?;
-        let identity = match (&index.release, &index.artifact) {
-            (Some(release), None) => release.id > 0 && !release.tag_name.is_empty(),
-            (None, Some(artifact)) => {
+        let identity = match (&index.release, &index.artifact, &index.workflow_log) {
+            (Some(release), None, None) => release.id > 0 && !release.tag_name.is_empty(),
+            (None, Some(artifact), None) => {
                 artifact.id > 0
                     && !artifact.name.is_empty()
                     && index.assets.len() == 1
                     && index.assets[0].remote_id == artifact.id
+            }
+            (None, None, Some(run)) => {
+                run.id > 0
+                    && !run.name.is_empty()
+                    && index.assets.len() == 1
+                    && index.assets[0].remote_id == run.id
             }
             _ => false,
         };
@@ -142,6 +166,8 @@ impl BackupIndex {
         for asset in &index.assets {
             let expected_path = if index.artifact.is_some() {
                 format!("artifact-{}.zip", asset.remote_id)
+            } else if index.workflow_log.is_some() {
+                format!("workflow-{}.zip", asset.remote_id)
             } else {
                 format!("asset-{}.bin", asset.remote_id)
             };
@@ -166,11 +192,17 @@ impl BackupIndex {
             .is_some_and(|artifact| artifact.id == id)
     }
 
+    #[cfg(windows)]
+    pub fn is_workflow_log(&self, id: u64) -> bool {
+        self.workflow_log.as_ref().is_some_and(|run| run.id == id)
+    }
+
     pub fn id(&self) -> u64 {
         self.release
             .as_ref()
             .map(|source| source.id)
             .or_else(|| self.artifact.as_ref().map(|source| source.id))
+            .or_else(|| self.workflow_log.as_ref().map(|run| run.id))
             .unwrap_or_default()
     }
 
@@ -179,6 +211,7 @@ impl BackupIndex {
             .as_ref()
             .map(|source| source.tag_name.as_str())
             .or_else(|| self.artifact.as_ref().map(|source| source.name.as_str()))
+            .or_else(|| self.workflow_log.as_ref().map(|run| run.name.as_str()))
             .unwrap_or_default()
     }
 }
@@ -320,6 +353,53 @@ pub(super) fn copy_verified_zip(
     let mut saved = copy_verified(&mut full, target, asset, cancel)?;
     saved.path = format!("artifact-{}.zip", asset.id);
     Ok(saved)
+}
+
+pub(super) fn copy_workflow_log(
+    input: &mut impl Read,
+    target: &mut impl Write,
+    id: u64,
+    limit: u64,
+    cancel: &CancelToken,
+) -> Result<SavedAsset, Error> {
+    cancel.check()?;
+    let mut magic = [0u8; 4];
+    input
+        .read_exact(&mut magic)
+        .map_err(|_| Error::other("Thiếu tiêu đề ZIP của log."))?;
+    if !matches!(&magic, b"PK\x03\x04" | b"PK\x05\x06") {
+        return Err(Error::other("GitHub không trả ZIP của lượt chạy."));
+    }
+    let mut input = magic.as_slice().chain(input);
+    let mut size = 0u64;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        cancel.check()?;
+        let length = input
+            .read(&mut buffer)
+            .map_err(|_| Error::other("Đọc ZIP log bị gián đoạn."))?;
+        if length == 0 {
+            break;
+        }
+        size = size
+            .checked_add(length as u64)
+            .filter(|size| *size <= limit)
+            .ok_or_else(|| Error::other("ZIP log vượt giới hạn sao lưu."))?;
+        target
+            .write_all(&buffer[..length])
+            .map_err(|_| Error::other("Không ghi được ZIP log."))?;
+        hasher.update(&buffer[..length]);
+    }
+    let path = format!("workflow-{id}.zip");
+    Ok(SavedAsset {
+        remote_id: id,
+        original_name: path.clone(),
+        path,
+        size,
+        sha256: crate::sha256::to_hex(&hasher.finish()).to_ascii_lowercase(),
+        github_digest_verified: false,
+    })
 }
 
 pub(super) fn with_verified_zip(
@@ -594,6 +674,22 @@ mod tests {
         let index = BackupIndex::parse(&serde_json::to_vec(&manifest).unwrap()).unwrap();
         assert_eq!(index.title(), "bundle");
         assert_eq!(index.id(), 42);
+    }
+
+    #[test]
+    fn workflow_log_backup_is_bounded_and_has_a_local_digest() {
+        let data = b"PK\x03\x04logs";
+        let cancel = CancelToken::new();
+        let mut output = Vec::new();
+        let saved = copy_workflow_log(&mut data.as_slice(), &mut output, 8, 100, &cancel).unwrap();
+        assert_eq!(output, data);
+        assert_eq!(saved.path, "workflow-8.zip");
+        assert_eq!(
+            saved.sha256,
+            crate::sha256::hex_of_bytes(data).to_ascii_lowercase()
+        );
+        assert!(!saved.github_digest_verified);
+        assert!(copy_workflow_log(&mut data.as_slice(), &mut Vec::new(), 8, 7, &cancel).is_err());
     }
 
     #[test]

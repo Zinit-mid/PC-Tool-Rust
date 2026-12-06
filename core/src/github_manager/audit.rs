@@ -13,6 +13,7 @@ pub enum AuditAction {
     CacheDelete,
     ArtifactBackup,
     ArtifactDelete,
+    WorkflowDelete,
     ReleaseBackup,
 }
 
@@ -233,6 +234,7 @@ pub fn render(entries: &[AuditRecord], format: AuditFormat) -> Result<String, se
             AuditAction::CacheDelete => "Xóa Cache",
             AuditAction::ArtifactBackup => "Sao lưu Artifact",
             AuditAction::ArtifactDelete => "Xóa Artifact",
+            AuditAction::WorkflowDelete => "Xóa lượt chạy Actions",
             AuditAction::ReleaseBackup => "Sao lưu Release",
         };
         let plan = item.plan.map(|id| id.to_string()).unwrap_or_default();

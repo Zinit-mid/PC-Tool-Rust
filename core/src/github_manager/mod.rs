@@ -56,8 +56,9 @@ pub use windows::{
 
 #[cfg(windows)]
 pub use windows::{
-    ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, execute_artifact_delete,
-    prepare_artifact_delete,
+    ArtifactDeleteState, ArtifactDeletion, ArtifactPlanView, WorkflowDeleteState,
+    execute_artifact_delete, execute_workflow_delete, prepare_artifact_delete,
+    prepare_workflow_delete,
 };
 
 #[cfg(any(windows, test))]

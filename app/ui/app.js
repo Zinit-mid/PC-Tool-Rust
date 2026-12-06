@@ -1911,7 +1911,7 @@ function renderGithub(container) {
   }
 
   async function openGithubAudit() {
-    const actions = { cache_delete: "Xóa Cache", artifact_backup: "Sao lưu Artifact", artifact_delete: "Xóa Artifact", release_backup: "Sao lưu Release" };
+    const actions = { cache_delete: "Xóa Cache", artifact_backup: "Sao lưu Artifact", artifact_delete: "Xóa Artifact", workflow_delete: "Xóa lượt chạy Actions", release_backup: "Sao lưu Release" };
     const results = { started: "Đang gửi yêu cầu", succeeded: "Thành công", failed: "Lỗi hoặc chưa xác minh", cancelled: "Đã dừng" };
     const choices = (label, dictionary) => el("select", { "aria-label": label },
       el("option", { value: "" }, "Tất cả"),
@@ -2011,16 +2011,14 @@ function renderGithub(container) {
         (scanningRuns ? "" : " Dung lượng các mục này: " + bytes(data.review_bytes) + ".");
       const headings = scanningCache
         ? ["Khóa cache", "ID", "Nhánh", "Truy cập gần nhất", "Kết quả xem trước", "Dọn dẹp"]
-        : ["Tên", "ID", "Ngày tạo", ...(scanningRuns ? [] : ["Dung lượng"]), "Kết quả xem trước",
-          ...(scanningRuns ? [] : ["Dọn dẹp"])];
+        : ["Tên", "ID", "Ngày tạo", ...(scanningRuns ? [] : ["Dung lượng"]), "Kết quả xem trước", "Dọn dẹp"];
       report.replaceChildren(
         el("p", { class: "hint" }, summary),
         table(headings, visible.map((entry) => scanningCache
           ? [entry.key, entry.id, entry.reference || "Chưa xác định", date(entry.last_accessed_at), entry.reason,
             entry.review ? button("Kiểm tra để xóa", () => confirmRemoval(entry.id, policy)) : null]
           : [entry.name, entry.id, date(entry.created_at), ...(scanningRuns ? [] : [bytes(entry.bytes)]), entry.reason,
-            ...(scanningRuns ? [] : [entry.review
-              ? button("Kiểm tra để xóa", () => confirmRemoval(entry.id, policy)) : null])])),
+            entry.review ? button("Kiểm tra để xóa", () => confirmRemoval(entry.id, policy)) : null])),
         navigation(page, page < totalPages ? page + 1 : null, (next) => draw(data, next, policy)));
     }
 
@@ -2028,22 +2026,24 @@ function renderGithub(container) {
       const task = el("div", {});
       report.prepend(task);
       const accountId = account();
-      const artifact = !scanningCache;
-      const itemLabel = artifact ? "Artifact" : "cache";
-      const prepared = await runRead(artifact ? "github_prepare_artifact_delete" : "github_prepare_cache_delete", {
-        account: accountId, repository, ...(artifact ? { artifactId: id } : { cacheId: id }), options,
+      const actions = !scanningCache;
+      const kind = scanningRuns ? "workflow" : "artifact";
+      const itemLabel = scanningCache ? "cache" : scanningRuns ? "lượt chạy Actions" : "Artifact";
+      const prepared = await runRead(actions ? "github_prepare_actions_delete" : "github_prepare_cache_delete", {
+        account: accountId, repository, ...(actions ? { itemId: id, kind } : { cacheId: id }), options,
       }, task, "Kiểm tra " + itemLabel + " trước khi xóa");
       if (!prepared?.data) return;
       const plan = prepared.data;
       const confirmation = el("input", { type: "text", autocomplete: "off", "aria-label": "Nội dung xác nhận xóa " + itemLabel });
       const agreed = await showModal("Xóa một " + itemLabel + " GitHub", [
-        el("p", {}, plan.repository + " · ID " + plan.id + " · " + (artifact ? "PR #" + plan.pull : plan.reference)),
-        artifact ? null : el("p", {}, "Khóa cache: " + plan.key),
+        el("p", {}, plan.repository + " · ID " + plan.id + " · " + (actions ? "PR #" + plan.pull : plan.reference)),
+        actions ? null : el("p", {}, "Khóa cache: " + plan.key),
         el("p", {}, "Dung lượng: " + (plan.bytes == null ? "Chưa xác định" : number.format(plan.bytes) + " byte")),
-        el("p", {}, artifact ? "Chọn thư mục để sao lưu ZIP. PC Tool chỉ xóa khi ZIP khớp SHA-256 của GitHub."
+        el("p", {}, scanningRuns ? "PC Tool sao lưu ZIP log trước khi xóa. Lượt chạy còn Artifact sẽ được giữ."
+          : actions ? "Chọn thư mục để sao lưu ZIP. PC Tool chỉ xóa khi ZIP khớp SHA-256 của GitHub."
           : "Cache đã xóa không thể phục hồi. Bản build sau có thể chậm hơn."),
         el("label", {}, "Gõ chính xác " + plan.confirmation + " để xác nhận ", confirmation),
-      ].filter(Boolean), artifact ? "Chọn thư mục và xóa" : "Xác nhận xóa");
+       ].filter(Boolean), actions ? "Chọn thư mục và xóa" : "Xác nhận xóa");
       if (!agreed || confirmation.value !== plan.confirmation) {
         await invoke("github_discard_cache_delete");
         task.replaceChildren(el("p", { class: "hint" }, agreed ? "Nội dung xác nhận không khớp." : "Đã bỏ kế hoạch xóa."));
@@ -2052,10 +2052,10 @@ function renderGithub(container) {
       task.replaceChildren();
       const args = { account: accountId, planId: plan.plan, confirmation: confirmation.value };
       let result;
-      if (artifact) {
-        const job = await invoke("github_execute_artifact_delete", args);
+      if (actions) {
+        const job = await invoke("github_execute_actions_delete", { ...args, kind });
         if (job == null) return;
-        result = await watchJob(job, task, "Sao lưu và xóa Artifact GitHub");
+        result = await watchJob(job, task, "Sao lưu và xóa " + itemLabel);
       } else {
         result = await runRead("github_execute_cache_delete", args, task, "Xóa cache GitHub");
       }

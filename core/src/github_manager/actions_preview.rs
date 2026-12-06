@@ -22,6 +22,8 @@ pub(super) struct Run {
     created_at: Option<String>,
     pub(super) head_branch: Option<String>,
     event: Option<String>,
+    run_attempt: Option<u64>,
+    head_sha: Option<String>,
 }
 
 #[cfg(any(windows, test))]
@@ -30,6 +32,10 @@ impl Run {
         self.event.as_deref() == Some("pull_request")
             && self.status.as_deref() == Some("completed")
             && matches!(self.conclusion.as_deref(), Some("failure" | "cancelled"))
+            && self.run_attempt.is_some_and(|number| number > 0)
+            && self.head_sha.as_deref().is_some_and(|sha| {
+                matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
     }
 }
 
@@ -290,6 +296,8 @@ mod tests {
             created_at: Some("2025-01-01T00:00:00Z".into()),
             head_branch: Some(branch.into()),
             event: Some(event.into()),
+            run_attempt: Some(1),
+            head_sha: Some("a".repeat(40)),
         }
     }
 

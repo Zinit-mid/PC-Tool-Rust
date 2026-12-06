@@ -29,7 +29,7 @@ pub struct ArtifactProof {
 
 impl DeleteProof for ArtifactProof {
     fn confirmation(&self) -> String {
-        format!("{} {}", self.repository, self.artifact.id)
+        format!("{} artifact {}", self.repository, self.artifact.id)
     }
 }
 
@@ -39,7 +39,7 @@ pub struct ArtifactPlanView {
     id: String,
     repository: String,
     pull: u64,
-    bytes: u64,
+    bytes: Option<u64>,
     confirmation: String,
 }
 
@@ -82,7 +82,7 @@ pub fn prepare_artifact_delete(
             id: id.to_string(),
             repository: plan.proof.repository.clone(),
             pull: plan.proof.pull,
-            bytes: plan.proof.size,
+            bytes: Some(plan.proof.size),
             confirmation: plan.confirmation(),
         },
     )
@@ -244,19 +244,8 @@ fn inspect(
     progress: &mut dyn FnMut(&str),
     cancel: &CancelToken,
 ) -> Result<ArtifactProof, String> {
-    if decode::<Account>(&get("https://api.github.com/user", token)?)?.id != account {
-        return Err("Token không thuộc tài khoản của kế hoạch.".into());
-    }
     let base = format!("https://api.github.com/repos/{repository}");
-    let scope: Scope = decode(&get(&base, token)?)?;
-    let repo = scope.repository;
-    if scope.permissions.is_none_or(|permission| !permission.push)
-        || repo.archived
-        || !repo.full_name.eq_ignore_ascii_case(repository)
-        || repo.id == 1475623873
-    {
-        return Err("Kho thiếu quyền ghi, đã lưu trữ hoặc được bảo vệ cho PC Tool.".into());
-    }
+    let repo = authorized_scope(account, repository, &base, token)?;
     let pinned = parse_pinned(&options.pinned)?;
     let runs = scan_pages(
         &base,
@@ -299,20 +288,7 @@ fn inspect(
         );
     }
     cancel.check().map_err(|error| error.to_string())?;
-    let direct: DirectRun = decode(&get(&format!("{base}/actions/runs/{run_id}"), token)?)?;
-    if direct.details != run || !direct.details.is_failed_pull_request() {
-        return Err("Chỉ xem xét Artifact của một lượt pull request thất bại hoặc bị hủy.".into());
-    }
-    let [link] = direct.pull_requests.as_slice() else {
-        return Err("Chưa xác minh được một pull request duy nhất của lượt chạy.".into());
-    };
-    if link.number == 0 {
-        return Err("GitHub không trả số pull request hợp lệ.".into());
-    }
-    let pull: Pull = decode(&get(&format!("{base}/pulls/{}", link.number), token)?)?;
-    if pull.number != link.number || pull.state != "closed" {
-        return Err("Pull request chưa đóng hoặc không xác minh được.".into());
-    }
+    let pull = closed_pull(&base, &run, token)?;
     let response = get(&format!("{base}/actions/artifacts/{id}"), token)?;
     let metadata: ArtifactMetadata = decode(&response)?;
     let current: Artifact = decode(&response)?;
@@ -332,7 +308,263 @@ fn inspect(
         run,
         size: metadata.size_in_bytes,
         digest,
-        pull: pull.number,
+        pull,
+        credentials: crate::sha256::hex_of_bytes(token.as_bytes()),
+    })
+}
+
+fn authorized_scope(
+    account: u64,
+    repository: &str,
+    base: &str,
+    token: &str,
+) -> Result<Repository, String> {
+    if decode::<Account>(&get("https://api.github.com/user", token)?)?.id != account {
+        return Err("Token không thuộc tài khoản của kế hoạch.".into());
+    }
+    let scope: Scope = decode(&get(base, token)?)?;
+    let repo = scope.repository;
+    if scope.permissions.is_none_or(|permission| !permission.push)
+        || repo.archived
+        || !repo.full_name.eq_ignore_ascii_case(repository)
+        || repo.id == 1475623873
+    {
+        return Err("Kho thiếu quyền ghi, đã lưu trữ hoặc được bảo vệ cho PC Tool.".into());
+    }
+    Ok(repo)
+}
+
+fn closed_pull(base: &str, run: &Run, token: &str) -> Result<u64, String> {
+    let direct: DirectRun = decode(&get(&format!("{base}/actions/runs/{}", run.id), token)?)?;
+    if &direct.details != run || !direct.details.is_failed_pull_request() {
+        return Err("Chỉ xem xét lượt pull request thất bại hoặc bị hủy.".into());
+    }
+    let [link] = direct.pull_requests.as_slice() else {
+        return Err("Chưa xác minh được một pull request duy nhất của lượt chạy.".into());
+    };
+    if link.number == 0 {
+        return Err("GitHub không trả số pull request hợp lệ.".into());
+    }
+    let pull: Pull = decode(&get(&format!("{base}/pulls/{}", link.number), token)?)?;
+    if pull.number != link.number || pull.state != "closed" {
+        return Err("Pull request chưa đóng hoặc không xác minh được.".into());
+    }
+    Ok(pull.number)
+}
+
+pub type WorkflowDeleteState = DeleteState<WorkflowProof>;
+
+#[derive(PartialEq)]
+pub struct WorkflowProof {
+    repository_id: u64,
+    repository: String,
+    default_branch: String,
+    run: Run,
+    pull: u64,
+    credentials: String,
+}
+
+impl DeleteProof for WorkflowProof {
+    fn confirmation(&self) -> String {
+        format!("{} run {}", self.repository, self.run.id)
+    }
+}
+
+pub fn prepare_workflow_delete(
+    state: &WorkflowDeleteState,
+    account: u64,
+    repository: &str,
+    id: u64,
+    options: CacheDeleteOptions,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<ArtifactPlanView, Error> {
+    let generation = state.begin()?;
+    cancel.check()?;
+    if id == 0
+        || !(1..=3650).contains(&options.days)
+        || !(1..=10000).contains(&options.keep)
+        || !valid_repository(repository)
+    {
+        return Err(Error::other(
+            "Tham số xem trước xóa lượt chạy không hợp lệ.",
+        ));
+    }
+    let proof = with_token(account, |token| {
+        inspect_workflow(account, repository, id, &options, token, progress, cancel)
+    });
+    cancel.check()?;
+    state.issue_plan(
+        generation,
+        account,
+        options,
+        proof.map_err(Error::other)?,
+        Instant::now(),
+        |plan| ArtifactPlanView {
+            plan: plan.audit_id().to_string(),
+            id: id.to_string(),
+            repository: plan.proof.repository.clone(),
+            pull: plan.proof.pull,
+            bytes: None,
+            confirmation: plan.confirmation(),
+        },
+    )
+}
+
+pub fn execute_workflow_delete(
+    state: &WorkflowDeleteState,
+    account: u64,
+    confirmation: (&str, &str),
+    directory: &str,
+    allowed: impl Fn() -> bool,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<ArtifactDeletion, Error> {
+    let plan = state.take(confirmation.0, account, confirmation.1, Instant::now())?;
+    let proof = &plan.proof;
+    let id = proof.run.id;
+    let repo = &proof.repository;
+    let gate = || plan.gate(|| allowed() && state.is_current(&plan), cancel);
+    let result = (|| {
+        gate()?;
+        let backed = with_token(account, |token| {
+            let fresh =
+                inspect_workflow(account, repo, id, &plan.options, token, progress, cancel)?;
+            gate().map_err(|error| error.to_string())?;
+            if fresh != *proof {
+                return Err("Lượt chạy, kho hoặc tài khoản đã thay đổi. Hãy xem trước lại.".into());
+            }
+            Ok(super::backup::backup_workflow_log(
+                (repo, proof.repository_id),
+                id,
+                directory,
+                token,
+                progress,
+                cancel,
+            ))
+        });
+        cancel.check()?;
+        let backup = backed.map_err(Error::other)??;
+        let verified = super::backup::with_verified_workflow_log(
+            &backup,
+            proof.repository_id,
+            id,
+            cancel,
+            || {
+                with_token(account, |token| {
+                    let fresh = inspect_workflow(
+                        account,
+                        repo,
+                        id,
+                        &plan.options,
+                        token,
+                        progress,
+                        cancel,
+                    )?;
+                    gate().map_err(|error| error.to_string())?;
+                    if fresh != *proof {
+                        return Err("Lượt chạy đã thay đổi. Hãy xem trước lại.".into());
+                    }
+                    audit::record(
+                        AuditAction::WorkflowDelete,
+                        AuditResult::Started,
+                        account,
+                        repo,
+                        id,
+                        Some(plan.audit_id()),
+                        None,
+                    );
+                    let base = format!("https://api.github.com/repos/{repo}");
+                    let endpoint = format!("{base}/actions/runs/{id}");
+                    if super::http_status(&request("DELETE", &endpoint, token).map_err(
+                        |_| "Mất phản hồi DELETE. Hãy quét lại, không gửi lệnh lần nữa.",
+                    )?) != Some(204)
+                    {
+                        return Err("GitHub chưa xác nhận xóa lượt chạy.".into());
+                    }
+                    let current = authorized_scope(account, repo, &base, token)?;
+                    get(&format!("{base}/actions/runs?per_page=1"), token)?;
+                    if current.id != proof.repository_id
+                        || super::http_status(&request("GET", &endpoint, token)?) != Some(404)
+                    {
+                        return Err("GitHub chưa xác minh lượt chạy đã biến mất.".into());
+                    }
+                    Ok(())
+                })
+                .map_err(Error::other)
+            },
+        );
+        if let Err(error) = verified {
+            return Err(Error::other(format!("{error}. ZIP log ở {}", backup.path)));
+        }
+        Ok(ArtifactDeletion {
+            id: id.to_string(),
+            path: backup.path,
+        })
+    })();
+    audit::record(
+        AuditAction::WorkflowDelete,
+        audit::operation_result(&result),
+        account,
+        repo,
+        id,
+        Some(plan.audit_id()),
+        None,
+    );
+    result
+}
+
+fn inspect_workflow(
+    account: u64,
+    repository: &str,
+    id: u64,
+    options: &CacheDeleteOptions,
+    token: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<WorkflowProof, String> {
+    let base = format!("https://api.github.com/repos/{repository}");
+    let repo = authorized_scope(account, repository, &base, token)?;
+    let pinned = parse_pinned(&options.pinned)?;
+    let runs = scan_pages(
+        &base,
+        "actions/runs",
+        "workflow_runs",
+        token,
+        progress,
+        cancel,
+        |run: &Run| run.id,
+    )?;
+    let run = runs
+        .iter()
+        .find(|run| run.id == id)
+        .cloned()
+        .ok_or("Lượt chạy không còn trong kho.")?;
+    let cutoff = crate::hardware::unix_now() - i64::from(options.days) * 86_400;
+    if !super::super::actions_preview::runs(&repo, options.keep, cutoff, &pinned, runs)
+        .allows_review(id)
+    {
+        return Err(
+            "Lượt chạy thuộc diện giữ lại theo tuổi, nhánh, ghim hoặc quy tắc thành công.".into(),
+        );
+    }
+    let pull = closed_pull(&base, &run, token)?;
+    let response = get(
+        &format!("{base}/actions/runs/{id}/artifacts?per_page=1"),
+        token,
+    )?;
+    let listing: serde_json::Value = decode(&response)?;
+    if listing["total_count"].as_u64() != Some(0)
+        || !listing["artifacts"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Err("Lượt chạy còn Artifact hoặc chưa xác minh được danh sách Artifact.".into());
+    }
+    Ok(WorkflowProof {
+        repository_id: repo.id,
+        repository: repo.full_name,
+        default_branch: repo.default_branch,
+        run,
+        pull,
         credentials: crate::sha256::hex_of_bytes(token.as_bytes()),
     })
 }

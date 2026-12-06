@@ -14,6 +14,8 @@ Từ kết quả **Xem trước cache**, bấm **Kiểm tra để xóa** trên m
 
 **Xem trước lượt chạy Actions** mặc định xem các lượt thất bại hoặc đã hủy lâu hơn 7 ngày. Bảng nêu lý do giữ và giữ tối thiểu 10 lượt thành công mới nhất mỗi workflow theo mặc định.
 
+Trong báo cáo **Xem trước lượt chạy Actions**, nút **Kiểm tra để xóa** chỉ lập kế hoạch cho lượt thất bại hoặc bị hủy của một pull request đã đóng, thuộc diện cần xem xét và không còn Artifact. Sau xác nhận, PC Tool sao lưu ZIP log cùng manifest vào thư mục đã chọn, đọc lại SHA-256 và kiểm tra lại lượt chạy trước khi xóa. GitHub không cung cấp digest cho ZIP log, nên manifest ghi SHA-256 do PC Tool tính. Nếu không tải được log hoặc ZIP vượt 128 MiB, lượt chạy được giữ lại.
+
 **Xem trước artifacts** liên kết artifact với lượt chạy, rồi nhóm theo workflow và tên artifact. Mặc định giữ 2 mục mới nhất trong mỗi nhóm và xem xét các mục cũ hơn 30 ngày. Cả hai báo cáo đều giữ dữ liệu đang chạy, thuộc nhánh mặc định hoặc có dấu hiệu chưa loại trừ việc sử dụng cho phát hành. Có thể nhập ID ghim cho từng lần xem trước. Kết quả chỉ phục vụ xem xét trước khi chọn thao tác dọn dẹp.
 
 **Xem trước bản phát hành** dùng ngày công bố, mặc định giữ 5 bản ổn định và 2 bản thử nghiệm mới nhất, với ngưỡng tuổi 90 ngày. Báo cáo giữ bản Latest, bản ghim, bản nháp và bản có bộ cài hoặc tệp nhận diện được của updater. Mọi bản phát hành của kho PC Tool được giữ để bảo vệ bộ cài và khả năng quay lui. Khi GitHub chưa xác minh được Latest, báo cáo giữ các bản phát hành để xem lại dữ liệu.
@@ -26,7 +28,7 @@ Trong **Artifacts**, nút **Sao lưu** tải ZIP của một Artifact còn hiệ
 
 Trong báo cáo **Xem trước artifacts**, bấm **Kiểm tra để xóa** trên một mục cần xem xét. PC Tool chỉ lập kế hoạch cho một Artifact của lượt chạy pull request thất bại hoặc bị hủy, khi pull request đã đóng và GitHub cung cấp SHA-256. Quy tắc giữ theo tuổi, số bản mới nhất, nhánh mặc định và ID ghim vẫn áp dụng. Kho PC Tool được bảo vệ riêng.
 
-Gõ đúng tên kho và ID ở hộp thoại, rồi chọn thư mục lưu ZIP. PC Tool ghi manifest, đọc lại ZIP để đối chiếu SHA-256 và kiểm tra lại Artifact, kho, lượt chạy và pull request trước DELETE. Bạn có thể dừng trước khi gửi DELETE. Bản sao vẫn nằm ở thư mục đã chọn nếu việc xóa bị chặn sau khi đã sao lưu.
+Gõ đúng chuỗi xác nhận gồm tên kho, loại và ID ở hộp thoại, rồi chọn thư mục lưu ZIP. PAT fine-grained cần Actions ở mức ghi và Pull requests ở mức đọc. PC Tool ghi manifest, đọc lại ZIP để đối chiếu SHA-256 và kiểm tra lại Artifact, kho, lượt chạy và pull request trước DELETE. Bạn có thể dừng trước khi gửi DELETE. Bản sao vẫn nằm ở thư mục đã chọn nếu việc xóa bị chặn sau khi đã sao lưu.
 
 Bấm **Kiểm tra bản sao GitHub** và mở `manifest.json` để xem tệp nào khớp, thiếu hoặc sai kích thước hay SHA-256. Bấm **Phục hồi tệp GitHub ra thư mục** để tạo bản sao mới của các tệp đã kiểm tra. PC Tool dùng lại tên gốc hợp lệ, giữ tên theo ID nếu trùng hoặc không an toàn và không ghi đè tệp có sẵn. Cả hai thao tác chạy cục bộ và không cần PAT.
 
@@ -34,4 +36,4 @@ Có thể dùng các tệp đã phục hồi để tải lại lên Release khi 
 
 ## Nhật ký GitHub
 
-Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact, xóa Artifact và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Thao tác xóa ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.
+Mở **Nhật ký GitHub** để lọc các thao tác sao lưu Release, sao lưu Artifact, xóa Artifact, xóa lượt chạy Actions và xóa Cache theo kho mã, ngày, loại thao tác và kết quả. Mỗi dòng có thời điểm, tài khoản, ID và dung lượng khi có. Thao tác xóa ghi thêm số kế hoạch. **Xuất nhật ký** tạo CSV, JSON hoặc HTML theo bộ lọc đang chọn. Báo cáo đọc tối đa 1.000 mục trong phần cuối của 30 tệp nhật ký gần nhất.

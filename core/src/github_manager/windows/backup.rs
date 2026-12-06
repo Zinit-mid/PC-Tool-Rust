@@ -210,6 +210,134 @@ fn download_artifact(
     })
 }
 
+pub(super) struct WorkflowLogBackup {
+    pub path: String,
+    pub digest: String,
+    pub bytes: u64,
+}
+
+pub(super) fn backup_workflow_log(
+    repository: (&str, u64),
+    run_id: u64,
+    directory: &str,
+    token: &str,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<WorkflowLogBackup, Error> {
+    use super::super::release_backup::{
+        WorkflowLogIdentity, WorkflowLogManifest, copy_workflow_log,
+    };
+    const MAX_LOG_BYTES: u64 = 128 * 1024 * 1024;
+    cancel.check()?;
+    let directory = crate::cleanup::folder_guard::check(directory).map_err(Error::other)?;
+    let root = Path::new(&directory);
+    let _locks = lock_local_folder(root)?;
+    check_free_space(&directory, MAX_LOG_BYTES)?;
+    let stamp = crate::hardware::unix_now();
+    let path = root.join(format!("pctool-workflow-{}-{run_id}-{stamp}", repository.1));
+    fs::create_dir(&path).map_err(local_error)?;
+    let mut backup = PendingBackup {
+        path,
+        created: vec![],
+        committed: false,
+    };
+    let _lock = lock_directory(&backup.path)?;
+    let mut file = backup.create(&format!("workflow-{run_id}.zip"))?;
+    let base = format!(
+        "https://api.github.com/repos/{}/actions/runs/{run_id}/logs",
+        repository.0
+    );
+    progress("Đang tải ZIP log của lượt chạy…");
+    let _request = REQUEST
+        .try_lock()
+        .map_err(|_| Error::other("Đang có yêu cầu GitHub khác."))?;
+    if !super::valid_token(token) {
+        return Err(Error::other("Token GitHub không đúng định dạng."));
+    }
+    let (reply, headers) = AssetResponse::open(&base, Some(token), DownloadKind::Artifact)?;
+    let mut reply = if headers.status == 200 {
+        reply
+    } else {
+        let url = headers
+            .location
+            .filter(|url| headers.status == 302 && signed_artifact_url(url))
+            .ok_or_else(|| Error::other("Không lấy được URL ZIP log an toàn từ GitHub."))?;
+        drop(reply);
+        cancel.check()?;
+        let (reply, blob) = AssetResponse::open(&url, None, DownloadKind::Artifact)?;
+        if blob.status != 200 {
+            return Err(Error::other("Máy lưu trữ từ chối ZIP log."));
+        }
+        reply
+    };
+    let mut body = reply
+        .body
+        .take()
+        .ok_or_else(|| Error::other("Không đọc được ZIP log."))?;
+    let saved = copy_workflow_log(&mut body, &mut file, run_id, MAX_LOG_BYTES, cancel)?;
+    let status = reply
+        .process
+        .wait()
+        .map_err(|_| Error::other("Không kiểm tra được trạng thái tải ZIP log."))?;
+    if !status.success() {
+        return Err(Error::other("Tải ZIP log kết thúc với lỗi."));
+    }
+    file.sync_all().map_err(local_error)?;
+    drop(file);
+    cancel.check()?;
+    let outcome = WorkflowLogBackup {
+        path: backup.path.to_string_lossy().into_owned(),
+        digest: saved.sha256.clone(),
+        bytes: saved.size,
+    };
+    backup.manifest(&WorkflowLogManifest {
+        schema_version: 1,
+        repository_id: repository.1,
+        repository: repository.0.to_owned(),
+        downloaded_at_unix: stamp,
+        workflow_log: WorkflowLogIdentity {
+            id: run_id,
+            name: format!("Log lượt chạy #{run_id}"),
+        },
+        assets: vec![saved],
+    })?;
+    Ok(outcome)
+}
+
+pub(super) fn with_verified_workflow_log(
+    saved: &WorkflowLogBackup,
+    repository_id: u64,
+    run_id: u64,
+    cancel: &CancelToken,
+    action: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let backup = open_backup(&Path::new(&saved.path).join("manifest.json"), cancel)?;
+    let entry = backup
+        .index
+        .assets
+        .first()
+        .filter(|entry| {
+            backup.index.is_workflow_log(run_id)
+                && backup.index.repository_id == repository_id
+                && entry.sha256 == saved.digest
+                && entry.size == saved.bytes
+        })
+        .ok_or_else(|| Error::other("Bản sao không khớp log của lượt chạy."))?;
+    let mut input = open_local_file(&backup.root.join(&entry.path)).map_err(local_error)?;
+    let computed = super::super::release_backup::copy_workflow_log(
+        &mut input,
+        &mut std::io::sink(),
+        run_id,
+        saved.bytes,
+        cancel,
+    )?;
+    if computed.sha256 != saved.digest || computed.size != saved.bytes {
+        return Err(Error::other("ZIP log không khớp bản sao đã tải."));
+    }
+    cancel.check()?;
+    action()
+}
+
 pub(super) fn lock_local_folder(root: &Path) -> Result<Vec<File>, Error> {
     let mut ancestors = root
         .ancestors()
