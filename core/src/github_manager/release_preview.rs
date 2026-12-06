@@ -364,7 +364,7 @@ mod tests {
             (1..=26)
                 .map(|id| {
                     serde_json::from_value(serde_json::json!({
-                        "id": id, "tag_name": format!("v0.6.{id}"), "draft": false,
+                        "id": id, "tag_name": format!("v0.6.{id}"), "draft": false, "prerelease": false,
                         "published_at": format!("2025-01-{id:02}T00:00:00Z"),
                         "assets": (["VietHoa.exe".to_owned(), format!("VietHoa_0.6.{id}.zip"),
                             "mpv-runtime.zip".into(), "mpv-runtime.zip.sha256".into()]
