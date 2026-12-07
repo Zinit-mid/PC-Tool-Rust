@@ -23,6 +23,16 @@ pub fn settings_file() -> PathBuf {
     data_dir().join("settings.json")
 }
 
+/// File lưu thông tin đăng nhập (tên + muối + mã băm SHA-256) của khu vực Cá nhân & Đám mây.
+pub fn vault_auth_file() -> PathBuf {
+    data_dir().join("vault-auth.json")
+}
+
+/// File lưu GitHub Token đã mã hóa bằng Windows DPAPI (nếu người dùng chọn lưu).
+pub fn github_token_file() -> PathBuf {
+    data_dir().join("github-token.dpapi")
+}
+
 #[cfg(windows)]
 pub fn program_data() -> PathBuf {
     // Hỏi thẳng Windows (SHGetKnownFolderPath) giống C# Environment.GetFolderPath,

@@ -1310,6 +1310,161 @@ fn mo_lai_sau_cap_nhat(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     Ok(())
 }
 
+// ---------------------------------------------------------------- Cá nhân & Đám mây (Khóa bảo mật + GitHub)
+
+#[tauri::command]
+fn trang_thai_khoa(state: State<'_, AppState>) -> crate::bridge::vault::VaultStatusView {
+    crate::bridge::vault::status(&state)
+}
+
+#[tauri::command]
+fn thiet_lap_khoa(
+    state: State<'_, AppState>,
+    ten_dang_nhap: String,
+    mat_khau: String,
+    nhap_lai: String,
+) -> Result<crate::bridge::vault::VaultStatusView, String> {
+    crate::bridge::vault::setup(&state, &ten_dang_nhap, &mat_khau, &nhap_lai)
+}
+
+#[tauri::command]
+fn mo_khoa(
+    state: State<'_, AppState>,
+    ten_dang_nhap: String,
+    mat_khau: String,
+) -> Result<crate::bridge::vault::VaultStatusView, String> {
+    crate::bridge::vault::unlock(&state, &ten_dang_nhap, &mat_khau)
+}
+
+#[tauri::command]
+fn khoa_ngay(state: State<'_, AppState>) -> crate::bridge::vault::VaultStatusView {
+    crate::bridge::vault::lock_now(&state)
+}
+
+#[tauri::command]
+fn doi_mat_khau_khoa(
+    state: State<'_, AppState>,
+    mat_khau_cu: String,
+    mat_khau_moi: String,
+    nhap_lai: String,
+) -> Result<String, String> {
+    crate::bridge::vault::change_password(&state, &mat_khau_cu, &mat_khau_moi, &nhap_lai)
+}
+
+#[tauri::command]
+fn luu_token_github(
+    state: State<'_, AppState>,
+    token: String,
+    luu_ma_hoa: bool,
+) -> Result<crate::bridge::vault::VaultStatusView, String> {
+    crate::bridge::vault::set_github_token(&state, &token, luu_ma_hoa)
+}
+
+#[tauri::command]
+fn xoa_token_github(
+    state: State<'_, AppState>,
+) -> Result<crate::bridge::vault::VaultStatusView, String> {
+    crate::bridge::vault::clear_saved_github_token(&state)
+}
+
+#[tauri::command]
+fn quet_github(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
+    crate::bridge::github::start_scan(
+        &state,
+        Arc::new(pctool_core::github::http::CurlGitHubHttp),
+        sink(&app),
+    )
+}
+
+#[tauri::command]
+fn goi_y_don_github(
+    state: State<'_, AppState>,
+    kho: String,
+    giu_releases: usize,
+    giu_artifacts: usize,
+) -> Result<pctool_core::github::CleanupSuggestion, String> {
+    crate::bridge::github::suggest(&state, &kho, giu_releases, giu_artifacts)
+}
+
+#[tauri::command]
+fn xem_truoc_xoa_github(
+    state: State<'_, AppState>,
+    kho: String,
+    release_ids: Vec<u64>,
+    artifact_ids: Vec<u64>,
+) -> Result<FixPreview, String> {
+    crate::bridge::github::preview_delete(
+        &state,
+        Arc::new(pctool_core::github::http::CurlGitHubHttp),
+        &kho,
+        &release_ids,
+        &artifact_ids,
+    )
+}
+
+#[tauri::command]
+fn trang_thai_gdrive(
+    state: State<'_, AppState>,
+) -> Result<pctool_core::gdrive::RcloneStatus, String> {
+    crate::bridge::gdrive::status(&state, &pctool_core::system::SystemProcessRunner)
+}
+
+#[tauri::command]
+fn xem_truoc_cai_rclone(state: State<'_, AppState>) -> Result<FixPreview, String> {
+    crate::bridge::gdrive::preview_install_rclone(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+    )
+}
+
+#[tauri::command]
+fn liet_ke_gdrive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    remote: String,
+    duong_dan: String,
+) -> Result<u64, String> {
+    crate::bridge::gdrive::start_list(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        sink(&app),
+        remote,
+        duong_dan,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_upload_gdrive(
+    state: State<'_, AppState>,
+    duong_dan_may: String,
+    remote: String,
+    thu_muc_drive: String,
+) -> Result<FixPreview, String> {
+    crate::bridge::gdrive::preview_upload(
+        &state,
+        Arc::new(pctool_core::gdrive::SystemRcloneTransferRunner),
+        &duong_dan_may,
+        &remote,
+        &thu_muc_drive,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_download_gdrive(
+    state: State<'_, AppState>,
+    remote: String,
+    duong_dan_drive: String,
+    thu_muc_luu: String,
+) -> Result<FixPreview, String> {
+    crate::bridge::gdrive::preview_download(
+        &state,
+        Arc::new(pctool_core::gdrive::SystemRcloneTransferRunner),
+        &remote,
+        &duong_dan_drive,
+        &thu_muc_luu,
+    )
+}
+
 /// Không mở được cửa sổ (thường do thiếu WebView2): hiện hộp báo của Windows.
 /// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
 fn show_startup_error() {
@@ -1511,6 +1666,21 @@ pub fn run() {
             kiem_tra_cap_nhat,
             xem_truoc_cap_nhat,
             mo_lai_sau_cap_nhat,
+            trang_thai_khoa,
+            thiet_lap_khoa,
+            mo_khoa,
+            khoa_ngay,
+            doi_mat_khau_khoa,
+            luu_token_github,
+            xoa_token_github,
+            quet_github,
+            goi_y_don_github,
+            xem_truoc_xoa_github,
+            trang_thai_gdrive,
+            xem_truoc_cai_rclone,
+            liet_ke_gdrive,
+            xem_truoc_upload_gdrive,
+            xem_truoc_download_gdrive,
         ])
         .run(tauri::generate_context!());
 
