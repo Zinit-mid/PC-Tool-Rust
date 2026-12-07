@@ -76,9 +76,16 @@ pub fn preview_download(
     remote: &str,
     remote_path: &str,
     local_dir: &str,
+    is_dir: bool,
 ) -> Result<FixPreview, String> {
     state.vault.require_unlocked()?;
-    let fix = DriveTransferFix::download(remote, remote_path, PathBuf::from(local_dir), runner)
-        .map_err(|e| e.to_string())?;
+    let fix = DriveTransferFix::download(
+        remote,
+        remote_path,
+        PathBuf::from(local_dir),
+        is_dir,
+        runner,
+    )
+    .map_err(|e| e.to_string())?;
     Ok(fixes::preview(state, Box::new(fix)))
 }

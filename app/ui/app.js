@@ -4153,6 +4153,7 @@ function renderGDrive(container) {
             remote: currentRemote,
             duongDanDrive: fullRemotePath,
             thuMucLuu: targetDir,
+            laThuMuc: !!entry.isDir,
           });
           await runFix(preview, jobBox);
         } catch (e) {

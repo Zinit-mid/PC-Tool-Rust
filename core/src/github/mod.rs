@@ -674,17 +674,32 @@ impl Fix for GitHubDeleteFix {
         );
         if failures.is_empty() {
             Ok(FixResult::succeeded(summary))
-        } else if deleted_releases + deleted_artifacts == 0 {
-            Ok(FixResult::failed(format!(
-                "Không xóa được mục nào. Chi tiết: {}",
-                failures.join("; ")
-            )))
         } else {
-            Ok(FixResult::failed(format!(
-                "{summary} Có {} mục lỗi: {}",
-                failures.len(),
-                failures.join("; ")
-            )))
+            let shown: Vec<&str> = failures.iter().take(5).map(String::as_str).collect();
+            let mut detail = shown.join("; ");
+            if failures.len() > 5 {
+                detail.push_str(&format!(
+                    " ... và {} mục lỗi khác (xem Nhật ký thao tác để biết chi tiết).",
+                    failures.len() - 5
+                ));
+            }
+            let perm_hint = if failures.iter().any(|f| {
+                f.contains("HTTP 401") || f.contains("HTTP 403") || f.contains("HTTP 404")
+            }) {
+                " Gợi ý: kiểm tra GitHub Token đã bật quyền Read and write cho Contents (xóa Release) và Actions (xóa Artifact) chưa."
+            } else {
+                ""
+            };
+            if deleted_releases + deleted_artifacts == 0 {
+                Ok(FixResult::failed(format!(
+                    "Không xóa được mục nào. Chi tiết: {detail}{perm_hint}"
+                )))
+            } else {
+                Ok(FixResult::failed(format!(
+                    "{summary} Có {} mục lỗi: {detail}{perm_hint}",
+                    failures.len()
+                )))
+            }
         }
     }
 

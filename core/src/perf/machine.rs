@@ -144,8 +144,7 @@ pub fn parse_disk(output: &str) -> DiskKind {
     let line = output
         .lines()
         .map(str::trim)
-        .filter(|l| l.contains('|'))
-        .last()
+        .rfind(|l| l.contains('|'))
         .unwrap_or("");
     let mut parts = line.split('|').map(str::trim);
     let media = parts.next().unwrap_or("");

@@ -1455,6 +1455,7 @@ fn xem_truoc_download_gdrive(
     remote: String,
     duong_dan_drive: String,
     thu_muc_luu: String,
+    la_thu_muc: bool,
 ) -> Result<FixPreview, String> {
     crate::bridge::gdrive::preview_download(
         &state,
@@ -1462,6 +1463,7 @@ fn xem_truoc_download_gdrive(
         &remote,
         &duong_dan_drive,
         &thu_muc_luu,
+        la_thu_muc,
     )
 }
 

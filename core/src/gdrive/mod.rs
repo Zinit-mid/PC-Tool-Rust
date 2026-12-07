@@ -475,6 +475,7 @@ impl DriveTransferFix {
         remote: &str,
         remote_path: &str,
         local_dir: PathBuf,
+        is_dir: bool,
         runner: Arc<dyn RcloneTransferRunner>,
     ) -> Result<Self, Error> {
         if !local_dir.is_dir() {
@@ -483,11 +484,21 @@ impl DriveTransferFix {
                 local_dir.display()
             )));
         }
-        let spec = remote_spec(remote, remote_path)?;
+        let clean_path = validate_remote_path(remote_path)?;
+        let spec = remote_spec(remote, &clean_path)?;
+        let target_local = if is_dir {
+            if let Some(folder_name) = clean_path.rsplit('/').next().filter(|s| !s.is_empty()) {
+                local_dir.join(folder_name)
+            } else {
+                local_dir
+            }
+        } else {
+            local_dir
+        };
         let title_text = format!("Tải về từ Google Drive ({spec})");
         Ok(Self {
             direction: TransferDirection::Download,
-            local_path: local_dir,
+            local_path: target_local,
             remote_spec: spec,
             exe: find_rclone_executable(),
             runner,
