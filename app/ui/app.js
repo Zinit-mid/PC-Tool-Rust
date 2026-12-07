@@ -259,6 +259,7 @@ const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
+  { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive"] },
   { title: "Khác", items: ["settings"] },
 ];
 
@@ -277,6 +278,8 @@ const PAGES = {
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép bằng FFmpeg, có nút Dừng.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Đọc chữ (OCR), chuyển Word ↔ PDF, tách / ghép / xoay trang PDF.", render: renderPdf },
+  github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
+  gdrive: { name: "Google Drive (rclone)", desc: "Upload / tải về file lớn Google Drive qua rclone.exe (cần mở khóa).", render: renderGDrive },
   settings: { name: "Cài đặt", desc: "Chế độ an toàn, Defender, nhật ký, cập nhật.", render: renderSettings },
 };
 
@@ -3578,6 +3581,657 @@ function appendLog(line) {
   box.append(document.createTextNode(line + "\n"));
   while (box.childNodes.length > MAX_LOG_LINES) box.firstChild.remove();
   if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// ---------- Cá nhân & Đám mây: Khóa bảo mật + Dọn dẹp kho GitHub ----------
+
+function formatBytesVi(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + " MB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+  return n + " B";
+}
+
+function formatDateShort(iso) {
+  if (!iso) return "—";
+  return String(iso).slice(0, 10);
+}
+
+/**
+ * Cổng khóa bảo mật dùng chung cho nhóm "Cá nhân & Đám mây".
+ * - Chưa thiết lập: form tạo Tên đăng nhập + Mật khẩu (nhập 2 lần).
+ * - Đang khóa: form đăng nhập.
+ * - Đã mở khóa: thanh công cụ (tên user, Đổi mật khẩu, Khóa ngay) + gọi `renderBody(body, status)`.
+ */
+function renderVaultGate(container, renderBody) {
+  const host = el("div", {});
+  container.append(host);
+
+  async function refresh() {
+    fill(host, el("div", { class: "card" }, el("p", {}, "Đang kiểm tra trạng thái khóa bảo mật...")));
+    let st;
+    try {
+      st = await invoke("trang_thai_khoa");
+    } catch (e) {
+      fill(host, el("div", { class: "note bad" }, "Không đọc được trạng thái khóa: " + errorText(e)));
+      return;
+    }
+
+    if (!st.configured) {
+      renderSetupForm(st);
+    } else if (!st.unlocked) {
+      renderLoginForm(st);
+    } else {
+      renderUnlocked(st);
+    }
+  }
+
+  function renderSetupForm() {
+    const userIn = el("input", { type: "text", placeholder: "Ví dụ: admin", autocomplete: "username" });
+    const passIn = el("input", { type: "password", placeholder: "Ít nhất 4 ký tự", autocomplete: "new-password" });
+    const confirmIn = el("input", { type: "password", placeholder: "Nhập lại mật khẩu", autocomplete: "new-password" });
+    const msg = el("div", {});
+
+    const submit = async () => {
+      fill(msg);
+      try {
+        await invoke("thiet_lap_khoa", {
+          tenDangNhap: userIn.value,
+          matKhau: passIn.value,
+          nhapLai: confirmIn.value,
+        });
+        await refresh();
+      } catch (e) {
+        fill(msg, el("div", { class: "note bad" }, errorText(e)));
+      }
+    };
+
+    const form = el("form", { onSubmit: (e) => { e.preventDefault(); submit(); } },
+      el("div", { class: "card" },
+        el("h3", {}, "Thiết lập khóa bảo mật lần đầu"),
+        el("p", { class: "hint" },
+          "Mật khẩu được băm nhiều vòng bằng SHA-256 kèm muối ngẫu nhiên và chỉ lưu cục bộ trên máy này (%ProgramData%\\PCTool\\vault-auth.json). Nếu quên mật khẩu, bạn cần xóa file khóa cục bộ để thiết lập lại."),
+        el("div", { class: "field" }, el("label", {}, "Tên đăng nhập"), userIn),
+        el("div", { class: "field" }, el("label", {}, "Mật khẩu"), passIn),
+        el("div", { class: "field" }, el("label", {}, "Nhập lại mật khẩu"), confirmIn),
+        msg,
+        el("div", { class: "row" },
+          el("button", { type: "submit", class: "primary" }, "Tạo khóa & Mở"))));
+    fill(host, form);
+  }
+
+  function renderLoginForm(st) {
+    const userIn = el("input", {
+      type: "text",
+      value: st.username || "",
+      placeholder: "Tên đăng nhập",
+      autocomplete: "username",
+    });
+    const passIn = el("input", { type: "password", placeholder: "Mật khẩu", autocomplete: "current-password" });
+    const msg = el("div", {});
+
+    const submit = async () => {
+      fill(msg);
+      try {
+        await invoke("mo_khoa", { tenDangNhap: userIn.value, matKhau: passIn.value });
+        await refresh();
+      } catch (e) {
+        fill(msg, el("div", { class: "note bad" }, errorText(e)));
+      }
+    };
+
+    const form = el("form", { onSubmit: (e) => { e.preventDefault(); submit(); } },
+      el("div", { class: "card" },
+        el("h3", {}, "Mở khóa khu vực Cá nhân & Đám mây"),
+        el("p", { class: "hint" }, "Chỉ mở khóa cho phiên chạy này; tắt app là tự động khóa lại."),
+        el("div", { class: "field" }, el("label", {}, "Tên đăng nhập"), userIn),
+        el("div", { class: "field" }, el("label", {}, "Mật khẩu"), passIn),
+        msg,
+        el("div", { class: "row" },
+          el("button", { type: "submit", class: "primary" }, "Mở khóa"))));
+    fill(host, form);
+  }
+
+  function renderUnlocked(st) {
+    const changeBox = el("div", { hidden: true });
+    const oldIn = el("input", { type: "password", placeholder: "Mật khẩu hiện tại" });
+    const newIn = el("input", { type: "password", placeholder: "Mật khẩu mới (ít nhất 4 ký tự)" });
+    const cfmIn = el("input", { type: "password", placeholder: "Nhập lại mật khẩu mới" });
+    const changeMsg = el("div", {});
+
+    const savePass = async () => {
+      fill(changeMsg);
+      try {
+        const res = await invoke("doi_mat_khau_khoa", {
+          matKhauCu: oldIn.value,
+          matKhauMoi: newIn.value,
+          nhapLai: cfmIn.value,
+        });
+        oldIn.value = "";
+        newIn.value = "";
+        cfmIn.value = "";
+        fill(changeMsg, el("div", { class: "note ok" }, res));
+      } catch (e) {
+        fill(changeMsg, el("div", { class: "note bad" }, errorText(e)));
+      }
+    };
+
+    changeBox.append(el("div", { class: "card" },
+      el("h3", {}, "Đổi mật khẩu khóa bảo mật"),
+      el("div", { class: "field" }, el("label", {}, "Mật khẩu hiện tại"), oldIn),
+      el("div", { class: "field" }, el("label", {}, "Mật khẩu mới"), newIn),
+      el("div", { class: "field" }, el("label", {}, "Nhập lại mật khẩu mới"), cfmIn),
+      changeMsg,
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "primary", onClick: savePass }, "Lưu mật khẩu mới"),
+        el("button", { type: "button", onClick: () => { changeBox.hidden = true; } }, "Đóng"))));
+
+    const bar = el("div", { class: "card row" },
+      el("span", { class: "strong" }, "Đã mở khóa: " + (st.username || "")),
+      el("button", { type: "button", onClick: () => { changeBox.hidden = !changeBox.hidden; } }, "Đổi mật khẩu"),
+      el("button", {
+        type: "button",
+        onClick: async () => {
+          await invoke("khoa_ngay");
+          await refresh();
+        },
+      }, "Khóa ngay"));
+
+    const body = el("div", {});
+    fill(host, bar, changeBox, body);
+    renderBody(body, st, refresh);
+  }
+
+  refresh();
+}
+
+function renderGitHub(container) {
+  renderVaultGate(container, (body, initialStatus, refreshGate) => {
+    let vaultStatus = initialStatus;
+    let scanReport = null;
+    let selectedRepoName = null;
+    let selectedReleases = new Set();
+    let selectedArtifacts = new Set();
+    let currentWarning = null;
+
+    const tokenIn = el("input", {
+      type: "password",
+      placeholder: "Dán GitHub Token (Fine-grained PAT có quyền Releases & Actions)...",
+    });
+    const saveDpapiCb = el("input", { type: "checkbox" });
+    if (!vaultStatus.dpapiSupported) saveDpapiCb.disabled = true;
+
+    const tokenStatus = el("div", {});
+    const jobBox = el("div", {});
+    const reposBox = el("div", {});
+    const detailBox = el("div", {});
+
+    function updateTokenStatus() {
+      const parts = [];
+      if (vaultStatus.hasSessionGithubToken) parts.push("Đã có Token trong RAM của phiên này.");
+      else parts.push("Chưa có Token trong phiên này.");
+      if (vaultStatus.hasSavedGithubToken) parts.push("Đã lưu bản mã hóa (Windows DPAPI) trên máy.");
+      fill(tokenStatus, el("p", { class: "hint" }, parts.join(" ")));
+    }
+
+    async function applyToken() {
+      try {
+        vaultStatus = await invoke("luu_token_github", {
+          token: tokenIn.value,
+          luuMaHoa: !!saveDpapiCb.checked,
+        });
+        tokenIn.value = "";
+        updateTokenStatus();
+        await showMessage("Đã kết nối", "Đã nạp GitHub Token cho phiên này.");
+      } catch (e) {
+        await showMessage("Token không hợp lệ", errorText(e));
+      }
+    }
+
+    async function clearToken() {
+      try {
+        vaultStatus = await invoke("xoa_token_github");
+        scanReport = null;
+        selectedRepoName = null;
+        updateTokenStatus();
+        fill(reposBox);
+        fill(detailBox);
+      } catch (e) {
+        await showMessage("Không xóa được token", errorText(e));
+      }
+    }
+
+    async function startScan() {
+      fill(jobBox);
+      try {
+        const jobId = await invoke("quet_github");
+        const ev = await watchJob(jobId, jobBox, "Quét tất cả kho GitHub");
+        if (ev && ev.data) {
+          scanReport = ev.data;
+          renderReposTable();
+          if (selectedRepoName) {
+            const stillThere = scanReport.repos.find((r) => r.full_name === selectedRepoName);
+            if (stillThere) selectRepo(stillThere);
+            else {
+              selectedRepoName = null;
+              fill(detailBox);
+            }
+          }
+        }
+      } catch (e) {
+        await showMessage("Không quét được", errorText(e));
+      }
+    }
+
+    function renderReposTable() {
+      if (!scanReport) {
+        fill(reposBox);
+        return;
+      }
+      const summary = el("p", { class: "hint" },
+        "Tổng cộng: " + scanReport.repos.length + " kho · " +
+        scanReport.total_releases + " Releases (" + formatBytesVi(scanReport.total_release_bytes) + ") · " +
+        scanReport.total_artifacts + " Artifacts (" + formatBytesVi(scanReport.total_artifact_bytes) + ").");
+
+      const rows = scanReport.repos.map((r) => {
+        const vis = r.private ? "Riêng tư" : "Công khai";
+        const relInfo = r.release_count + " bản · " + formatBytesVi(r.release_total_bytes) +
+          (r.release_count > 0
+            ? " (" + formatDateShort(r.release_oldest_date) + " → " + formatDateShort(r.release_newest_date) + ")"
+            : "");
+        const artInfo = r.artifact_count + " bản · " + formatBytesVi(r.artifact_total_bytes) +
+          (r.artifact_count > 0
+            ? " (" + formatDateShort(r.artifact_oldest_date) + " → " + formatDateShort(r.artifact_newest_date) + ")"
+            : "");
+        return el("tr", {},
+          el("td", {},
+            el("strong", {}, r.full_name),
+            " ",
+            el("span", { class: "hint" }, "[" + vis + "]"),
+            r.is_self_update_repo ? el("span", { class: "note warn" }, " Tự cập nhật") : null),
+          el("td", {}, relInfo),
+          el("td", {}, artInfo),
+          el("td", {},
+            el("button", {
+              type: "button",
+              class: selectedRepoName === r.full_name ? "primary" : "",
+              onClick: () => selectRepo(r),
+            }, "Chọn dọn")));
+      });
+
+      const table = el("table", { class: "table" },
+        el("thead", {}, el("tr", {},
+          el("th", {}, "Kho"),
+          el("th", {}, "Releases"),
+          el("th", {}, "Artifacts"),
+          el("th", {}, ""))),
+        el("tbody", {}, rows));
+
+      fill(reposBox, el("div", { class: "card" }, el("h3", {}, "Danh sách kho GitHub"), summary, table));
+    }
+
+    function selectRepo(repo) {
+      selectedRepoName = repo.full_name;
+      selectedReleases = new Set();
+      selectedArtifacts = new Set();
+      currentWarning = null;
+      renderReposTable();
+      renderRepoDetail(repo);
+    }
+
+    function renderRepoDetail(repo) {
+      const keepRelIn = el("input", { type: "number", min: "0", value: repo.is_self_update_repo ? "2" : "1" });
+      const keepArtIn = el("input", { type: "number", min: "0", value: "0" });
+      const warnBox = el("div", {});
+      const listBox = el("div", {});
+
+      function updateWarning() {
+        const allRelSelected = repo.is_self_update_repo && repo.releases.length > 0 &&
+          selectedReleases.size === repo.releases.length;
+        const msg = currentWarning || (allRelSelected
+          ? "CẢNH BÁO NGUY HIỂM: Bạn đang chọn xóa toàn bộ Releases của kho PC-Tool-Rust! Điều này sẽ làm hỏng tính năng Tự cập nhật của app."
+          : null);
+        fill(warnBox, msg ? el("div", { class: "note bad" }, msg) : null);
+      }
+
+      function renderLists() {
+        updateWarning();
+        const relItems = repo.releases.length === 0
+          ? el("p", { class: "hint" }, "Không có Release nào.")
+          : el("div", {}, repo.releases.map((r) => {
+              const cb = el("input", {
+                type: "checkbox",
+                checked: selectedReleases.has(r.id),
+                onChange: () => {
+                  if (cb.checked) selectedReleases.add(r.id);
+                  else selectedReleases.delete(r.id);
+                  currentWarning = null;
+                  updateWarning();
+                },
+              });
+              return el("label", { class: "check-row" },
+                cb,
+                " ",
+                el("strong", {}, r.tag_name || ("#" + r.id)),
+                r.name && r.name !== r.tag_name ? " — " + r.name : "",
+                " · " + formatDateShort(r.published_at || r.created_at) +
+                " · " + r.assets_count + " file (" + formatBytesVi(r.total_assets_bytes) + ")");
+            }));
+
+        const artItems = repo.artifacts.length === 0
+          ? el("p", { class: "hint" }, "Không có Artifact nào.")
+          : el("div", {}, repo.artifacts.map((a) => {
+              const cb = el("input", {
+                type: "checkbox",
+                checked: selectedArtifacts.has(a.id),
+                onChange: () => {
+                  if (cb.checked) selectedArtifacts.add(a.id);
+                  else selectedArtifacts.delete(a.id);
+                },
+              });
+              return el("label", { class: "check-row" },
+                cb,
+                " ",
+                el("strong", {}, a.name),
+                " (#" + a.id + ") · " + formatDateShort(a.created_at) +
+                " · " + formatBytesVi(a.size_in_bytes) +
+                (a.expired ? " [Hết hạn]" : ""));
+            }));
+
+        fill(listBox,
+          el("h4", {}, "Releases (" + repo.releases.length + ")"),
+          relItems,
+          el("h4", {}, "Actions Artifacts (" + repo.artifacts.length + ")"),
+          artItems);
+      }
+
+      async function applySuggestion() {
+        const keepRel = Math.max(0, parseInt(keepRelIn.value, 10) || 0);
+        const keepArt = Math.max(0, parseInt(keepArtIn.value, 10) || 0);
+        try {
+          const s = await invoke("goi_y_don_github", {
+            kho: repo.full_name,
+            giuReleases: keepRel,
+            giuArtifacts: keepArt,
+          });
+          selectedReleases = new Set(s.release_ids_to_delete);
+          selectedArtifacts = new Set(s.artifact_ids_to_delete);
+          currentWarning = s.danger_warning || null;
+          renderLists();
+        } catch (e) {
+          await showMessage("Không tính được gợi ý", errorText(e));
+        }
+      }
+
+      async function deleteSelected() {
+        const relIds = Array.from(selectedReleases);
+        const artIds = Array.from(selectedArtifacts);
+        if (relIds.length === 0 && artIds.length === 0) {
+          await showMessage("Chưa chọn mục nào", "Hãy bấm Áp dụng gợi ý hoặc tự tick các Release/Artifact cần xóa.");
+          return;
+        }
+        try {
+          const preview = await invoke("xem_truoc_xoa_github", {
+            kho: repo.full_name,
+            releaseIds: relIds,
+            artifactIds: artIds,
+          });
+          const done = await runFix(preview, jobBox);
+          if (done && done.success) {
+            await startScan();
+          }
+        } catch (e) {
+          await showMessage("Chưa xóa được", errorText(e));
+        }
+      }
+
+      const warns = (repo.warnings || []).map((w) => el("div", { class: "note warn" }, w));
+      fill(detailBox, el("div", { class: "card" },
+        el("h3", {}, "Dọn dẹp kho: " + repo.full_name),
+        warns,
+        el("div", { class: "row" },
+          el("label", {}, "Giữ lại Releases mới nhất: ", keepRelIn),
+          el("label", {}, "Giữ lại Artifacts mới nhất: ", keepArtIn),
+          el("button", { type: "button", onClick: applySuggestion }, "Áp dụng gợi ý")),
+        warnBox,
+        listBox,
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "primary", onClick: deleteSelected }, "Xóa vĩnh viễn các mục đã chọn"))));
+
+      renderLists();
+    }
+
+    updateTokenStatus();
+    const tokenCard = el("div", { class: "card" },
+      el("h3", {}, "Kết nối GitHub"),
+      el("p", { class: "hint" },
+        "Dùng GitHub Fine-grained PAT (quyền đọc/xóa Releases và Actions). Token chỉ giữ trong RAM hoặc mã hóa bằng Windows DPAPI nếu bạn chọn lưu."),
+      el("div", { class: "field" }, el("label", {}, "GitHub Token"), tokenIn),
+      el("label", { class: "check-row" },
+        saveDpapiCb,
+        " Lưu mã hóa trên máy này bằng Windows DPAPI (đỡ phải dán lại mỗi lần mở app)"),
+      tokenStatus,
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "primary", onClick: applyToken }, "Nạp Token"),
+        el("button", { type: "button", onClick: startScan }, "Quét tất cả kho"),
+        el("button", { type: "button", onClick: clearToken }, "Xóa Token")));
+
+    body.append(tokenCard, jobBox, reposBox, detailBox);
+  });
+}
+
+function renderGDrive(container) {
+  renderVaultGate(container, (body) => {
+    const statusBox = el("div", {});
+    const jobBox = el("div", {});
+    const browserBox = el("div", {});
+    body.append(statusBox, jobBox, browserBox);
+
+    let currentRemote = "";
+    let currentPath = "";
+    let selectedLocalPath = "";
+
+    async function loadStatus() {
+      fill(statusBox, el("div", { class: "card" }, el("p", {}, "Đang kiểm tra rclone.exe...")));
+      fill(browserBox);
+      let st;
+      try {
+        st = await invoke("trang_thai_gdrive");
+      } catch (e) {
+        fill(statusBox, el("div", { class: "note bad" }, "Không kiểm tra được rclone: " + errorText(e)));
+        return;
+      }
+
+      if (!st.installed) {
+        fill(statusBox, el("div", { class: "card" },
+          el("h3", {}, "Chưa cài đặt rclone.exe"),
+          el("p", { class: "hint" },
+            "Google Drive file lớn dùng công cụ dòng lệnh rclone.exe. Bạn có thể bấm nút bên dưới để cài nhanh qua winget."),
+          el("div", { class: "row" },
+            el("button", {
+              type: "button",
+              class: "primary",
+              onClick: async () => {
+                try {
+                  const preview = await invoke("xem_truoc_cai_rclone");
+                  const done = await runFix(preview, jobBox);
+                  if (done && done.success) await loadStatus();
+                } catch (e) {
+                  await showMessage("Chưa cài được rclone", errorText(e));
+                }
+              },
+            }, "Cài rclone (winget)"),
+            el("button", { type: "button", onClick: loadStatus }, "Kiểm tra lại"))));
+        return;
+      }
+
+      if (!st.remotes || st.remotes.length === 0) {
+        fill(statusBox, el("div", { class: "card" },
+          el("h3", {}, "rclone đã sẵn sàng (" + (st.version || "rclone") + ")"),
+          el("div", { class: "note warn" },
+            "Chưa có cấu hình Google Drive (remote) nào trong rclone. Hãy mở Terminal/PowerShell và chạy lệnh: rclone config → chọn 'n' (New remote) → đặt tên (ví dụ: gdrive) → chọn Google Drive rồi đăng nhập."),
+          el("div", { class: "row" },
+            el("button", { type: "button", class: "primary", onClick: loadStatus }, "Tải lại danh sách remote"))));
+        return;
+      }
+
+      if (!currentRemote || !st.remotes.includes(currentRemote)) {
+        currentRemote = st.remotes[0];
+      }
+
+      const remoteSelect = el("select", {
+        onChange: () => {
+          currentRemote = remoteSelect.value;
+          currentPath = "";
+          pathIn.value = "";
+        },
+      }, st.remotes.map((r) => el("option", { value: r, selected: r === currentRemote }, r + ":")));
+
+      const pathIn = el("input", {
+        type: "text",
+        value: currentPath,
+        placeholder: "Thư mục trên Drive (để trống = thư mục gốc)",
+      });
+
+      const localLabel = el("span", { class: "hint" }, selectedLocalPath || "Chưa chọn file/thư mục trên máy");
+
+      async function listCurrent() {
+        currentPath = pathIn.value.trim().replace(/^\/+|\/+$/g, "");
+        fill(jobBox);
+        try {
+          const jobId = await invoke("liet_ke_gdrive", {
+            remote: currentRemote,
+            duongDan: currentPath,
+          });
+          const ev = await watchJob(jobId, jobBox, "Đọc danh sách " + currentRemote + ":" + currentPath);
+          if (ev && Array.isArray(ev.data)) {
+            renderEntries(ev.data);
+          }
+        } catch (e) {
+          await showMessage("Không đọc được danh sách", errorText(e));
+        }
+      }
+
+      async function pickLocal(isDir) {
+        try {
+          const picked = await invoke(isDir ? "chon_thu_muc" : "chon_file");
+          if (picked) {
+            selectedLocalPath = picked;
+            localLabel.textContent = picked;
+          }
+        } catch (e) {
+          await showMessage("Không chọn được", errorText(e));
+        }
+      }
+
+      async function uploadSelected() {
+        if (!selectedLocalPath) {
+          await showMessage("Chưa chọn file/thư mục", "Hãy bấm Chọn file hoặc Chọn thư mục trên máy trước.");
+          return;
+        }
+        currentPath = pathIn.value.trim().replace(/^\/+|\/+$/g, "");
+        try {
+          const preview = await invoke("xem_truoc_upload_gdrive", {
+            duongDanMay: selectedLocalPath,
+            remote: currentRemote,
+            thuMucDrive: currentPath,
+          });
+          const done = await runFix(preview, jobBox);
+          if (done && done.success) await listCurrent();
+        } catch (e) {
+          await showMessage("Chưa upload được", errorText(e));
+        }
+      }
+
+      async function downloadEntry(entry) {
+        try {
+          const targetDir = await invoke("chon_thu_muc");
+          if (!targetDir) return;
+          const fullRemotePath = currentPath ? (currentPath + "/" + entry.name) : entry.name;
+          const preview = await invoke("xem_truoc_download_gdrive", {
+            remote: currentRemote,
+            duongDanDrive: fullRemotePath,
+            thuMucLuu: targetDir,
+          });
+          await runFix(preview, jobBox);
+        } catch (e) {
+          await showMessage("Chưa tải về được", errorText(e));
+        }
+      }
+
+      function renderEntries(entries) {
+        const upBtn = currentPath
+          ? el("button", {
+              type: "button",
+              onClick: () => {
+                const parts = currentPath.split("/");
+                parts.pop();
+                currentPath = parts.join("/");
+                pathIn.value = currentPath;
+                listCurrent();
+              },
+            }, "← Lên thư mục cha")
+          : null;
+
+        const rows = entries.map((e) => {
+          const nameCell = e.isDir
+            ? el("button", {
+                type: "button",
+                onClick: () => {
+                  currentPath = currentPath ? (currentPath + "/" + e.name) : e.name;
+                  pathIn.value = currentPath;
+                  listCurrent();
+                },
+              }, "📁 " + e.name)
+            : el("span", {}, "📄 " + e.name);
+
+          return el("tr", {},
+            el("td", {}, nameCell),
+            el("td", {}, e.isDir ? "Thư mục" : formatBytesVi(e.size)),
+            el("td", {}, formatDateShort(e.modTime)),
+            el("td", {},
+              el("button", {
+                type: "button",
+                onClick: () => downloadEntry(e),
+              }, "Tải về máy")));
+        });
+
+        const table = entries.length === 0
+          ? el("p", { class: "hint" }, "Thư mục này trống.")
+          : el("table", { class: "table" },
+              el("thead", {}, el("tr", {},
+                el("th", {}, "Tên"),
+                el("th", {}, "Dung lượng"),
+                el("th", {}, "Cập nhật"),
+                el("th", {}, ""))),
+              el("tbody", {}, rows));
+
+        fill(browserBox, el("div", { class: "card" },
+          el("h3", {}, "Nội dung trên " + currentRemote + ":" + (currentPath || "/")),
+          upBtn ? el("div", { class: "row" }, upBtn) : null,
+          table));
+      }
+
+      fill(statusBox,
+        el("div", { class: "card" },
+          el("h3", {}, "Google Drive (" + (st.version || "rclone") + ")"),
+          el("div", { class: "row" },
+            el("label", {}, "Remote: ", remoteSelect),
+            pathIn,
+            el("button", { type: "button", class: "primary", onClick: listCurrent }, "Tải danh sách"))),
+        el("div", { class: "card" },
+          el("h3", {}, "Upload file / thư mục lớn lên Google Drive"),
+          el("p", { class: "hint" }, "Dùng rclone copy (--drive-chunk-size 64M), có tiến độ và nút Dừng."),
+          el("div", { class: "row" },
+            el("button", { type: "button", onClick: () => pickLocal(false) }, "Chọn file..."),
+            el("button", { type: "button", onClick: () => pickLocal(true) }, "Chọn thư mục..."),
+            el("button", { type: "button", class: "primary", onClick: uploadSelected }, "Upload lên thư mục hiện tại")),
+          el("p", {}, localLabel)));
+    }
+
+    loadStatus();
+  });
 }
 
 // ---------- Khởi động ----------

@@ -119,6 +119,21 @@
     "allow-so-tay-nhap",
     "allow-kiem-tra-cap-nhat",
     "allow-xem-truoc-cap-nhat",
-    "allow-mo-lai-sau-cap-nhat"
+    "allow-mo-lai-sau-cap-nhat",
+    "allow-trang-thai-khoa",
+    "allow-thiet-lap-khoa",
+    "allow-mo-khoa",
+    "allow-khoa-ngay",
+    "allow-doi-mat-khau-khoa",
+    "allow-luu-token-github",
+    "allow-xoa-token-github",
+    "allow-quet-github",
+    "allow-goi-y-don-github",
+    "allow-xem-truoc-xoa-github",
+    "allow-trang-thai-gdrive",
+    "allow-xem-truoc-cai-rclone",
+    "allow-liet-ke-gdrive",
+    "allow-xem-truoc-upload-gdrive",
+    "allow-xem-truoc-download-gdrive"
   ]
 }

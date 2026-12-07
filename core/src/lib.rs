@@ -4,6 +4,8 @@ pub mod cleanup;
 pub mod defender;
 pub mod doctor;
 pub mod framework;
+pub mod gdrive;
+pub mod github;
 pub mod hardware;
 pub mod installer;
 pub mod netspeed;
@@ -17,6 +19,7 @@ pub mod startup;
 pub mod system;
 pub mod uninstall;
 pub mod update;
+pub mod vault;
 pub mod video;
 pub mod word;
 

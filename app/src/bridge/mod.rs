@@ -6,6 +6,8 @@ pub mod defender;
 pub mod doctor;
 pub mod findings;
 pub mod fixes;
+pub mod gdrive;
+pub mod github;
 pub mod hardware;
 pub mod installer;
 pub mod jobs;
@@ -22,6 +24,7 @@ pub mod settings;
 pub mod startup;
 pub mod uninstall;
 pub mod update;
+pub mod vault;
 pub mod video;
 pub mod viewer;
 pub mod word;
@@ -55,6 +58,8 @@ pub struct AppState {
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
     /// File đang mở ở thẻ Xem file.
     pub viewer: Arc<viewer::ViewerState>,
+    /// Khu vực Cá nhân & Đám mây (khóa mật khẩu + phiên GitHub/Drive).
+    pub vault: Arc<vault::VaultState>,
 }
 
 impl AppState {
@@ -71,6 +76,7 @@ impl AppState {
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
             viewer: Arc::new(viewer::ViewerState::new()),
+            vault: Arc::new(vault::VaultState::default_state()),
         }
     }
 }
