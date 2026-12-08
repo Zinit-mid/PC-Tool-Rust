@@ -860,13 +860,15 @@ fn doc_chu(
     services: State<'_, Services>,
     duong_dan: String,
     kieu: usize,
+    model_ai: Option<String>,
 ) -> Result<u64, String> {
-    ocr::start_read(
+    ocr::start_read_with_vision(
         &state,
         sink(&app),
         Arc::clone(&services.ocr),
         &duong_dan,
         kieu,
+        model_ai,
     )
 }
 

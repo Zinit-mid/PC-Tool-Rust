@@ -103,6 +103,69 @@ pub fn write_gray_bmp(
     f.write_all(&out)
 }
 
+/// Xoay ảnh BMP xám 8 bit (do [`write_gray_bmp`] tạo) theo chiều kim đồng hồ 90°, 180° hoặc 270°.
+pub fn rotate_gray_bmp(src: &Path, dst: &Path, degrees: u16) -> std::io::Result<()> {
+    let bytes = std::fs::read(src)?;
+    if bytes.len() < 54 || &bytes[..2] != b"BM" {
+        return Err(std::io::Error::other("Không phải file BMP hợp lệ."));
+    }
+    let offset = u32::from_le_bytes(bytes[10..14].try_into().unwrap()) as usize;
+    let w = i32::from_le_bytes(bytes[18..22].try_into().unwrap());
+    let h_signed = i32::from_le_bytes(bytes[22..26].try_into().unwrap());
+    let bpp = u16::from_le_bytes(bytes[28..30].try_into().unwrap());
+    if bpp != 8 || w <= 0 || h_signed == 0 {
+        return Err(std::io::Error::other("Chỉ hỗ trợ xoay BMP xám 8 bit."));
+    }
+    let width = w as usize;
+    let height = h_signed.unsigned_abs() as usize;
+    let bottom_up = h_signed > 0;
+    let row = width.div_ceil(4) * 4;
+    if bytes.len() < offset + row * height {
+        return Err(std::io::Error::other("Dữ liệu ảnh BMP bị thiếu."));
+    }
+
+    // Đọc pixel theo tọa độ top-down (0,0 là góc trên trái).
+    let mut grid = vec![0u8; width * height];
+    for y in 0..height {
+        let src_row = if bottom_up { height - 1 - y } else { y };
+        let start = offset + src_row * row;
+        grid[y * width..(y + 1) * width].copy_from_slice(&bytes[start..start + width]);
+    }
+
+    let (new_w, new_h, rotated) = match degrees {
+        180 => {
+            let mut out = vec![0u8; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    out[(height - 1 - y) * width + (width - 1 - x)] = grid[y * width + x];
+                }
+            }
+            (width, height, out)
+        }
+        90 => {
+            let mut out = vec![0u8; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    out[x * height + (height - 1 - y)] = grid[y * width + x];
+                }
+            }
+            (height, width, out)
+        }
+        270 => {
+            let mut out = vec![0u8; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    out[(width - 1 - x) * height + y] = grid[y * width + x];
+                }
+            }
+            (height, width, out)
+        }
+        _ => return Err(std::io::Error::other("Chỉ hỗ trợ xoay 90, 180 hoặc 270 độ.")),
+    };
+
+    write_gray_bmp(dst, new_w, new_h, new_w, PixelFormat::Gray, &rotated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +193,26 @@ mod tests {
         // Không ghi đè file đã có.
         assert!(write_gray_bmp_from_bgra(&p, 3, 2, stride, &buf).is_err());
         assert!(write_gray_bmp_from_bgra(&dir.join("b.bmp"), 3, 2, 4, &buf).is_err());
+    }
+
+    #[test]
+    fn rotate_gray_bmp_180_and_90_works() {
+        let dir = TestDir::new("ocr-bmp-rot");
+        let src = dir.join("src.bmp");
+        // 2x2: [10, 20 / 30, 40]
+        let data = [10u8, 20, 30, 40];
+        write_gray_bmp(&src, 2, 2, 2, PixelFormat::Gray, &data).unwrap();
+
+        let r180 = dir.join("r180.bmp");
+        rotate_gray_bmp(&src, &r180, 180).unwrap();
+        let r180_back = dir.join("r180_back.bmp");
+        rotate_gray_bmp(&r180, &r180_back, 180).unwrap();
+        assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&r180_back).unwrap());
+
+        let r90 = dir.join("r90.bmp");
+        rotate_gray_bmp(&src, &r90, 90).unwrap();
+        let r90_270 = dir.join("r90_270.bmp");
+        rotate_gray_bmp(&r90, &r90_270, 270).unwrap();
+        assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&r90_270).unwrap());
     }
 }

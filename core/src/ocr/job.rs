@@ -29,6 +29,10 @@ pub struct ReadOptions {
     pub dpi: u32,
     /// Thư mục chứa thư mục tạm (mặc định: thư mục tạm của Windows).
     pub temp_root: Option<PathBuf>,
+    /// Tự thử xoay 180°/90°/270° khi độ tin cậy OCR thấp (xử lý trang scan bị ngược).
+    pub auto_rotate: bool,
+    /// Nếu có (ví dụ `Some("qwen2.5vl:7b")`), dùng AI cục bộ Ollama Vision thay cho Tesseract.
+    pub vision_model: Option<String>,
 }
 
 impl Default for ReadOptions {
@@ -38,6 +42,8 @@ impl Default for ReadOptions {
             layout: OcrLayout::Auto,
             dpi: 300,
             temp_root: None,
+            auto_rotate: true,
+            vision_model: None,
         }
     }
 }
@@ -260,6 +266,35 @@ fn read_page(
         rep.text = layout_text(&items);
     }
 
+    // Nhánh 1: Dùng AI cục bộ Ollama Vision nếu người dùng chọn.
+    if let Some(model) = opts.vision_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        cancel.check()?;
+        let img = temp.0.join(format!("trang-{number:03}.bmp"));
+        let vision_dpi = opts.dpi.min(200);
+        if let Err(e) = src.render(index, vision_dpi, &img) {
+            rep.error = Some(e);
+            return Ok(rep);
+        }
+        let res = super::vision::recognize_image(&img, model, cancel);
+        let _ = std::fs::remove_file(&img);
+        match res {
+            Ok(text) => {
+                rep.ocr_words = text.split_whitespace().count();
+                rep.ocr_confidence = Some(95.0);
+                rep.text = text;
+                rep.reason = format!("AI Vision ({model})");
+                if rep.ocr_words == 0 {
+                    rep.reason.push_str(". Không thấy chữ nào trên trang");
+                }
+            }
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(e) => {
+                rep.error = Some(e.to_string());
+            }
+        }
+        return Ok(rep);
+    }
+
     let Some(engine) = ocr else {
         rep.error = Some(if plus {
             "Chưa OCR được vùng ảnh vì chưa cài Tesseract hoặc thiếu dữ liệu ngôn ngữ".into()
@@ -278,16 +313,68 @@ fn read_page(
             return Ok(rep);
         }
     };
-    let words = engine.recognize(&img, &opts.spec, opts.layout, Some(rendered.dpi), cancel);
-    let _ = std::fs::remove_file(&img);
-    let words = match words {
+    let mut words = match engine.recognize(&img, &opts.spec, opts.layout, Some(rendered.dpi), cancel)
+    {
         Ok(w) => w,
-        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(Error::Cancelled) => {
+            let _ = std::fs::remove_file(&img);
+            return Err(Error::Cancelled);
+        }
         Err(e) => {
+            let _ = std::fs::remove_file(&img);
             rep.error = Some(format!("Tesseract báo lỗi: {e}"));
             return Ok(rep);
         }
     };
+
+    // Tự động thử xoay 180° / 90° / 270° nếu độ tin cậy thấp (trang scan bị ngược/nghiêng).
+    if !plus && opts.auto_rotate {
+        let base_conf = mean_confidence(&words).unwrap_or(0.0);
+        if words.len() < 3 || base_conf < 65.0 {
+            let mut best_deg = 0u16;
+            let mut best_conf = base_conf;
+            let mut best_words = words;
+            for deg in [180u16, 90, 270] {
+                cancel.check()?;
+                let rot_img = temp.0.join(format!("trang-{number:03}-rot{deg}.bmp"));
+                if super::bmp::rotate_gray_bmp(&img, &rot_img, deg).is_ok() {
+                    let try_res = engine.recognize(
+                        &rot_img,
+                        &opts.spec,
+                        opts.layout,
+                        Some(rendered.dpi),
+                        cancel,
+                    );
+                    let _ = std::fs::remove_file(&rot_img);
+                    match try_res {
+                        Ok(rw) => {
+                            let rconf = mean_confidence(&rw).unwrap_or(0.0);
+                            let better = (best_words.len() < 3 && rw.len() >= 3)
+                                || (rw.len() >= 3 && rconf >= best_conf + 10.0);
+                            if better {
+                                best_deg = deg;
+                                best_conf = rconf;
+                                best_words = rw;
+                                if best_conf >= 75.0 {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(Error::Cancelled) => {
+                            let _ = std::fs::remove_file(&img);
+                            return Err(Error::Cancelled);
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            words = best_words;
+            if best_deg != 0 {
+                rep.reason.push_str(&format!(" (tự xoay {best_deg}°)"));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&img);
 
     if plus {
         let layer: Vec<Rect> = data
@@ -766,6 +853,7 @@ mod tests {
             layout: OcrLayout::Block,
             dpi: 400,
             temp_root: None,
+            ..ReadOptions::default()
         };
         reocr_pages(
             &pdf,

@@ -274,14 +274,34 @@ pub fn start_read(
     path: &str,
     mode: usize,
 ) -> Result<u64, String> {
+    start_read_with_vision(state, sink, svc, path, mode, None)
+}
+
+/// Giống [`start_read`] nhưng cho phép chọn thêm model AI cục bộ (Ollama Vision).
+pub fn start_read_with_vision(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    svc: Arc<dyn OcrServices>,
+    path: &str,
+    mode: usize,
+    vision_model: Option<String>,
+) -> Result<u64, String> {
     let p = input_path(path)?;
-    let opts = options(mode, 0)?;
+    let mut opts = options(mode, 0)?;
+    opts.vision_model = vision_model
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let scans = Arc::clone(&state.scans);
     let token = scans.reserve();
+    let label = if opts.vision_model.is_some() {
+        "Đọc chữ bằng AI (Ollama Vision)"
+    } else {
+        "Đọc chữ (OCR)"
+    };
     state.jobs.start_timed(
         sink,
         JobKind::ReadOnly,
-        "Đọc chữ (OCR)",
+        label,
         move |progress, cancel| {
             let result = svc.read(&p, &opts, cancel, progress).map(|r| {
                 let v = view(token, &p, &r);

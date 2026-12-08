@@ -3000,12 +3000,26 @@ function renderPdf(container) {
           copyMsg));
     }
 
+    const useAi = el("input", { type: "checkbox", id: "ocr-use-ai" });
+    const aiModel = el("input", {
+      type: "text",
+      id: "ocr-ai-model",
+      value: "qwen2.5vl:7b",
+      placeholder: "Ví dụ: qwen2.5vl:7b hoặc gemma3:12b",
+    });
+
     readBtn.addEventListener("click", async () => {
       busy(true);
       readBusy = () => {};
       fill(resultBox);
       fill(local);
-      const done = await runRead("doc_chu", { duongDan: path, kieu: Number(mode.value) }, local, "Đọc chữ");
+      const modelAi = useAi.checked ? (aiModel.value.trim() || "qwen2.5vl:7b") : null;
+      const done = await runRead(
+        "doc_chu",
+        { duongDan: path, kieu: Number(mode.value), modelAi },
+        local,
+        modelAi ? ("Đọc chữ bằng AI (" + modelAi + ")") : "Đọc chữ"
+      );
       if (done && done.data) {
         fill(local);
         drawResult(done.data);
@@ -3017,9 +3031,13 @@ function renderPdf(container) {
     c.append(el("div", { class: "card" },
       el("h3", {}, "Đọc chữ từ ảnh hoặc PDF"),
       el("p", {}, "Chọn ảnh (png, jpg, bmp, tif) hoặc file PDF (tối đa 100 trang). Trang PDF có sẵn chữ thì lấy chữ có sẵn, " +
-        "trang scan thì đọc bằng OCR. Việc này chỉ đọc, không sửa file gốc."),
+        "trang scan thì đọc bằng OCR (tự xoay trang ngược 180°/90°/270°). Việc này chỉ đọc, không sửa file gốc."),
       el("div", { class: "row" }, pick, pathText),
-      el("div", { class: "row" }, el("label", { for: "ocr-mode" }, "Kiểu đọc:"), mode, readBtn)),
+      el("div", { class: "row" }, el("label", { for: "ocr-mode" }, "Kiểu đọc:"), mode, readBtn),
+      el("div", { class: "row" },
+        el("label", { class: "check-row" }, useAi, " Đọc bằng AI cục bộ (Ollama Vision — chuẩn dấu tiếng Việt hơn)"),
+        aiModel),
+      el("p", { class: "hint" }, "Nếu bật AI cục bộ: cần mở Ollama trên máy và đã tải model Vision (ví dụ chạy: ollama pull qwen2.5vl:7b).")),
     local, resultBox);
   }
 

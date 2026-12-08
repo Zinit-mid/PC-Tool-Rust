@@ -19,6 +19,7 @@ pub mod layout;
 pub mod model;
 pub mod pdfium;
 pub mod tesseract;
+pub mod vision;
 
 pub use classify::PageMethod;
 pub use download::{PdfiumFix, TesseractDataFix};
