@@ -774,18 +774,28 @@ impl DriveTransferFix {
     pub fn build_args(&self) -> Vec<String> {
         let local = self.local_path.to_string_lossy().into_owned();
         match self.direction {
-            TransferDirection::Upload => vec![
-                "copy".into(),
-                local,
-                self.remote_spec.clone(),
-                "--stats".into(),
-                "2s".into(),
-                "--stats-one-line".into(),
-                "--transfers".into(),
-                "4".into(),
-                "--drive-chunk-size".into(),
-                "64M".into(),
-            ],
+            TransferDirection::Upload => {
+                let mut args = vec![
+                    "copy".into(),
+                    local,
+                    self.remote_spec.clone(),
+                    "--stats".into(),
+                    "2s".into(),
+                    "--stats-one-line".into(),
+                    "--transfers".into(),
+                    "8".into(),
+                    "--checkers".into(),
+                    "8".into(),
+                    "--drive-chunk-size".into(),
+                    "64M".into(),
+                    "--drive-upload-cutoff".into(),
+                    "16M".into(),
+                ];
+                if self.local_path.is_file() {
+                    args.push("--no-traverse".into());
+                }
+                args
+            }
             TransferDirection::Download => vec![
                 "copy".into(),
                 self.remote_spec.clone(),
@@ -794,6 +804,10 @@ impl DriveTransferFix {
                 "2s".into(),
                 "--stats-one-line".into(),
                 "--transfers".into(),
+                "8".into(),
+                "--checkers".into(),
+                "8".into(),
+                "--multi-thread-streams".into(),
                 "4".into(),
             ],
         }
