@@ -132,4 +132,5 @@ pub const COMMANDS: &[&str] = &[
     "liet_ke_gdrive",
     "xem_truoc_upload_gdrive",
     "xem_truoc_download_gdrive",
+    "xem_truoc_tao_thu_muc_gdrive",
 ];

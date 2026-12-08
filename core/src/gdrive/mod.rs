@@ -236,6 +236,11 @@ pub fn list_remote_files(
     }
     if out.exit_code != 0 {
         let err = out.error.trim();
+        if err.contains("directory not found") {
+            return Err(Error::Other(format!(
+                "Không tìm thấy thư mục '{spec}' trên Google Drive. Hãy bấm 'Về thư mục gốc' hoặc tạo thư mục mới."
+            )));
+        }
         return Err(Error::Other(if err.is_empty() {
             format!("rclone thoát với mã lỗi {}.", out.exit_code)
         } else {
@@ -319,6 +324,90 @@ impl Fix for InstallRcloneFix {
 
     fn verify(&self, cancel: &CancelToken) -> Result<bool, Error> {
         Ok(check_status(self.runner.as_ref(), cancel).installed)
+    }
+}
+
+// ---------------------------------------------------------------- Fix: Tạo thư mục trên Google Drive
+
+pub struct CreateDirFix {
+    remote_spec: String,
+    exe: String,
+    runner: Arc<dyn ProcessRunner>,
+    title_text: String,
+}
+
+impl CreateDirFix {
+    pub fn new(
+        remote: &str,
+        remote_path: &str,
+        runner: Arc<dyn ProcessRunner>,
+    ) -> Result<Self, Error> {
+        let clean = validate_remote_path(remote_path)?;
+        if clean.is_empty() {
+            return Err(Error::Other(
+                "Vui lòng nhập tên thư mục cần tạo trên Google Drive.".to_string(),
+            ));
+        }
+        let spec = remote_spec(remote, &clean)?;
+        let title_text = format!("Tạo thư mục trên Google Drive ({spec})");
+        Ok(Self {
+            remote_spec: spec,
+            exe: find_rclone_executable(),
+            runner,
+            title_text,
+        })
+    }
+}
+
+impl Fix for CreateDirFix {
+    fn title(&self) -> &str {
+        &self.title_text
+    }
+
+    fn actions(&self) -> Vec<String> {
+        vec![format!(
+            "Tạo thư mục mới trên Google Drive: {}",
+            self.remote_spec
+        )]
+    }
+
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+
+    fn is_undoable(&self) -> bool {
+        true
+    }
+
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        progress(&format!("Đang tạo thư mục {}...", self.remote_spec));
+        let out = self
+            .runner
+            .run(&self.exe, &["mkdir", &self.remote_spec], QUICK_TIMEOUT, cancel)?;
+        if out.timed_out {
+            return Ok(FixResult::failed("Quá thời gian chờ khi tạo thư mục."));
+        }
+        if out.exit_code == 0 {
+            Ok(FixResult::succeeded(format!(
+                "Đã tạo thư mục {} trên Google Drive.",
+                self.remote_spec
+            )))
+        } else {
+            let err = out.error.trim();
+            Ok(FixResult::failed(if err.is_empty() {
+                format!("Không tạo được thư mục (rclone mã thoát {}).", out.exit_code)
+            } else {
+                format!("Không tạo được thư mục: {err}")
+            }))
+        }
+    }
+
+    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
+        Ok(true)
     }
 }
 

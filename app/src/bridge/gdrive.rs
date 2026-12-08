@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use pctool_core::framework::{CancelToken, FixResult};
 use pctool_core::gdrive::{
-    DriveTransferFix, InstallRcloneFix, RcloneStatus, RcloneTransferRunner, check_status,
-    list_remote_files,
+    CreateDirFix, DriveTransferFix, InstallRcloneFix, RcloneStatus, RcloneTransferRunner,
+    check_status, list_remote_files,
 };
 use pctool_core::system::ProcessRunner;
 
@@ -87,5 +87,16 @@ pub fn preview_download(
         runner,
     )
     .map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+pub fn preview_mkdir(
+    state: &AppState,
+    runner: Arc<dyn ProcessRunner>,
+    remote: &str,
+    remote_path: &str,
+) -> Result<FixPreview, String> {
+    state.vault.require_unlocked()?;
+    let fix = CreateDirFix::new(remote, remote_path, runner).map_err(|e| e.to_string())?;
     Ok(fixes::preview(state, Box::new(fix)))
 }

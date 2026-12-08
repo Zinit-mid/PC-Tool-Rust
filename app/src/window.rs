@@ -1469,6 +1469,20 @@ fn xem_truoc_download_gdrive(
     )
 }
 
+#[tauri::command]
+fn xem_truoc_tao_thu_muc_gdrive(
+    state: State<'_, AppState>,
+    remote: String,
+    duong_dan_drive: String,
+) -> Result<FixPreview, String> {
+    crate::bridge::gdrive::preview_mkdir(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        &remote,
+        &duong_dan_drive,
+    )
+}
+
 /// Không mở được cửa sổ (thường do thiếu WebView2): hiện hộp báo của Windows.
 /// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
 fn show_startup_error() {
@@ -1685,6 +1699,7 @@ pub fn run() {
             liet_ke_gdrive,
             xem_truoc_upload_gdrive,
             xem_truoc_download_gdrive,
+            xem_truoc_tao_thu_muc_gdrive,
         ])
         .run(tauri::generate_context!());
 

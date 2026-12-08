@@ -4114,20 +4114,52 @@ function renderGDrive(container) {
 
       const localLabel = el("span", { class: "hint" }, selectedLocalPath || "Chưa chọn file/thư mục trên máy");
 
+      let listedPath = "";
+
       async function listCurrent() {
-        currentPath = pathIn.value.trim().replace(/^\/+|\/+$/g, "");
+        const target = pathIn.value.trim().replace(/^\/+|\/+$/g, "");
+        currentPath = target;
         fill(jobBox);
         try {
           const jobId = await invoke("liet_ke_gdrive", {
             remote: currentRemote,
-            duongDan: currentPath,
+            duongDan: target,
           });
-          const ev = await watchJob(jobId, jobBox, "Đọc danh sách " + currentRemote + ":" + currentPath);
+          const ev = await watchJob(jobId, jobBox, "Đọc danh sách " + currentRemote + ":" + target);
           if (ev && Array.isArray(ev.data)) {
+            listedPath = target;
             renderEntries(ev.data);
           }
         } catch (e) {
           await showMessage("Không đọc được danh sách", errorText(e));
+        }
+      }
+
+      const newFolderIn = el("input", {
+        type: "text",
+        placeholder: "Tên thư mục mới (ví dụ: Backup-2026)",
+      });
+
+      async function createFolder() {
+        const name = newFolderIn.value.trim().replace(/^\/+|\/+$/g, "");
+        if (!name) {
+          await showMessage("Chưa nhập tên thư mục", "Hãy nhập tên thư mục mới muốn tạo trên Google Drive.");
+          return;
+        }
+        const base = pathIn.value.trim().replace(/^\/+|\/+$/g, "");
+        const fullPath = base ? (base + "/" + name) : name;
+        try {
+          const preview = await invoke("xem_truoc_tao_thu_muc_gdrive", {
+            remote: currentRemote,
+            duongDanDrive: fullPath,
+          });
+          const done = await runFix(preview, jobBox);
+          if (done && done.success) {
+            newFolderIn.value = "";
+            await listCurrent();
+          }
+        } catch (e) {
+          await showMessage("Chưa tạo được thư mục", errorText(e));
         }
       }
 
@@ -4166,7 +4198,7 @@ function renderGDrive(container) {
         try {
           const targetDir = await invoke("chon_thu_muc");
           if (!targetDir) return;
-          const fullRemotePath = currentPath ? (currentPath + "/" + entry.name) : entry.name;
+          const fullRemotePath = listedPath ? (listedPath + "/" + entry.name) : entry.name;
           const preview = await invoke("xem_truoc_download_gdrive", {
             remote: currentRemote,
             duongDanDrive: fullRemotePath,
@@ -4180,11 +4212,11 @@ function renderGDrive(container) {
       }
 
       function renderEntries(entries) {
-        const upBtn = currentPath
+        const upBtn = listedPath
           ? el("button", {
               type: "button",
               onClick: () => {
-                const parts = currentPath.split("/");
+                const parts = listedPath.split("/");
                 parts.pop();
                 currentPath = parts.join("/");
                 pathIn.value = currentPath;
@@ -4198,7 +4230,7 @@ function renderGDrive(container) {
             ? el("button", {
                 type: "button",
                 onClick: () => {
-                  currentPath = currentPath ? (currentPath + "/" + e.name) : e.name;
+                  currentPath = listedPath ? (listedPath + "/" + e.name) : e.name;
                   pathIn.value = currentPath;
                   listCurrent();
                 },
@@ -4227,7 +4259,7 @@ function renderGDrive(container) {
               el("tbody", {}, rows));
 
         fill(browserBox, el("div", { class: "card" },
-          el("h3", {}, "Nội dung trên " + currentRemote + ":" + (currentPath || "/")),
+          el("h3", {}, "Nội dung trên " + currentRemote + ":" + (listedPath || "/")),
           upBtn ? el("div", { class: "row" }, upBtn) : null,
           table));
       }
@@ -4238,7 +4270,18 @@ function renderGDrive(container) {
           el("div", { class: "row" },
             el("label", {}, "Remote: ", remoteSelect),
             pathIn,
-            el("button", { type: "button", class: "primary", onClick: listCurrent }, "Tải danh sách"))),
+            el("button", { type: "button", class: "primary", onClick: listCurrent }, "Tải danh sách"),
+            el("button", {
+              type: "button",
+              onClick: () => {
+                currentPath = "";
+                pathIn.value = "";
+                listCurrent();
+              },
+            }, "Về thư mục gốc")),
+          el("div", { class: "row" },
+            newFolderIn,
+            el("button", { type: "button", onClick: createFolder }, "+ Tạo thư mục mới"))),
         el("div", { class: "card" },
           el("h3", {}, "Upload file / thư mục lớn lên Google Drive"),
           el("p", { class: "hint" }, "Dùng rclone copy (--drive-chunk-size 64M), có tiến độ và nút Dừng."),
