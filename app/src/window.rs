@@ -1483,6 +1483,34 @@ fn xem_truoc_tao_thu_muc_gdrive(
     )
 }
 
+#[tauri::command]
+fn xem_truoc_xoa_gdrive(
+    state: State<'_, AppState>,
+    remote: String,
+    duong_dan_drive: String,
+    la_thu_muc: bool,
+) -> Result<FixPreview, String> {
+    crate::bridge::gdrive::preview_delete(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        &remote,
+        &duong_dan_drive,
+        la_thu_muc,
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_don_rac_gdrive(
+    state: State<'_, AppState>,
+    remote: String,
+) -> Result<FixPreview, String> {
+    crate::bridge::gdrive::preview_cleanup_trash(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        &remote,
+    )
+}
+
 /// Không mở được cửa sổ (thường do thiếu WebView2): hiện hộp báo của Windows.
 /// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
 fn show_startup_error() {
@@ -1700,6 +1728,8 @@ pub fn run() {
             xem_truoc_upload_gdrive,
             xem_truoc_download_gdrive,
             xem_truoc_tao_thu_muc_gdrive,
+            xem_truoc_xoa_gdrive,
+            xem_truoc_don_rac_gdrive,
         ])
         .run(tauri::generate_context!());
 

@@ -4211,6 +4211,32 @@ function renderGDrive(container) {
         }
       }
 
+      async function deleteEntry(entry) {
+        try {
+          const fullRemotePath = listedPath ? (listedPath + "/" + entry.name) : entry.name;
+          const preview = await invoke("xem_truoc_xoa_gdrive", {
+            remote: currentRemote,
+            duongDanDrive: fullRemotePath,
+            laThuMuc: !!entry.isDir,
+          });
+          const done = await runFix(preview, jobBox);
+          if (done && done.success) await listCurrent();
+        } catch (e) {
+          await showMessage("Chưa xóa được", errorText(e));
+        }
+      }
+
+      async function cleanupTrash() {
+        try {
+          const preview = await invoke("xem_truoc_don_rac_gdrive", {
+            remote: currentRemote,
+          });
+          await runFix(preview, jobBox);
+        } catch (e) {
+          await showMessage("Chưa dọn được Thùng rác", errorText(e));
+        }
+      }
+
       function renderEntries(entries) {
         const upBtn = listedPath
           ? el("button", {
@@ -4242,10 +4268,15 @@ function renderGDrive(container) {
             el("td", {}, e.isDir ? "Thư mục" : formatBytesVi(e.size)),
             el("td", {}, formatDateShort(e.modTime)),
             el("td", {},
-              el("button", {
-                type: "button",
-                onClick: () => downloadEntry(e),
-              }, "Tải về máy")));
+              el("div", { class: "row" },
+                el("button", {
+                  type: "button",
+                  onClick: () => downloadEntry(e),
+                }, "Tải về máy"),
+                el("button", {
+                  type: "button",
+                  onClick: () => deleteEntry(e),
+                }, "Xóa"))));
         });
 
         const table = entries.length === 0
@@ -4281,7 +4312,8 @@ function renderGDrive(container) {
             }, "Về thư mục gốc")),
           el("div", { class: "row" },
             newFolderIn,
-            el("button", { type: "button", onClick: createFolder }, "+ Tạo thư mục mới"))),
+            el("button", { type: "button", onClick: createFolder }, "+ Tạo thư mục mới"),
+            el("button", { type: "button", onClick: cleanupTrash }, "Dọn sạch Thùng rác Drive"))),
         el("div", { class: "card" },
           el("h3", {}, "Upload file / thư mục lớn lên Google Drive"),
           el("p", { class: "hint" }, "Dùng rclone copy (--drive-chunk-size 64M), có tiến độ và nút Dừng."),

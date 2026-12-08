@@ -133,4 +133,6 @@ pub const COMMANDS: &[&str] = &[
     "xem_truoc_upload_gdrive",
     "xem_truoc_download_gdrive",
     "xem_truoc_tao_thu_muc_gdrive",
+    "xem_truoc_xoa_gdrive",
+    "xem_truoc_don_rac_gdrive",
 ];

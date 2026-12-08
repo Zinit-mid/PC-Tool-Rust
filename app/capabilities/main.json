@@ -135,6 +135,8 @@
     "allow-liet-ke-gdrive",
     "allow-xem-truoc-upload-gdrive",
     "allow-xem-truoc-download-gdrive",
-    "allow-xem-truoc-tao-thu-muc-gdrive"
+    "allow-xem-truoc-tao-thu-muc-gdrive",
+    "allow-xem-truoc-xoa-gdrive",
+    "allow-xem-truoc-don-rac-gdrive"
   ]
 }

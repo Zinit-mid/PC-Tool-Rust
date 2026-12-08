@@ -411,6 +411,182 @@ impl Fix for CreateDirFix {
     }
 }
 
+// ---------------------------------------------------------------- Fix: Xóa file/thư mục & Dọn Thùng rác Google Drive
+
+pub struct DeleteEntryFix {
+    remote_spec: String,
+    is_dir: bool,
+    exe: String,
+    runner: Arc<dyn ProcessRunner>,
+    title_text: String,
+}
+
+impl DeleteEntryFix {
+    pub fn new(
+        remote: &str,
+        remote_path: &str,
+        is_dir: bool,
+        runner: Arc<dyn ProcessRunner>,
+    ) -> Result<Self, Error> {
+        let clean = validate_remote_path(remote_path)?;
+        if clean.is_empty() {
+            return Err(Error::Other(
+                "Không được phép xóa thư mục gốc Google Drive.".to_string(),
+            ));
+        }
+        let spec = remote_spec(remote, &clean)?;
+        let kind = if is_dir { "thư mục" } else { "file" };
+        let title_text = format!("Xóa {kind} trên Google Drive ({spec})");
+        Ok(Self {
+            remote_spec: spec,
+            is_dir,
+            exe: find_rclone_executable(),
+            runner,
+            title_text,
+        })
+    }
+}
+
+impl Fix for DeleteEntryFix {
+    fn title(&self) -> &str {
+        &self.title_text
+    }
+
+    fn actions(&self) -> Vec<String> {
+        let kind = if self.is_dir {
+            "thư mục (và toàn bộ nội dung bên trong)"
+        } else {
+            "file"
+        };
+        vec![
+            format!("Chuyển {kind} vào Thùng rác Google Drive: {}", self.remote_spec),
+            "Mặc định Google Drive giữ trong Thùng rác 30 ngày (trừ khi bạn bấm Dọn sạch Thùng rác)."
+                .to_string(),
+        ]
+    }
+
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+
+    fn is_undoable(&self) -> bool {
+        true
+    }
+
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        let subcmd = if self.is_dir { "purge" } else { "deletefile" };
+        progress(&format!("Đang xóa {}...", self.remote_spec));
+        let out = self.runner.run(
+            &self.exe,
+            &[subcmd, &self.remote_spec],
+            Duration::from_secs(120),
+            cancel,
+        )?;
+        if out.timed_out {
+            return Ok(FixResult::failed("Quá thời gian chờ khi xóa trên Google Drive."));
+        }
+        if out.exit_code == 0 {
+            Ok(FixResult::succeeded(format!(
+                "Đã chuyển {} vào Thùng rác Google Drive.",
+                self.remote_spec
+            )))
+        } else {
+            let err = out.error.trim();
+            Ok(FixResult::failed(if err.is_empty() {
+                format!("Không xóa được (rclone mã thoát {}).", out.exit_code)
+            } else {
+                format!("Không xóa được: {err}")
+            }))
+        }
+    }
+
+    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
+        Ok(true)
+    }
+}
+
+pub struct CleanupTrashFix {
+    remote_root: String,
+    exe: String,
+    runner: Arc<dyn ProcessRunner>,
+    title_text: String,
+}
+
+impl CleanupTrashFix {
+    pub fn new(remote: &str, runner: Arc<dyn ProcessRunner>) -> Result<Self, Error> {
+        let spec = remote_spec(remote, "")?;
+        let title_text = format!("Dọn sạch Thùng rác Google Drive ({spec})");
+        Ok(Self {
+            remote_root: spec,
+            exe: find_rclone_executable(),
+            runner,
+            title_text,
+        })
+    }
+}
+
+impl Fix for CleanupTrashFix {
+    fn title(&self) -> &str {
+        &self.title_text
+    }
+
+    fn actions(&self) -> Vec<String> {
+        vec![
+            format!(
+                "Xóa VĨNH VIỄN toàn bộ file/thư mục đang nằm trong Thùng rác của {} để giải phóng dung lượng ngay.",
+                self.remote_root
+            ),
+            "Lưu ý: Không thể khôi phục sau khi đã dọn sạch Thùng rác.".to_string(),
+        ]
+    }
+
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+
+    fn is_undoable(&self) -> bool {
+        false
+    }
+
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        progress(&format!("Đang dọn sạch Thùng rác của {}...", self.remote_root));
+        let out = self.runner.run(
+            &self.exe,
+            &["cleanup", &self.remote_root],
+            Duration::from_secs(120),
+            cancel,
+        )?;
+        if out.timed_out {
+            return Ok(FixResult::failed("Quá thời gian chờ khi dọn Thùng rác Google Drive."));
+        }
+        if out.exit_code == 0 {
+            Ok(FixResult::succeeded(format!(
+                "Đã dọn sạch Thùng rác Google Drive ({}).",
+                self.remote_root
+            )))
+        } else {
+            let err = out.error.trim();
+            Ok(FixResult::failed(if err.is_empty() {
+                format!("Không dọn được Thùng rác (rclone mã thoát {}).", out.exit_code)
+            } else {
+                format!("Không dọn được Thùng rác: {err}")
+            }))
+        }
+    }
+
+    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
+        Ok(true)
+    }
+}
+
 // ---------------------------------------------------------------- Fix: Upload / Download file lớn
 
 /// Giao diện chạy lệnh truyền file rclone (cho phép giả lập trong unit test).

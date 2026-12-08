@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use pctool_core::framework::{CancelToken, FixResult};
 use pctool_core::gdrive::{
-    CreateDirFix, DriveTransferFix, InstallRcloneFix, RcloneStatus, RcloneTransferRunner,
-    check_status, list_remote_files,
+    CleanupTrashFix, CreateDirFix, DeleteEntryFix, DriveTransferFix, InstallRcloneFix,
+    RcloneStatus, RcloneTransferRunner, check_status, list_remote_files,
 };
 use pctool_core::system::ProcessRunner;
 
@@ -98,5 +98,27 @@ pub fn preview_mkdir(
 ) -> Result<FixPreview, String> {
     state.vault.require_unlocked()?;
     let fix = CreateDirFix::new(remote, remote_path, runner).map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+pub fn preview_delete(
+    state: &AppState,
+    runner: Arc<dyn ProcessRunner>,
+    remote: &str,
+    remote_path: &str,
+    is_dir: bool,
+) -> Result<FixPreview, String> {
+    state.vault.require_unlocked()?;
+    let fix = DeleteEntryFix::new(remote, remote_path, is_dir, runner).map_err(|e| e.to_string())?;
+    Ok(fixes::preview(state, Box::new(fix)))
+}
+
+pub fn preview_cleanup_trash(
+    state: &AppState,
+    runner: Arc<dyn ProcessRunner>,
+    remote: &str,
+) -> Result<FixPreview, String> {
+    state.vault.require_unlocked()?;
+    let fix = CleanupTrashFix::new(remote, runner).map_err(|e| e.to_string())?;
     Ok(fixes::preview(state, Box::new(fix)))
 }
