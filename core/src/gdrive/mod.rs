@@ -228,7 +228,12 @@ pub fn list_remote_files(
 ) -> Result<Vec<DriveEntry>, Error> {
     let spec = remote_spec(remote, remote_path)?;
     let exe = find_rclone_executable();
-    let out = runner.run(&exe, &["lsjson", &spec], Duration::from_secs(60), cancel)?;
+    let out = runner.run(
+        &exe,
+        &["lsjson", "--bind", "0.0.0.0", &spec],
+        Duration::from_secs(60),
+        cancel,
+    )?;
     if out.timed_out {
         return Err(Error::Other(
             "Quá thời gian chờ khi đọc danh sách Google Drive.".to_string(),
@@ -779,6 +784,8 @@ impl DriveTransferFix {
                     "copy".into(),
                     local,
                     self.remote_spec.clone(),
+                    "--bind".into(),
+                    "0.0.0.0".into(),
                     "--stats".into(),
                     "2s".into(),
                     "--stats-one-line".into(),
@@ -800,6 +807,8 @@ impl DriveTransferFix {
                 "copy".into(),
                 self.remote_spec.clone(),
                 local,
+                "--bind".into(),
+                "0.0.0.0".into(),
                 "--stats".into(),
                 "2s".into(),
                 "--stats-one-line".into(),
