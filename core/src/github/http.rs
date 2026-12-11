@@ -167,12 +167,8 @@ impl GitHubHttp for CurlGitHubHttp {
             }
         };
 
-        let raw_out = stdout_rx
-            .recv_timeout(DRAIN_WAIT)
-            .unwrap_or_default();
-        let raw_err = stderr_rx
-            .recv_timeout(DRAIN_WAIT)
-            .unwrap_or_default();
+        let raw_out = stdout_rx.recv_timeout(DRAIN_WAIT).unwrap_or_default();
+        let raw_err = stderr_rx.recv_timeout(DRAIN_WAIT).unwrap_or_default();
 
         if !exit_status.success() && raw_out.trim().is_empty() {
             let err_msg = raw_err.trim();

@@ -20,6 +20,7 @@ pub mod overview;
 pub mod pdftools;
 pub mod printer;
 pub mod scans;
+pub mod security;
 pub mod settings;
 pub mod startup;
 pub mod uninstall;

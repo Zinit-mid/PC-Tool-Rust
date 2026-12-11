@@ -152,18 +152,15 @@ impl VaultAuth {
         if !self.path.exists() {
             return Ok(None);
         }
-        let text = fs::read_to_string(&self.path).map_err(|e| {
-            Error::Other(format!("Không đọc được file khóa bảo mật: {e}"))
-        })?;
+        let text = fs::read_to_string(&self.path)
+            .map_err(|e| Error::Other(format!("Không đọc được file khóa bảo mật: {e}")))?;
         let record: VaultAuthRecord = serde_json::from_str(&text).map_err(|e| {
             Error::Other(format!(
                 "File khóa bảo mật bị hỏng định dạng JSON ({e}). Nếu quên mật khẩu hoặc file hỏng, hãy xóa file khóa cục bộ để thiết lập lại."
             ))
         })?;
         if record.version != 1 || record.username.trim().is_empty() {
-            return Err(Error::Other(
-                "File khóa bảo mật không hợp lệ.".to_string(),
-            ));
+            return Err(Error::Other("File khóa bảo mật không hợp lệ.".to_string()));
         }
         Ok(Some(record))
     }
@@ -179,7 +176,9 @@ impl VaultAuth {
 fn validate_username(username: &str) -> Result<String, Error> {
     let trimmed = username.trim();
     if trimmed.is_empty() {
-        return Err(Error::Other("Tên đăng nhập không được để trống.".to_string()));
+        return Err(Error::Other(
+            "Tên đăng nhập không được để trống.".to_string(),
+        ));
     }
     if trimmed.chars().count() > MAX_USERNAME_CHARS {
         return Err(Error::Other(format!(
@@ -207,9 +206,7 @@ fn validate_new_password(password: &str, confirm: &str) -> Result<(), Error> {
         )));
     }
     if password != confirm {
-        return Err(Error::Other(
-            "Mật khẩu nhập lại không khớp.".to_string(),
-        ));
+        return Err(Error::Other("Mật khẩu nhập lại không khớp.".to_string()));
     }
     Ok(())
 }
@@ -343,10 +340,15 @@ mod tests {
         let auth = VaultAuth::with_rounds(path.clone(), 2_000);
 
         assert!(!auth.is_configured());
-        let user = auth.setup("  admin  ", "MatKhau@123", "MatKhau@123").unwrap();
+        let user = auth
+            .setup("  admin  ", "MatKhau@123", "MatKhau@123")
+            .unwrap();
         assert_eq!(user, "admin");
         assert!(auth.is_configured());
-        assert_eq!(auth.configured_username().unwrap().as_deref(), Some("admin"));
+        assert_eq!(
+            auth.configured_username().unwrap().as_deref(),
+            Some("admin")
+        );
 
         // Đúng mật khẩu (username không phân biệt hoa thường)
         assert!(auth.verify("ADMIN", "MatKhau@123").unwrap());
@@ -388,7 +390,8 @@ mod tests {
         assert!(auth.change_password("wrong", "newpass", "newpass").is_err());
 
         // Đúng mật khẩu cũ -> đổi thành công
-        auth.change_password("oldpass", "newpass", "newpass").unwrap();
+        auth.change_password("oldpass", "newpass", "newpass")
+            .unwrap();
         assert!(!auth.verify("zen", "oldpass").unwrap());
         assert!(auth.verify("zen", "newpass").unwrap());
 

@@ -298,11 +298,9 @@ pub fn start_read_with_vision(
     } else {
         "Đọc chữ (OCR)"
     };
-    state.jobs.start_timed(
-        sink,
-        JobKind::ReadOnly,
-        label,
-        move |progress, cancel| {
+    state
+        .jobs
+        .start_timed(sink, JobKind::ReadOnly, label, move |progress, cancel| {
             let result = svc.read(&p, &opts, cancel, progress).map(|r| {
                 let v = view(token, &p, &r);
                 scans.put(
@@ -315,8 +313,7 @@ pub fn start_read_with_vision(
                 v
             });
             read_output(result, "Đã đọc xong.")
-        },
-    )
+        })
 }
 
 fn stored(state: &AppState, token: u64) -> Result<(PathBuf, OcrReport), String> {

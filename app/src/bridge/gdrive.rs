@@ -24,7 +24,10 @@ pub fn preview_install_rclone(
     runner: Arc<dyn ProcessRunner>,
 ) -> Result<FixPreview, String> {
     state.vault.require_unlocked()?;
-    Ok(fixes::preview(state, Box::new(InstallRcloneFix::new(runner))))
+    Ok(fixes::preview(
+        state,
+        Box::new(InstallRcloneFix::new(runner)),
+    ))
 }
 
 pub fn start_list(
@@ -38,7 +41,9 @@ pub fn start_list(
     state
         .jobs
         .start(sink, JobKind::ReadOnly, move |progress, cancel| {
-            progress(&format!("Đang đọc danh sách trên {remote}:{remote_path}..."));
+            progress(&format!(
+                "Đang đọc danh sách trên {remote}:{remote_path}..."
+            ));
             match list_remote_files(runner.as_ref(), &remote, &remote_path, cancel) {
                 Ok(entries) => {
                     let count = entries.len();
@@ -109,7 +114,8 @@ pub fn preview_delete(
     is_dir: bool,
 ) -> Result<FixPreview, String> {
     state.vault.require_unlocked()?;
-    let fix = DeleteEntryFix::new(remote, remote_path, is_dir, runner).map_err(|e| e.to_string())?;
+    let fix =
+        DeleteEntryFix::new(remote, remote_path, is_dir, runner).map_err(|e| e.to_string())?;
     Ok(fixes::preview(state, Box::new(fix)))
 }
 

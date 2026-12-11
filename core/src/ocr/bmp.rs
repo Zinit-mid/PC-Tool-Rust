@@ -160,7 +160,11 @@ pub fn rotate_gray_bmp(src: &Path, dst: &Path, degrees: u16) -> std::io::Result<
             }
             (height, width, out)
         }
-        _ => return Err(std::io::Error::other("Chỉ hỗ trợ xoay 90, 180 hoặc 270 độ.")),
+        _ => {
+            return Err(std::io::Error::other(
+                "Chỉ hỗ trợ xoay 90, 180 hoặc 270 độ.",
+            ));
+        }
     };
 
     write_gray_bmp(dst, new_w, new_h, new_w, PixelFormat::Gray, &rotated)
@@ -207,12 +211,18 @@ mod tests {
         rotate_gray_bmp(&src, &r180, 180).unwrap();
         let r180_back = dir.join("r180_back.bmp");
         rotate_gray_bmp(&r180, &r180_back, 180).unwrap();
-        assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&r180_back).unwrap());
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            std::fs::read(&r180_back).unwrap()
+        );
 
         let r90 = dir.join("r90.bmp");
         rotate_gray_bmp(&src, &r90, 90).unwrap();
         let r90_270 = dir.join("r90_270.bmp");
         rotate_gray_bmp(&r90, &r90_270, 270).unwrap();
-        assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&r90_270).unwrap());
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            std::fs::read(&r90_270).unwrap()
+        );
     }
 }

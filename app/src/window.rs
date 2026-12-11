@@ -31,7 +31,7 @@ use crate::bridge::viewer::{self, RealViewer, ViewerServices};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
     AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, lowend,
-    netspeed, overview, printer, startup,
+    netspeed, overview, printer, security, startup,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -154,6 +154,49 @@ fn xem_truoc_doi_khoi_dong(
     bat: bool,
 ) -> Result<FixPreview, String> {
     startup::preview_toggle(&state, services.startup.as_ref(), ma_ds, dong, bat)
+}
+
+/// Quét virus bằng Windows Defender: loai = "quick" hoặc "full".
+#[tauri::command]
+fn quet_virus(app: AppHandle, state: State<'_, AppState>, loai: String) -> Result<u64, String> {
+    security::start_virus_scan(&state, sink(&app), &loai)
+}
+
+/// Đọc trạng thái Defender và các mối đe dọa gần đây (chỉ đọc).
+#[tauri::command]
+fn doc_defender(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
+    security::start_defender_status(&state, sink(&app))
+}
+
+/// Đọc danh sách tiến trình đang chạy (chỉ đọc).
+#[tauri::command]
+fn quet_tien_trinh(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
+    security::start_process_scan(&state, sink(&app))
+}
+
+/// Xem trước việc dừng các tiến trình đã chọn.
+#[tauri::command]
+fn xem_truoc_dung_tien_trinh(
+    state: State<'_, AppState>,
+    muc: Vec<pctool_core::security::processes::ProcRef>,
+) -> Result<FixPreview, String> {
+    security::preview_stop(&state, muc)
+}
+
+/// Đọc trạng thái các mục theo dõi / quảng cáo (chỉ đọc).
+#[tauri::command]
+fn quet_theo_doi(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
+    security::start_telemetry_scan(&state, sink(&app))
+}
+
+/// Xem trước tắt / bật lại các mục theo dõi / quảng cáo theo mã.
+#[tauri::command]
+fn xem_truoc_doi_theo_doi(
+    state: State<'_, AppState>,
+    ma: Vec<String>,
+    bat: bool,
+) -> Result<FixPreview, String> {
+    security::preview_telemetry(&state, ma, bat)
 }
 
 #[tauri::command]
@@ -1602,6 +1645,12 @@ pub fn run() {
             may_yeu,
             doi_may_yeu,
             quet_khoi_dong,
+            quet_virus,
+            doc_defender,
+            quet_tien_trinh,
+            xem_truoc_dung_tien_trinh,
+            quet_theo_doi,
+            xem_truoc_doi_theo_doi,
             xem_truoc_doi_khoi_dong,
             doi_cai_dat,
             lay_nhat_ky,

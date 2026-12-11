@@ -256,7 +256,7 @@ function appBadge(name, icon) {
 }
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender", "security"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive"] },
@@ -271,6 +271,7 @@ const PAGES = {
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   devtest: { name: "Test phím, chuột, loa", desc: "Bấm thử từng phím, nút chuột, con lăn; nghe loa trái / phải.", render: renderDeviceTest },
   startup: { name: "Khởi động cùng Windows", desc: "App tự chạy khi bật máy: tắt bớt cho máy lên nhanh (bật lại được).", render: renderStartup },
+  security: { name: "Quét bảo mật & Chạy ngầm", desc: "Quét virus bằng Defender, tìm chương trình chạy ngầm đáng ngờ, tắt theo dõi / quảng cáo.", render: renderSecurity },
   netspeed: { name: "Tốc độ mạng", desc: "Đo tốc độ tải về, tải lên và ping (máy chủ Cloudflare).", render: renderNetSpeed },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
@@ -1783,6 +1784,178 @@ function renderStartup(container) {
       el("div", { class: "row" }, loadBtn, search),
       confirmHint()),
     jobs, info, tableBox);
+}
+
+// ---------- Trang Quét bảo mật & Chạy ngầm ----------
+
+function renderSecurity(container) {
+  tabbed(container, [
+    { name: "Quét virus", render: renderSecVirus },
+    { name: "Chạy ngầm", render: renderSecProcesses },
+    { name: "Theo dõi & quảng cáo", render: renderSecTelemetry },
+  ]);
+}
+
+function renderSecVirus(container) {
+  const jobs = el("div", {});
+  const out = el("div", {});
+  const quick = el("button", { type: "button", class: "primary" }, "Quét nhanh (1-3 phút)");
+  const full = el("button", { type: "button" }, "Quét toàn bộ (lâu, có thể vài giờ)");
+  const status = el("button", { type: "button" }, "Xem kết quả gần đây");
+  const busy = (b) => { quick.disabled = b; full.disabled = b; status.disabled = b; };
+
+  function show(report) {
+    if (!report.available) {
+      out.replaceChildren(el("div", { class: "note warn" },
+        "Không đọc được Windows Defender (có thể máy đang dùng phần mềm diệt virus khác)."));
+      return;
+    }
+    const parts = [el("p", { class: "hint" },
+      "Defender: " + (report.antivirusEnabled ? "đang bật" : "đang TẮT") +
+      "; bảo vệ thời gian thực: " + (report.realtimeEnabled ? "bật" : "TẮT") +
+      (report.signatureAgeDays === null ? "" : "; dữ liệu nhận diện cũ " + report.signatureAgeDays + " ngày"))];
+    if (report.threats.length === 0) {
+      parts.push(el("div", { class: "note ok" }, "Defender không ghi nhận mối đe dọa nào gần đây."));
+    } else {
+      parts.push(el("div", { class: "note bad" }, "Defender đã phát hiện " + report.threats.length +
+        " mối đe dọa gần đây. Mở Windows Security → Bảo vệ khỏi virus để xử lý (cách ly / xóa)."));
+      parts.push(el("table", { class: "findings" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Tên"), el("th", {}, "Lúc"), el("th", {}, "Tệp"))),
+        el("tbody", {}, report.threats.map((t) => el("tr", {},
+          el("td", {}, t.name), el("td", {}, t.time), el("td", { class: "mono" }, t.resource))))));
+    }
+    out.replaceChildren(...parts);
+  }
+
+  async function go(cmd, args, title) {
+    busy(true);
+    jobs.replaceChildren();
+    out.replaceChildren();
+    const done = await runRead(cmd, args, jobs, title);
+    if (done && done.data) { jobs.replaceChildren(); show(done.data); }
+    busy(false);
+  }
+  quick.addEventListener("click", () => go("quet_virus", { loai: "quick" }, "Quét nhanh bằng Windows Defender"));
+  full.addEventListener("click", () => go("quet_virus", { loai: "full" }, "Quét toàn bộ bằng Windows Defender"));
+  status.addEventListener("click", () => go("doc_defender", {}, "Đọc trạng thái Windows Defender"));
+
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Quét virus & mã độc"),
+      el("p", {}, "Dùng chính Windows Defender có sẵn của Windows (Tool PC không tự viết phần mềm diệt virus). " +
+        "Có nút Dừng khi đang quét. Tool PC chỉ quét và báo kết quả; việc cách ly / xóa do Defender xử lý."),
+      el("div", { class: "row" }, quick, full, status)),
+    jobs, out);
+}
+
+function renderSecProcesses(container) {
+  const jobs = el("div", {});
+  const box = el("div", { class: "hint" }, "Bấm \"Đọc danh sách\" để xem các chương trình đang chạy.");
+  const loadBtn = el("button", { type: "button", class: "primary" }, "Đọc danh sách");
+  const stopBtn = el("button", { type: "button", disabled: true }, "Dừng các mục đã chọn");
+  const checked = new Map();
+  let list = [];
+  let running = false;
+  const RISK = { suspicious: "Đáng ngờ", heavy: "Ngốn RAM", normal: "Bình thường", protected: "Hệ thống (được bảo vệ)" };
+
+  function sync() { stopBtn.disabled = running || checked.size === 0; }
+  const busy = (b) => { running = b; loadBtn.disabled = b; sync(); };
+
+  function draw() {
+    box.replaceChildren(el("table", { class: "findings" },
+      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Tên"), el("th", {}, "Mức"),
+        el("th", {}, "RAM"), el("th", {}, "CPU (giây)"), el("th", {}, "Vị trí / lý do"))),
+      el("tbody", {}, list.map((p) => el("tr", { class: p.risk === "protected" ? "blocked" : null },
+        el("td", {}, p.risk === "protected" ? null : el("input", {
+          type: "checkbox",
+          onChange: (e) => { if (e.target.checked) checked.set(p.pid, p); else checked.delete(p.pid); sync(); },
+        })),
+        el("td", {}, p.name + " (" + p.pid + ")"),
+        el("td", {}, RISK[p.risk] || p.risk),
+        el("td", {}, p.ramMb + " MB"),
+        el("td", {}, String(p.cpuSeconds)),
+        el("td", { class: "mono" }, (p.path || "(không đọc được đường dẫn)") + (p.reason ? "  -  " + p.reason : "")))))));
+  }
+
+  async function load() {
+    busy(true);
+    checked.clear();
+    jobs.replaceChildren();
+    const done = await runRead("quet_tien_trinh", {}, jobs, "Đọc danh sách tiến trình");
+    if (done && done.data) { jobs.replaceChildren(); list = done.data; draw(); }
+    busy(false);
+  }
+
+  async function stopSelected() {
+    const muc = [...checked.values()].map((p) => ({ pid: p.pid, name: p.name }));
+    const done = await previewAndRun("xem_truoc_dung_tien_trinh", { muc }, jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+      jobs.append(el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để xem lại."));
+    }
+  }
+
+  loadBtn.addEventListener("click", load);
+  stopBtn.addEventListener("click", stopSelected);
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Chương trình chạy ngầm"),
+      el("p", {}, "Liệt kê chương trình đang chạy, đánh dấu cái chạy từ thư mục lạ (Temp, AppData\\Roaming, Public...) " +
+        "hoặc ngốn nhiều RAM. Tiến trình hệ thống, Windows Defender và Tool PC được bảo vệ, không dừng được. " +
+        "\"Đáng ngờ\" chưa chắc là virus: hãy tra tên trước khi dừng."),
+      el("div", { class: "row" }, loadBtn, stopBtn),
+      confirmHint()),
+    jobs, box);
+}
+
+function renderSecTelemetry(container) {
+  const jobs = el("div", {});
+  const box = el("div", { class: "hint" }, "Bấm \"Đọc trạng thái\" để xem.");
+  const loadBtn = el("button", { type: "button", class: "primary" }, "Đọc trạng thái");
+  let running = false;
+  let items = [];
+  const STATE = { active: "Đang bật (theo dõi)", disabled: "Đã tắt", missing: "Máy không có" };
+  const busy = (b) => { running = b; loadBtn.disabled = b; draw(); };
+
+  function draw() {
+    if (items.length === 0) return;
+    const act = items.filter((i) => i.state === "active");
+    const off = items.filter((i) => i.state === "disabled");
+    const bulk = el("div", { class: "row" },
+      el("button", { type: "button", class: "primary", disabled: running || act.length === 0,
+        onClick: () => change(act.map((i) => i.id), false) }, "Tắt tất cả (" + act.length + ")"),
+      el("button", { type: "button", disabled: running || off.length === 0,
+        onClick: () => change(off.map((i) => i.id), true) }, "Bật lại tất cả đã tắt (" + off.length + ")"));
+    box.replaceChildren(bulk, el("table", { class: "findings" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Mục"), el("th", {}, "Trạng thái"), el("th", {}, ""))),
+      el("tbody", {}, items.map((i) => el("tr", { class: i.state === "missing" ? "blocked" : null },
+        el("td", {}, el("strong", {}, i.title), el("div", { class: "hint" }, i.desc)),
+        el("td", {}, STATE[i.state] || i.state),
+        el("td", {}, i.state === "missing" ? null : el("button", { type: "button", disabled: running,
+          onClick: () => change([i.id], i.state === "disabled") }, i.state === "disabled" ? "Bật lại" : "Tắt")))))));
+  }
+
+  async function load() {
+    busy(true);
+    jobs.replaceChildren();
+    const done = await runRead("quet_theo_doi", {}, jobs, "Đọc trạng thái theo dõi / quảng cáo");
+    if (done && done.data) { jobs.replaceChildren(); items = done.data; }
+    busy(false);
+  }
+
+  async function change(ma, bat) {
+    const done = await previewAndRun("xem_truoc_doi_theo_doi", { ma, bat }, jobs, busy);
+    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") await load();
+  }
+
+  loadBtn.addEventListener("click", load);
+  container.append(
+    el("div", { class: "card" },
+      el("h3", {}, "Theo dõi & quảng cáo của Windows"),
+      el("p", {}, "Tắt dịch vụ / tác vụ thu thập dữ liệu và các gợi ý quảng cáo của Windows. Danh sách cố định, " +
+        "có điểm khôi phục, bật lại được bất cứ lúc nào. Không đụng Defender, Tường lửa hay Windows Update."),
+      el("div", { class: "row" }, loadBtn),
+      confirmHint()),
+    jobs, box);
 }
 
 // ---------- Trang Test phím, chuột, loa ----------

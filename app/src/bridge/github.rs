@@ -29,16 +29,16 @@ pub fn start_scan(
     let vault = Arc::clone(&state.vault);
     state
         .jobs
-        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
-            match scan_all_repos(http.as_ref(), &token, progress, cancel) {
+        .start(
+            sink,
+            JobKind::ReadOnly,
+            move |progress, cancel| match scan_all_repos(http.as_ref(), &token, progress, cancel) {
                 Ok(report) => {
                     let count = report.repos.len();
                     let data = serde_json::to_value(&report).ok();
                     lock(&vault.session).last_scan = Some(report);
                     JobOutput {
-                        result: FixResult::succeeded(format!(
-                            "Đã quét xong {count} kho GitHub."
-                        )),
+                        result: FixResult::succeeded(format!("Đã quét xong {count} kho GitHub.")),
                         data,
                     }
                 }
@@ -46,8 +46,8 @@ pub fn start_scan(
                     FixResult::cancelled("Đã dừng quét GitHub.").into()
                 }
                 Err(e) => JobOutput::failed(e.to_string()),
-            }
-        })
+            },
+        )
         .map_err(|e| e.to_string())
 }
 

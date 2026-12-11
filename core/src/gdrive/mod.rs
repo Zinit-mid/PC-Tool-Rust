@@ -107,7 +107,11 @@ pub fn remote_spec(remote: &str, remote_path: &str) -> Result<String, Error> {
 /// Tìm đường dẫn `rclone.exe` (ưu tiên thư mục riêng của PCTool, sau đó đến PATH và vị trí winget).
 pub fn find_rclone_executable() -> String {
     let mut candidates = Vec::new();
-    let exe_name = if cfg!(windows) { "rclone.exe" } else { "rclone" };
+    let exe_name = if cfg!(windows) {
+        "rclone.exe"
+    } else {
+        "rclone"
+    };
     candidates.push(paths::data_dir().join("rclone").join(exe_name));
 
     #[cfg(windows)]
@@ -390,9 +394,12 @@ impl Fix for CreateDirFix {
         cancel: &CancelToken,
     ) -> Result<FixResult, Error> {
         progress(&format!("Đang tạo thư mục {}...", self.remote_spec));
-        let out = self
-            .runner
-            .run(&self.exe, &["mkdir", &self.remote_spec], QUICK_TIMEOUT, cancel)?;
+        let out = self.runner.run(
+            &self.exe,
+            &["mkdir", &self.remote_spec],
+            QUICK_TIMEOUT,
+            cancel,
+        )?;
         if out.timed_out {
             return Ok(FixResult::failed("Quá thời gian chờ khi tạo thư mục."));
         }
@@ -404,7 +411,10 @@ impl Fix for CreateDirFix {
         } else {
             let err = out.error.trim();
             Ok(FixResult::failed(if err.is_empty() {
-                format!("Không tạo được thư mục (rclone mã thoát {}).", out.exit_code)
+                format!(
+                    "Không tạo được thư mục (rclone mã thoát {}).",
+                    out.exit_code
+                )
             } else {
                 format!("Không tạo được thư mục: {err}")
             }))
@@ -492,7 +502,9 @@ impl Fix for DeleteEntryFix {
             cancel,
         )?;
         if out.timed_out {
-            return Ok(FixResult::failed("Quá thời gian chờ khi xóa trên Google Drive."));
+            return Ok(FixResult::failed(
+                "Quá thời gian chờ khi xóa trên Google Drive.",
+            ));
         }
         if out.exit_code == 0 {
             Ok(FixResult::succeeded(format!(
@@ -562,7 +574,10 @@ impl Fix for CleanupTrashFix {
         progress: &mut dyn FnMut(&str),
         cancel: &CancelToken,
     ) -> Result<FixResult, Error> {
-        progress(&format!("Đang dọn sạch Thùng rác của {}...", self.remote_root));
+        progress(&format!(
+            "Đang dọn sạch Thùng rác của {}...",
+            self.remote_root
+        ));
         let out = self.runner.run(
             &self.exe,
             &["cleanup", &self.remote_root],
@@ -570,7 +585,9 @@ impl Fix for CleanupTrashFix {
             cancel,
         )?;
         if out.timed_out {
-            return Ok(FixResult::failed("Quá thời gian chờ khi dọn Thùng rác Google Drive."));
+            return Ok(FixResult::failed(
+                "Quá thời gian chờ khi dọn Thùng rác Google Drive.",
+            ));
         }
         if out.exit_code == 0 {
             Ok(FixResult::succeeded(format!(
@@ -580,7 +597,10 @@ impl Fix for CleanupTrashFix {
         } else {
             let err = out.error.trim();
             Ok(FixResult::failed(if err.is_empty() {
-                format!("Không dọn được Thùng rác (rclone mã thoát {}).", out.exit_code)
+                format!(
+                    "Không dọn được Thùng rác (rclone mã thoát {}).",
+                    out.exit_code
+                )
             } else {
                 format!("Không dọn được Thùng rác: {err}")
             }))
@@ -934,7 +954,10 @@ mod tests {
         assert!(validate_remote_name("").is_err());
         assert!(validate_remote_name("bad name").is_err());
 
-        assert_eq!(validate_remote_path("/Backup/2026/").unwrap(), "Backup/2026");
+        assert_eq!(
+            validate_remote_path("/Backup/2026/").unwrap(),
+            "Backup/2026"
+        );
         assert_eq!(validate_remote_path("").unwrap(), "");
         assert!(validate_remote_path("../secret").is_err());
         assert!(validate_remote_path("a\nb").is_err());

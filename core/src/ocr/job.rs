@@ -267,7 +267,12 @@ fn read_page(
     }
 
     // Nhánh 1: Dùng AI cục bộ Ollama Vision nếu người dùng chọn.
-    if let Some(model) = opts.vision_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+    if let Some(model) = opts
+        .vision_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
         cancel.check()?;
         let img = temp.0.join(format!("trang-{number:03}.bmp"));
         let vision_dpi = opts.dpi.min(200);
@@ -313,19 +318,19 @@ fn read_page(
             return Ok(rep);
         }
     };
-    let mut words = match engine.recognize(&img, &opts.spec, opts.layout, Some(rendered.dpi), cancel)
-    {
-        Ok(w) => w,
-        Err(Error::Cancelled) => {
-            let _ = std::fs::remove_file(&img);
-            return Err(Error::Cancelled);
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&img);
-            rep.error = Some(format!("Tesseract báo lỗi: {e}"));
-            return Ok(rep);
-        }
-    };
+    let mut words =
+        match engine.recognize(&img, &opts.spec, opts.layout, Some(rendered.dpi), cancel) {
+            Ok(w) => w,
+            Err(Error::Cancelled) => {
+                let _ = std::fs::remove_file(&img);
+                return Err(Error::Cancelled);
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&img);
+                rep.error = Some(format!("Tesseract báo lỗi: {e}"));
+                return Ok(rep);
+            }
+        };
 
     // Tự động thử xoay 180° / 90° / 270° nếu độ tin cậy thấp (trang scan bị ngược/nghiêng).
     if !plus && opts.auto_rotate {

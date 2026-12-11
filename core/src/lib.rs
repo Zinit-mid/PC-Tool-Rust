@@ -14,6 +14,7 @@ pub mod office;
 pub mod pdftools;
 pub mod perf;
 pub mod printer;
+pub mod security;
 pub mod sha256;
 pub mod startup;
 pub mod system;

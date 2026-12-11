@@ -185,7 +185,9 @@ pub fn scan_all_repos(
     progress("Đang lấy danh sách kho GitHub...");
     let api_repos = fetch_all_repos(http, token, cancel)?;
     let total = api_repos.len();
-    progress(&format!("Tìm thấy {total} kho. Đang quét Releases và Artifacts..."));
+    progress(&format!(
+        "Tìm thấy {total} kho. Đang quét Releases và Artifacts..."
+    ));
 
     let mut repos = Vec::with_capacity(total);
     let mut total_releases = 0usize;
@@ -203,7 +205,8 @@ pub fn scan_all_repos(
         ));
 
         let mut warnings = Vec::new();
-        let mut releases = match fetch_releases(http, token, &repo.owner.login, &repo.name, cancel) {
+        let mut releases = match fetch_releases(http, token, &repo.owner.login, &repo.name, cancel)
+        {
             Ok(list) => list,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(e) => {
@@ -212,7 +215,11 @@ pub fn scan_all_repos(
             }
         };
         // Sắp xếp mới nhất trước.
-        releases.sort_by(|a, b| b.sort_date().cmp(a.sort_date()).then_with(|| b.id.cmp(&a.id)));
+        releases.sort_by(|a, b| {
+            b.sort_date()
+                .cmp(a.sort_date())
+                .then_with(|| b.id.cmp(&a.id))
+        });
 
         let mut artifacts =
             match fetch_artifacts(http, token, &repo.owner.login, &repo.name, cancel) {
@@ -324,9 +331,8 @@ fn fetch_releases(
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         cancel.check()?;
-        let url = format!(
-            "{API_BASE}/repos/{owner}/{repo}/releases?per_page={PER_PAGE}&page={page}"
-        );
+        let url =
+            format!("{API_BASE}/repos/{owner}/{repo}/releases?per_page={PER_PAGE}&page={page}");
         let resp = http.request("GET", &url, token, cancel)?;
         check_http_status(resp.status, "đọc Releases")?;
         let batch: Vec<ApiRelease> = serde_json::from_str(&resp.body)
@@ -421,7 +427,11 @@ pub fn suggest_cleanup(
     keep_artifacts: usize,
 ) -> CleanupSuggestion {
     let mut releases_sorted = repo.releases.clone();
-    releases_sorted.sort_by(|a, b| b.sort_date().cmp(a.sort_date()).then_with(|| b.id.cmp(&a.id)));
+    releases_sorted.sort_by(|a, b| {
+        b.sort_date()
+            .cmp(a.sort_date())
+            .then_with(|| b.id.cmp(&a.id))
+    });
 
     let mut artifacts_sorted = repo.artifacts.clone();
     artifacts_sorted.sort_by(|a, b| {
@@ -443,7 +453,10 @@ pub fn suggest_cleanup(
         total_bytes = total_bytes.saturating_add(a.size_in_bytes);
     }
 
-    let danger_warning = if repo.is_self_update_repo && keep_releases == 0 && !repo.releases.is_empty() {
+    let danger_warning = if repo.is_self_update_repo
+        && keep_releases == 0
+        && !repo.releases.is_empty()
+    {
         Some(
             "CẢNH BÁO NGUY HIỂM: Đây là kho PC-Tool-Rust! Nếu xóa toàn bộ Releases (giữ lại 0 bản), tính năng Tự cập nhật của app sẽ bị hỏng."
                 .to_string(),
@@ -599,10 +612,7 @@ impl Fix for GitHubDeleteFix {
         for r in &self.releases {
             cancel.check()?;
             done += 1;
-            progress(&format!(
-                "Đang xóa ({done}/{total}) Release {}...",
-                r.label
-            ));
+            progress(&format!("Đang xóa ({done}/{total}) Release {}...", r.label));
             let url = format!(
                 "{API_BASE}/repos/{}/{}/releases/{}",
                 self.owner, self.repo, r.id
@@ -683,9 +693,10 @@ impl Fix for GitHubDeleteFix {
                     failures.len() - 5
                 ));
             }
-            let perm_hint = if failures.iter().any(|f| {
-                f.contains("HTTP 401") || f.contains("HTTP 403") || f.contains("HTTP 404")
-            }) {
+            let perm_hint = if failures
+                .iter()
+                .any(|f| f.contains("HTTP 401") || f.contains("HTTP 403") || f.contains("HTTP 404"))
+            {
                 " Gợi ý: kiểm tra GitHub Token đã bật quyền Read and write cho Contents (xóa Release) và Actions (xóa Artifact) chưa."
             } else {
                 ""
@@ -727,8 +738,8 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::framework::{FixExecutor, FixOptions, FixOutcome, RestorePointResult};
     use crate::framework::restore_point::{RestorePointStatus, RestorePoints};
+    use crate::framework::{FixExecutor, FixOptions, FixOutcome, RestorePointResult};
     use http::HttpResponse;
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -823,8 +834,14 @@ mod tests {
         assert!(r.is_self_update_repo);
         assert_eq!(r.release_count, 2);
         assert_eq!(r.release_total_bytes, 3500);
-        assert_eq!(r.release_newest_date.as_deref(), Some("2026-03-01T00:00:00Z"));
-        assert_eq!(r.release_oldest_date.as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(
+            r.release_newest_date.as_deref(),
+            Some("2026-03-01T00:00:00Z")
+        );
+        assert_eq!(
+            r.release_oldest_date.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
         assert_eq!(r.releases[0].id, 2);
         assert_eq!(r.artifact_count, 1);
         assert_eq!(r.artifact_total_bytes, 4096);

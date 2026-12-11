@@ -423,11 +423,17 @@ mod tests {
         // Tiến trình con thừa hưởng ưu tiên của tiến trình test: máy CI có thể đã chạy sẵn ở
         // mức "BelowNormal", khi đó lần chạy thường cũng ra BelowNormal. Chỉ cần lần chạy ở
         // Chế độ máy yếu không cao hơn "BelowNormal", và lần thường không thấp hơn nó.
-        assert!(matches!(low.as_str(), "BelowNormal" | "Idle"), "máy yếu: {low}");
+        assert!(
+            matches!(low.as_str(), "BelowNormal" | "Idle"),
+            "máy yếu: {low}"
+        );
         if normal == "Normal" {
             assert_eq!(low, "BelowNormal");
         } else {
-            assert!(matches!(normal.as_str(), "BelowNormal" | "Idle"), "thường: {normal}");
+            assert!(
+                matches!(normal.as_str(), "BelowNormal" | "Idle"),
+                "thường: {normal}"
+            );
         }
     }
 

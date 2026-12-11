@@ -103,11 +103,7 @@ pub fn setup(
     Ok(state.vault.status())
 }
 
-pub fn unlock(
-    state: &AppState,
-    username: &str,
-    password: &str,
-) -> Result<VaultStatusView, String> {
+pub fn unlock(state: &AppState, username: &str, password: &str) -> Result<VaultStatusView, String> {
     let ok = state
         .vault
         .auth

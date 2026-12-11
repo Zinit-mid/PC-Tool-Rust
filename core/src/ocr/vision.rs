@@ -109,8 +109,8 @@ pub fn parse_vision_response(status: u16, body: &[u8], model: &str) -> Result<St
             .unwrap_or_else(|| format!("HTTP {status}"));
         return Err(Error::Other(format!("Ollama báo lỗi: {msg}")));
     }
-    let res = parsed
-        .map_err(|e| Error::Other(format!("Không đọc được JSON phản hồi từ Ollama: {e}")))?;
+    let res =
+        parsed.map_err(|e| Error::Other(format!("Không đọc được JSON phản hồi từ Ollama: {e}")))?;
     if let Some(err) = res.error {
         return Err(Error::Other(format!("Ollama báo lỗi: {err}")));
     }
