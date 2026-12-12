@@ -1817,12 +1817,23 @@ function renderSecVirus(container) {
     if (report.threats.length === 0) {
       parts.push(el("div", { class: "note ok" }, "Defender không ghi nhận mối đe dọa nào gần đây."));
     } else {
-      parts.push(el("div", { class: "note bad" }, "Defender đã phát hiện " + report.threats.length +
-        " mối đe dọa gần đây. Mở Windows Security → Bảo vệ khỏi virus để xử lý (cách ly / xóa)."));
+      const unresolved = report.threats.filter((t) => !t.resolved).length;
+      if (unresolved > 0) {
+        parts.push(el("div", { class: "note bad" }, "Defender ghi nhận " + report.threats.length +
+          " mục gần đây, trong đó " + unresolved +
+          " mục chưa xử lý xong. Mở Windows Security → Bảo vệ khỏi virus để xử lý."));
+      } else {
+        parts.push(el("div", { class: "note warn" }, "Defender ghi nhận " + report.threats.length +
+          " mục trong lịch sử gần đây và đều đã xử lý (chặn / cách ly / xóa)."));
+      }
       parts.push(el("table", { class: "findings" },
-        el("thead", {}, el("tr", {}, el("th", {}, "Tên"), el("th", {}, "Lúc"), el("th", {}, "Tệp"))),
+        el("thead", {}, el("tr", {},
+          el("th", {}, "Tên"), el("th", {}, "Lúc"), el("th", {}, "Trạng thái"), el("th", {}, "Tệp / dòng lệnh"))),
         el("tbody", {}, report.threats.map((t) => el("tr", {},
-          el("td", {}, t.name), el("td", {}, t.time), el("td", { class: "mono" }, t.resource))))));
+          el("td", {}, t.name),
+          el("td", {}, t.time),
+          el("td", {}, t.resolved ? t.status : el("strong", {}, t.status)),
+          el("td", { class: "mono", style: "word-break:break-word;white-space:pre-wrap" }, t.resource))))));
     }
     out.replaceChildren(...parts);
   }

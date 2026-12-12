@@ -44,14 +44,16 @@ $names = @{}\n\
 try { Get-MpThreat | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName } } catch { }\n\
 try { Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Object -First 20 | ForEach-Object {\n\
   $n = $names[[string]$_.ThreatID]; if (-not $n) { $n = 'Mối đe dọa #' + $_.ThreatID }\n\
-  $r = (@($_.Resources) -join ';') -replace '\\|', '/'\n\
-  \"T|$($n -replace '\\|','/')|$($_.InitialDetectionTime.ToString('yyyy-MM-dd HH:mm'))|$r\" } } catch { }\n";
+  $r = ((@($_.Resources) -join '; ') -replace '[\\r\\n]+', ' ') -replace '\\|', '/'\n\
+  \"T|$($n -replace '\\|','/')|$($_.InitialDetectionTime.ToString('yyyy-MM-dd HH:mm'))|$($_.ThreatStatusID)|$($_.ActionSuccess)|$r\" } } catch { }\n";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Threat {
     pub name: String,
     pub time: String,
+    pub status: String,
+    pub resolved: bool,
     pub resource: String,
 }
 
@@ -66,6 +68,24 @@ pub struct DefenderReport {
     pub threats: Vec<Threat>,
 }
 
+fn describe_status(status_id: &str, action_success: &str) -> (&'static str, bool) {
+    match status_id.trim() {
+        "2" => ("Đã dọn sạch", true),
+        "3" => ("Đã cách ly", true),
+        "4" => ("Đã xóa", true),
+        "5" => ("Đã cho phép", true),
+        "6" => ("Đã chặn", true),
+        "1" => ("Chưa xử lý (mới phát hiện)", false),
+        "102" => ("Cách ly thất bại", false),
+        "103" => ("Xóa thất bại", false),
+        "104" => ("Cho phép thất bại", false),
+        "105" => ("Chưa xử lý xong", false),
+        "107" => ("Chặn thất bại", false),
+        _ if action_success.trim().eq_ignore_ascii_case("true") => ("Đã xử lý", true),
+        _ => ("Không rõ trạng thái", false),
+    }
+}
+
 pub fn parse_report(output: &str) -> DefenderReport {
     let mut r = DefenderReport::default();
     for line in output.lines().map(str::trim) {
@@ -78,12 +98,17 @@ pub fn parse_report(output: &str) -> DefenderReport {
                 r.signature_age_days = f[2].parse().ok();
             }
         } else if let Some(rest) = line.strip_prefix("T|") {
-            let mut f = rest.splitn(3, '|');
-            if let (Some(n), Some(t), Some(res)) = (f.next(), f.next(), f.next()) {
+            let mut f = rest.splitn(5, '|');
+            if let (Some(n), Some(t), Some(sid), Some(ok), Some(res)) =
+                (f.next(), f.next(), f.next(), f.next(), f.next())
+            {
+                let (status, resolved) = describe_status(sid, ok);
                 r.threats.push(Threat {
                     name: n.chars().take(120).collect(),
                     time: t.chars().take(20).collect(),
-                    resource: res.chars().take(300).collect(),
+                    status: status.to_string(),
+                    resolved,
+                    resource: res.chars().take(4000).collect(),
                 });
             }
         }
@@ -141,18 +166,28 @@ mod tests {
         })
     }
 
-    const SAMPLE: &str =
-        "S|True|True|2\nT|Trojan:Win32/X|2026-01-02 10:30|file:_C:\\a\\b.exe;x\nrác\n";
+    const SAMPLE: &str = "S|True|True|2\nT|Trojan:Win32/X|2026-01-02 10:30|6|True|file:_C:\\a\\b.exe;x\nT|Adware:Y|2026-01-03 11:00|1|False|CmdLine:_pwsh -Command test\nrác\n";
 
     #[test]
     fn parses_status_and_threats() {
         let r = parse_report(SAMPLE);
         assert!(r.available && r.antivirus_enabled && r.realtime_enabled);
         assert_eq!(r.signature_age_days, Some(2));
-        assert_eq!(r.threats.len(), 1);
+        assert_eq!(r.threats.len(), 2);
         assert_eq!(r.threats[0].name, "Trojan:Win32/X");
+        assert_eq!(r.threats[0].status, "Đã chặn");
+        assert!(r.threats[0].resolved);
         assert!(r.threats[0].resource.contains("b.exe"));
+        assert_eq!(r.threats[1].status, "Chưa xử lý (mới phát hiện)");
+        assert!(!r.threats[1].resolved);
         assert!(!parse_report("S|ERR").available);
+
+        let long_cmd = "a".repeat(600);
+        let long_out = format!("S|True|True|0\nT|Test|2026-01-01 00:00|3|True|{long_cmd}\n");
+        let r_long = parse_report(&long_out);
+        assert_eq!(r_long.threats[0].resource.len(), 600);
+        assert_eq!(r_long.threats[0].status, "Đã cách ly");
+        assert!(r_long.threats[0].resolved);
     }
 
     #[test]
@@ -163,7 +198,7 @@ mod tests {
         };
         let read_run = |_: &str, _: &CancelToken| ok(SAMPLE);
         let r = scan(ScanKind::Quick, &scan_run, &read_run, &CancelToken::new()).unwrap();
-        assert_eq!(r.threats.len(), 1);
+        assert_eq!(r.threats.len(), 2);
     }
 
     #[test]
