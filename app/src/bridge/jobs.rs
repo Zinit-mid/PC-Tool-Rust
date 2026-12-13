@@ -182,7 +182,17 @@ impl Jobs {
             .name(format!("pctool-viec-{id}"))
             .spawn(move || {
                 let progress_sink = Arc::clone(&sink);
+                // Không gửi lại cùng một thông báo liên tục qua WebView.
+                let mut previous = String::new();
+                let mut sent_at = std::time::Instant::now();
                 let mut progress = |text: &str| {
+                    if text == previous && sent_at.elapsed() < std::time::Duration::from_millis(250)
+                    {
+                        return;
+                    }
+                    previous.clear();
+                    previous.push_str(text);
+                    sent_at = std::time::Instant::now();
                     progress_sink.send(JobEvent::Progress {
                         job_id: id,
                         text: text.to_string(),
