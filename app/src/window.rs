@@ -480,6 +480,70 @@ fn xem_truoc_khoi_phuc_trung(state: State<'_, AppState>) -> Result<FixPreview, S
 }
 
 #[tauri::command]
+fn ho_tro_go(hang: String) -> Result<(), String> {
+    let url = match hang.as_str() {
+        "wps" => "https://www.wps.com/blog/how-to-uninstall-wps-office/",
+        "kaspersky" => "https://support.kaspersky.com/common/uninstall/1464",
+        "windows" => "ms-settings:appsfeatures",
+        _ => return Err("Không hỗ trợ địa chỉ này.".into()),
+    };
+    std::process::Command::new(pctool_core::system::process::windows_path("explorer.exe"))
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn kiem_tra_truoc_go(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    ma_ds: u64,
+    cac_dong: Vec<usize>,
+) -> Result<u64, String> {
+    uninstall::preflight(
+        &state,
+        sink(&app),
+        services.uninstall.scripts(),
+        ma_ds,
+        &cac_dong,
+    )
+}
+
+#[tauri::command]
+fn quet_cau_hinh(
+    state: State<'_, AppState>,
+    ma_ds: u64,
+    dong: usize,
+) -> Result<Vec<(String, String, bool)>, String> {
+    crate::bridge::care::candidates(&state, ma_ds, dong)
+}
+
+#[tauri::command]
+fn ban_sao_cau_hinh() -> Vec<(String, String, bool)> {
+    crate::bridge::care::saved()
+}
+
+#[tauri::command]
+fn xem_truoc_cau_hinh(
+    state: State<'_, AppState>,
+    ma_ds: Option<u64>,
+    dong: Option<usize>,
+    hang: String,
+    san_pham: String,
+    khoi_phuc: bool,
+) -> Result<FixPreview, String> {
+    crate::bridge::care::preview(&state, ma_ds, dong, hang, san_pham, khoi_phuc)
+}
+
+#[tauri::command]
+fn khoi_phuc_thu_muc(state: State<'_, AppState>, duong_dan: String) -> Result<FixPreview, String> {
+    let fix = state.recovery.from_folder(&duong_dan)?;
+    Ok(fixes::preview(&state, Box::new(fix)))
+}
+
+#[tauri::command]
 fn quet_file_trung(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1700,6 +1764,12 @@ pub fn run() {
             chon_file,
             phan_tich_dung_luong,
             xem_truoc_khoi_phuc_trung,
+            ho_tro_go,
+            kiem_tra_truoc_go,
+            quet_cau_hinh,
+            ban_sao_cau_hinh,
+            xem_truoc_cau_hinh,
+            khoi_phuc_thu_muc,
             quet_file_trung,
             xem_truoc_chuyen_trung,
             xem_truoc_xoa_trung,

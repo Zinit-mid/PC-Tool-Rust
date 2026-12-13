@@ -230,7 +230,25 @@ fn duplicate_view(token: u64, root: &str, groups: &[DuplicateGroup]) -> Duplicat
 /// Nút "Quét file trùng" (chỉ đọc). Kiểm tra thư mục TRƯỚC khi quét.
 pub fn start_usage(state: &AppState, sink: Arc<dyn EventSink>, path: &str) -> Result<u64, String> {
     check_text(path, "Đường dẫn")?;
-    let root = folder_guard::check(path)?;
+    // Chỉ cho phép gốc ổ trong thao tác đọc dung lượng, không nới quyền dọn.
+    let b = path.as_bytes();
+    let root = if b.len() == 3 && b[0].is_ascii_alphabetic() && &b[1..] == b":\\" {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetDriveTypeW(root: *const u16) -> u32;
+            }
+            let wide: Vec<_> = path.encode_utf16().chain([0]).collect();
+            // SAFETY: tên gốc ổ đã kiểm tra, kết thúc bằng NUL.
+            if !matches!(unsafe { GetDriveTypeW(wide.as_ptr()) }, 2 | 3) {
+                return Err("Chỉ đọc ổ nội bộ hoặc USB.".into());
+            }
+        }
+        path.to_string()
+    } else {
+        folder_guard::check(path)?
+    };
     state.jobs.start_timed(
         sink,
         JobKind::ReadOnly,

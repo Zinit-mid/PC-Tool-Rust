@@ -338,7 +338,11 @@ fn entry(state: &AppState, token: u64, index: usize) -> Result<ProgramEntry, Str
         .ok_or_else(|| SCAN_EXPIRED.to_string())
 }
 
-fn program(state: &AppState, token: u64, index: usize) -> Result<InstalledProgram, String> {
+pub(super) fn program(
+    state: &AppState,
+    token: u64,
+    index: usize,
+) -> Result<InstalledProgram, String> {
     match entry(state, token, index)? {
         ProgramEntry::Program(p) => Ok(p),
         ProgramEntry::Store(_) => {
@@ -408,6 +412,53 @@ pub struct ActivityView {
 }
 
 /// Nút "Xem đang chạy" cho dòng đang chọn (chỉ đọc).
+// Một lần đọc cho cả lô, không tạo thêm mã quét làm hết hạn danh sách gỡ.
+pub fn preflight(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    runner: Arc<dyn ScriptRunner>,
+    token: u64,
+    ids: &[usize],
+) -> Result<u64, String> {
+    if ids.is_empty() || ids.len() > MAX_UNINSTALL {
+        return Err("Chọn từ 1 đến 50 mục.".into());
+    }
+    let list = list(state, token)?;
+    let mut apps = Vec::new();
+    for &id in ids {
+        if let ProgramEntry::Program(p) = list.get(id).ok_or(SCAN_EXPIRED)? {
+            if UninstallPolicy::evaluate(p).allowed {
+                apps.push(p.clone());
+            }
+        }
+    }
+    state.jobs.start(sink,JobKind::ReadOnly,move |progress,cancel|{
+        progress("Đang đối chiếu tiến trình và dịch vụ…");
+        let result=(||->Result<_,Error>{
+            let mut active=Vec::new();
+            let mut unknown=Vec::new();
+            if apps.is_empty(){return Ok((active,unknown));}
+            let data=runner.run(r#"
+$ErrorActionPreference='Stop'
+Get-Process | ForEach-Object { try { if ($_.Path) { "$($_.ProcessName)|$($_.Path)" } } catch {} }
+Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' -and $_.PathName } | ForEach-Object { "$($_.Name)|$($_.PathName.Replace('"',''))" }
+"#,cancel)?;
+            let paths:Vec<_>=data.output.lines().filter_map(|l| l.split_once('|')).map(|(n,p)|(n,p.to_lowercase())).collect();
+            for p in apps {
+                cancel.check()?;
+                if InstallPathGuard::check(&p.install_location).is_err() || paths.is_empty() || data.exit_code!=0 || data.timed_out {
+                    unknown.push(p.name);continue;
+                }
+                let root=format!("{}\\",p.install_location.trim_end_matches('\\').to_lowercase());
+                let names:BTreeSet<_>=paths.iter().filter(|(_,path)|path.starts_with(&root)).map(|(n,_)|*n).collect();
+                if !names.is_empty(){active.push(format!("{} — {}",p.name,names.into_iter().collect::<Vec<_>>().join(", ")));}
+            }
+            Ok((active,unknown))
+        })();
+        read_output(result,"Đã kiểm tra các tiến trình có thể đọc.")
+    })
+}
+
 pub fn start_activity(
     state: &AppState,
     sink: Arc<dyn EventSink>,

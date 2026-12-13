@@ -346,12 +346,36 @@ function recoveryButton(jobs, busy) {
     previewAndRun("xem_truoc_khoi_phuc_trung", {}, jobs, busy) }, "Khôi phục lần chuyển gần nhất");
 }
 
+async function registryRows(box, jobs, busy, list, selected) {
+  const restore = !list;
+  box.replaceChildren();
+  try {
+    const rows = restore ? await invoke("ban_sao_cau_hinh") : await invoke("quet_cau_hinh", { maDs: list.token, dong: selected });
+    box.append(el("p", { class: "hint" }, restore ?
+      "Khôi phục chỉ khi khóa gốc đã mất. Không ghi đè cấu hình đang dùng." :
+      "Các khóa có thể thuộc ứng dụng hoặc được dùng chung. Chỉ sao lưu cấu hình của tài khoản này, không xóa khóa."));
+    if (!rows.length) box.append(el("p", {}, restore ? "Chưa có bản sao." : "Không thấy khóa cấu hình khớp theo tên hãng và sản phẩm."));
+    for (const [hang, sanPham, flag] of rows) {
+      const btn = el("button", { type: "button", disabled: flag !== restore, onClick: async () => {
+        const done = await previewAndRun("xem_truoc_cau_hinh", { hang, sanPham, maDs: list?.token ?? null, dong: selected ?? null, khoiPhuc: restore }, jobs, busy);
+        if (done?.outcome === "succeeded") btn.disabled = true;
+      } }, restore ? (flag ? "Khôi phục" : "Khóa đang tồn tại") : (flag ? "Đã có bản sao" : "Sao lưu"));
+      box.append(el("div", { class: "row" }, el("span", { class: "mono" }, "HKCU\\Software\\" + hang + "\\" + sanPham), btn));
+    }
+  } catch (e) { box.append(el("div", { class: "note warn" }, errorText(e))); }
+}
+
 function renderTasks(container) {
   const running = el("div", {});
   const history = el("div", {});
   const jobs = el("div", {});
   const health = el("div", { class: "hint" });
-  const recovery = recoveryButton(jobs, (b) => { recovery.disabled = b; });
+  const lock = (b) => { recovery.disabled = old.disabled = registry.disabled = b; };
+  const recovery = recoveryButton(jobs, lock);
+  const old = pickButton("Khôi phục từ thư mục cũ", "chon_thu_muc", (duongDan) =>
+    previewAndRun("khoi_phuc_thu_muc", { duongDan }, jobs, lock));
+  const keys = el("div", {});
+  const registry = el("button", { type: "button", onClick: () => registryRows(keys, jobs, lock) }, "Xem bản sao Registry");
   const labels = { succeeded: "Hoàn tất", failed: "Lỗi", blocked: "Bị chặn", cancelled: "Đã dừng",
     unverified: "Chưa xác minh", stillPresent: "Vẫn còn", simulated: "Chạy thử" };
   const summary = (v) => new Date(v.start).toLocaleTimeString("vi-VN") + " · " + v.title;
@@ -387,8 +411,10 @@ function renderTasks(container) {
     try {
       const [pong, view, lines] = await Promise.all([invoke("ping"), invoke("lay_cai_dat"), invoke("lay_nhat_ky")]);
       if (pong !== "pong" || !view.version || !Array.isArray(lines)) throw new Error("Dữ liệu trả về không hợp lệ.");
+      const [video,ocr] = await Promise.allSettled([invoke("trang_thai_video"),invoke("trang_thai_doc_chu")]);
+      const deps = [["FFmpeg",video.value?.installed],["PDFium",ocr.value ? ocr.value.pdfium === "ready" : undefined],["Tesseract",ocr.value?.tesseract],["OCR Việt",ocr.value?.vie],["OCR Anh",ocr.value?.eng]];
       health.textContent = "Tool PC " + view.version + " · Giao diện, kết nối Rust và nhật ký hoạt động. " +
-        (view.readOnly ? "Cài đặt đang ở chế độ chỉ đọc." : "Đã đọc cài đặt.");
+        (view.readOnly ? "Cài đặt đang ở chế độ chỉ đọc." : "Đã đọc cài đặt.") + " " + deps.map(([name,ok]) => name + " " + (ok === undefined ? "chưa xác minh" : ok ? "sẵn sàng" : "chưa sẵn sàng")).join(" · ");
     } catch (e) { health.textContent = errorText(e); }
     finally { check.disabled = false; }
   } }, "Kiểm tra ứng dụng");
@@ -403,7 +429,9 @@ function renderTasks(container) {
   container.append(el("div", { class: "card" }, el("h3", {}, "Đang chạy"), running),
     el("div", { class: "card" }, el("h3", {}, "Khôi phục file trùng"),
       el("p", {}, "Trả lại các file đã chuyển vào thư mục riêng trong phiên này, theo từng lần từ mới đến cũ. Không ghi đè file hiện có."),
-      recovery, el("p", { class: "hint" }, "Sau khi đóng app, xem vi-tri-cu.csv trong thư mục _PCTool_Trung_. File đã đưa vào Thùng rác được khôi phục từ Windows."), jobs),
+      el("div", { class: "row" }, recovery, old),
+      el("p", { class: "hint" }, "Sau khi mở lại app, chọn thư mục _PCTool_Trung_ chứa khoi-phuc.tsv. Chỉ khôi phục định dạng dữ liệu được hỗ trợ, đúng SHA256 và còn thư mục gốc. File khác xem vi-tri-cu.csv."),
+      registry, keys, jobs),
     el("div", { class: "card" }, el("h3", {}, "100 tác vụ gần nhất trong phiên"), history,
       el("div", { class: "row" }, check, save), health,
       el("p", { class: "hint" }, "Báo cáo lưu trên máy có thể chứa tên file và đường dẫn. Kiểm tra trước khi chia sẻ.")));
@@ -1182,9 +1210,12 @@ function renderSmartFolder(container) {
     running = b;
     pick.disabled = b;
     scanBtn.disabled = b || !path;
+    const drive = !!path && /^[A-Za-z]:\\$/.test(path);
+    sizeBtn.textContent = drive ? "Phân tích toàn ổ đĩa" : "Phân tích dung lượng";
     sizeBtn.disabled = b || !path;
+    if (drive) scanBtn.disabled = true;
     restoreBtn.disabled = b;
-    planBtn.disabled = b || !path;
+    planBtn.disabled = b || !path || drive;
     moveBtn.disabled = b || dupToken === null;
     trashBtn.disabled = b || dupToken === null;
     keepSel.disabled = b;
@@ -1296,7 +1327,7 @@ function renderSmartFolder(container) {
   container.append(
     el("div", { class: "card" },
       el("h3", {}, "Dọn thư mục thông minh"),
-      el("p", {}, "Chọn một thư mục (ví dụ Downloads hoặc Desktop). Tool PC tìm file trùng nội dung và gợi ý " +
+      el("p", {}, "Chọn ổ đĩa để xem dung lượng hoặc chọn thư mục để tìm file trùng và gợi ý " +
         "sắp xếp theo loại. Mỗi nhóm giữ lại một bản (cũ nhất hoặc mới nhất, bạn chọn), các bản thừa thì:"),
       el("ul", {},
         el("li", {}, "Chuyển vào thư mục riêng: sang thư mục bắt đầu bằng _PCTool_, có file vi-tri-cu.csv để bạn kéo lại."),
@@ -1620,6 +1651,13 @@ function renderUninstall(container) {
   const bloatBtn = el("button", { type: "button",
     title: "Tick sẵn app quảng cáo / cài sẵn ít dùng (theo danh sách Win11Debloat). Xem lại trước khi gỡ." },
   "Tick app rác gợi ý");
+  const reg = el("button", { type: "button", onClick: () => registryRows(extra, jobs, busy, list, selected) }, "Quét Registry");
+  const help = el("button", { type: "button", onClick: async () => {
+    const name = list?.rows[selected]?.name || "";
+    const hang = /kaspersky/i.test(name) ? "kaspersky" : /wps office|kingsoft/i.test(name) ? "wps" : "windows";
+    try { await invoke("ho_tro_go", { hang }); }
+    catch (e) { await showMessage("Không mở được hướng dẫn", errorText(e)); }
+  } }, "Gỡ bằng Windows");
   const activityBtn = el("button", { type: "button" }, "Xem đang chạy");
   const stopBtn = el("button", { type: "button" }, "Dừng chương trình");
   const leftoverBtn = el("button", { type: "button" }, "Quét tàn dư");
@@ -1628,12 +1666,19 @@ function renderUninstall(container) {
   let running = false;
 
   const busy = (b) => {
+    const changed = running !== b;
     running = b;
     const row = selected !== null && list ? list.rows[selected] : null;
     const program = row && !row.isStore;
     loadBtn.disabled = b;
     bloatBtn.disabled = b || !list;
     uninstallBtn.disabled = b || ticked.size === 0;
+    tickAll.disabled = b;
+    if (changed && list) draw();
+    reg.disabled = b || !program;
+    help.disabled = b;
+    help.textContent = /kaspersky/i.test(row?.name || "") ? "Hỗ trợ Kaspersky và kavremover" :
+      /wps office|kingsoft/i.test(row?.name || "") ? "Hướng dẫn gỡ WPS" : "Gỡ bằng Windows";
     activityBtn.disabled = b || !program;
     leftoverBtn.disabled = b || !program;
     stopBtn.disabled = b || activityToken === null;
@@ -1654,7 +1699,7 @@ function renderUninstall(container) {
       el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Tên"), el("th", {}, "Nhà phát hành"),
         el("th", {}, "Ngày cài"), el("th", {}, "Dung lượng"), el("th", {}, "Phiên bản"), el("th", {}, "Loại"))),
       el("tbody", {}, rows.map((r) => {
-        const box = el("input", { type: "checkbox", checked: ticked.has(r.index), disabled: !r.allowed,
+        const box = el("input", { type: "checkbox", checked: ticked.has(r.index), disabled: running || !r.allowed,
           "aria-label": r.name,
           onChange: (e) => { if (e.target.checked) ticked.add(r.index); else ticked.delete(r.index); draw(); busy(running); },
           onClick: (e) => e.stopPropagation() });
@@ -1787,7 +1832,24 @@ function renderUninstall(container) {
       : "Không thấy app rác nào trong danh sách gợi ý."));
   });
   uninstallBtn.addEventListener("click", async () => {
-    const done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: [...ticked] }, jobs, busy);
+    if (running || !list || !ticked.size) return;
+    const chosen = [...ticked];
+    if (chosen.length > 50) return showMessage("Quá nhiều mục", "Mỗi lần chỉ gỡ tối đa 50 ứng dụng.");
+    busy(true);
+    try {
+      jobs.replaceChildren();
+      const scan = await runRead("kiem_tra_truoc_go", { maDs: list.token, cacDong: chosen }, jobs, "Kiểm tra trước khi gỡ");
+      if (scan?.outcome === "cancelled" || !container.isConnected) return;
+      const [active, unknown] = scan?.data || [[], chosen.map(i => list.rows[i].name)];
+      if (active.length || unknown.length) {
+        const details = [el("p", {}, "Hãy lưu tài liệu và đóng ứng dụng trước khi tiếp tục. Tool PC không tự dừng tiến trình.")];
+        if (active.length) details.push(el("strong", {}, "Đang chạy"), el("ul", {}, active.map(v => el("li", {}, v))));
+        if (unknown.length) details.push(el("p", {}, "Chưa kiểm tra được: " + unknown.join(", ")));
+        if (!await showModal("Trước khi gỡ", details, "Xem trước lệnh gỡ")) return;
+      }
+    } finally { busy(false); }
+    if (!container.isConnected) return;
+    const done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: chosen }, jobs, busy);
     if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
       ticked.clear(); activityToken = leftoverToken = null; draw(); busy(false);
       jobs.append(el("p", { class: "hint" }, "Bấm \"Tải danh sách\" để xem lại. Muốn dọn thư mục còn sót: chọn dòng rồi bấm \"Quét tàn dư\"."));
@@ -1810,9 +1872,9 @@ function renderUninstall(container) {
       el("div", { class: "row" }, loadBtn, search,
         el("label", { for: "un-all" }, showAll, " Hiện cả mục không gỡ được"),
         el("label", { for: "un-tick-all" }, tickAll, " Chọn hết")),
-      el("div", { class: "row" }, uninstallBtn, bloatBtn),
+      el("div", { class: "row" }, uninstallBtn, bloatBtn, help),
       el("div", { class: "row" }, selText),
-      el("div", { class: "row" }, activityBtn, stopBtn, leftoverBtn, moveBtn),
+      el("div", { class: "row" }, activityBtn, stopBtn, leftoverBtn, moveBtn, reg),
       confirmHint()),
     jobs, info, extra, tableBox);
 }

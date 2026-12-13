@@ -669,6 +669,146 @@ pub struct RestoreDuplicates {
 }
 
 impl Recovery {
+    /// Chỉ nhận các cặp nằm trong cùng thư mục gốc, khớp tên file và mã băm.
+    pub fn from_folder(self: &Arc<Self>, chosen: &str) -> Result<RestoreDuplicates, String> {
+        use std::io::Read;
+        let folder = PathBuf::from(folder_guard::check(chosen)?);
+        let name = folder
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("Sai tên thư mục.")?;
+        let suffix = name
+            .strip_prefix("_PCTool_Trung_")
+            .ok_or("Chọn thư mục _PCTool_Trung_ do Tool PC tạo.")?;
+        if suffix.len() < 13 || !suffix.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+            return Err("Tên thư mục không đúng.".into());
+        }
+        let root = folder.parent().ok_or("Thiếu thư mục gốc.")?;
+        folder_guard::check(root.to_str().ok_or("Sai đường dẫn.")?)?;
+        let safe = |p: &Path| {
+            p.ancestors()
+                .all(|d| fs_util::link_meta(d).is_ok_and(|m| m.is_dir() && !fs_util::is_link(&m)))
+        };
+        if !safe(&folder) {
+            return Err("Không khôi phục qua liên kết.".into());
+        }
+        let log = folder.join("khoi-phuc.tsv");
+        let limit = 16 * 1024 * 1024;
+        if !fs_util::link_meta(&log)
+            .is_ok_and(|m| m.is_file() && !fs_util::is_link(&m) && m.len() <= limit)
+        {
+            return Err("Thiếu hoặc sai nhật ký khoi-phuc.tsv.".into());
+        }
+        let mut data = String::new();
+        std::fs::File::open(log)
+            .and_then(|f| f.take(limit + 1).read_to_string(&mut data))
+            .map_err(|e| e.to_string())?;
+        if data.len() as u64 > limit || data.lines().count() > MAX_FILES_PER_RUN {
+            return Err("Nhật ký quá lớn.".into());
+        }
+        let mut items = Vec::new();
+        for line in data.lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            let [original, src, hash] = fields.as_slice() else {
+                return Err("Dòng nhật ký không hợp lệ.".into());
+            };
+            let dest = Path::new(original);
+            let source = Path::new(src);
+            let filename = dest
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("Thiếu tên file.")?;
+            let file = source
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("Thiếu tên bản sao.")?;
+            let (seq, tail) = file.split_once('_').ok_or("Sai tên bản sao.")?;
+            let rel = dest
+                .strip_prefix(root)
+                .map_err(|_| "Đích nằm ngoài thư mục gốc.")?;
+            if source.parent() != Some(folder.as_path())
+                || seq.len() != 4
+                || !seq.bytes().all(|b| b.is_ascii_digit())
+                || tail != filename
+                || hash.len() != 64
+                || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+                || !rel
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                || rel.to_string_lossy().split(['\\', '/']).any(|s| {
+                    s.is_empty()
+                        || s.contains(':')
+                        || s.ends_with([' ', '.'])
+                        || s.starts_with(FOLDER_PREFIX)
+                })
+                || super::is_program_file(dest)
+                || !matches!(
+                    dest.extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "png"
+                        | "jpg"
+                        | "jpeg"
+                        | "webp"
+                        | "gif"
+                        | "heic"
+                        | "tif"
+                        | "bmp"
+                        | "pdf"
+                        | "mp4"
+                        | "mkv"
+                        | "avi"
+                        | "mov"
+                        | "webm"
+                        | "mp3"
+                        | "wav"
+                        | "flac"
+                        | "m4a"
+                        | "txt"
+                        | "docx"
+                        | "xlsx"
+                        | "pptx"
+                        | "csv"
+                        | "zip"
+                        | "rar"
+                        | "7z"
+                        | "srt"
+                        | "vtt"
+                        | "bin"
+                )
+            {
+                continue;
+            }
+            let parent = dest.parent().ok_or("Thiếu thư mục đích.")?;
+            if !safe(parent)
+                || folder_guard::check(&parent.to_string_lossy()).is_err()
+                || !matches!(dest.try_exists(), Ok(false))
+            {
+                continue;
+            }
+            let Ok(meta) = fs_util::link_meta(source) else {
+                continue;
+            };
+            if meta.is_file() && !fs_util::is_link(&meta) {
+                items.push(RecoveryItem {
+                    source: entry_of(source, &meta),
+                    original: dest.to_path_buf(),
+                    hash: hash.to_string(),
+                });
+            }
+        }
+        if items.is_empty() {
+            return Err("Không có file dữ liệu hỗ trợ còn cần khôi phục. Kiểm tra vi-tri-cu.csv nếu file đã có ở đích hoặc đã đổi chỗ.".into());
+        }
+        Ok(RestoreDuplicates {
+            items,
+            history: Arc::clone(self),
+            restored: Mutex::new(Vec::new()),
+        })
+    }
+
     pub fn preview(self: &Arc<Self>) -> Result<RestoreDuplicates, String> {
         let items = self.0.lock().unwrap();
         let folder = items
@@ -712,13 +852,24 @@ fn restore_without_overwrite(_: &Path, _: &Path) -> std::io::Result<()> {
 
 impl Fix for RestoreDuplicates {
     fn title(&self) -> &str {
-        "Khôi phục lần chuyển file trùng gần nhất"
+        "Khôi phục file trùng"
     }
     fn actions(&self) -> Vec<String> {
-        let mut lines = vec![format!(
-            "Trả {} file về vị trí cũ. Bỏ qua file đã đổi hoặc trùng tên. Không ghi đè.",
-            self.items.len()
-        )];
+        let mut lines = vec![
+            format!(
+                "Nguồn: {}",
+                self.items[0]
+                    .source
+                    .path
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .display()
+            ),
+            format!(
+                "Trả {} file về vị trí cũ. Bỏ qua file đã đổi hoặc trùng tên. Không ghi đè.",
+                self.items.len()
+            ),
+        ];
         lines.extend(
             self.items
                 .iter()
@@ -1081,6 +1232,10 @@ mod tests {
             .unwrap()
             .with_recovery(history.clone());
         assert_eq!(exec(&fix, REAL).outcome, FixOutcome::Succeeded);
+        let reopened = Arc::new(Recovery::default())
+            .from_folder(fix.quarantine_folder().to_str().unwrap())
+            .unwrap();
+        assert_eq!(reopened.items.len(), 1);
         std::fs::write(&b, b"keep").unwrap();
         assert_eq!(
             exec(&history.preview().unwrap(), REAL).outcome,

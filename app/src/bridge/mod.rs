@@ -1,6 +1,7 @@
 //! Cầu nối giữa giao diện và lõi. Rust thuần, không cần cửa sổ, test được.
 
 pub mod batch;
+pub mod care;
 pub mod cleanup;
 pub mod defender;
 pub mod doctor;
