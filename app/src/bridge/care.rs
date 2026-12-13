@@ -251,4 +251,68 @@ mod tests {
         }
         assert!(!allowed("Kingsoft", r"Office\Other"));
     }
+
+    // Máy ảo Windows dùng một lần của CI. Không chạm cấu hình ứng dụng đã cài.
+    #[cfg(windows)]
+    #[test]
+    fn registry_roundtrip_on_ci() {
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+            return;
+        }
+        let id = format!(
+            "PCToolFixture{}{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let src = key(&id, "Original");
+        let dst = backup(&id, "Original");
+        let target = key(&id, "Restored");
+        assert!(read(&src).is_none() && read(&dst).is_none() && read(&target).is_none());
+        let cancel = CancelToken::new();
+        let fixture = format!(r"HKCU\{src}\Settings");
+        let reg = windows_path(r"System32\reg.exe");
+        let output = SystemProcessRunner
+            .run(
+                &reg.to_string_lossy(),
+                &[
+                    "add",
+                    &fixture,
+                    "/v",
+                    "Theme",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    "Tiếng Việt",
+                ],
+                Duration::from_secs(15),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(output.exit_code, 0, "{}", output.error);
+        let first = CopySettings {
+            src: src.clone(),
+            dst: dst.clone(),
+            restore: false,
+        };
+        let result = first.execute(&mut |_| {}, &cancel).unwrap();
+        assert!(result.is_success(), "{}", result.message);
+        assert!(first.verify(&cancel).unwrap());
+        assert!(read(&marker(&dst)).is_some());
+        assert!(!first.execute(&mut |_| {}, &cancel).unwrap().is_success());
+        let back = CopySettings {
+            src: dst,
+            dst: target.clone(),
+            restore: true,
+        };
+        assert!(back.execute(&mut |_| {}, &cancel).unwrap().is_success());
+        assert!(back.verify(&cancel).unwrap());
+        assert_eq!(
+            read(&format!(r"{target}\Settings")).unwrap().text("Theme"),
+            "Tiếng Việt"
+        );
+        assert!(!back.execute(&mut |_| {}, &cancel).unwrap().is_success());
+    }
 }

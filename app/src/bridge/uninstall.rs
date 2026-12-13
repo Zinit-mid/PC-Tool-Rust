@@ -441,8 +441,11 @@ pub fn preflight(
             let data=runner.run(r#"
 $ErrorActionPreference='Stop'
 Get-Process | ForEach-Object { try { if ($_.Path) { "$($_.ProcessName)|$($_.Path)" } } catch {} }
-Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' -and $_.PathName } | ForEach-Object { "$($_.Name)|$($_.PathName.Replace('"',''))" }
+try {
+ Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' -and $_.PathName } | ForEach-Object { "$($_.Name)|$($_.PathName.Replace('"',''))" }
+} catch { 'SERVICES_UNAVAILABLE' }
 "#,cancel)?;
+            if data.output.lines().any(|s| s.trim()=="SERVICES_UNAVAILABLE"){unknown.push("Dịch vụ Windows (không đủ quyền đọc)".to_string());}
             let paths:Vec<_>=data.output.lines().filter_map(|l| l.split_once('|')).map(|(n,p)|(n,p.to_lowercase())).collect();
             for p in apps {
                 cancel.check()?;
@@ -810,6 +813,30 @@ mod tests {
         let d = load(&st, &Arc::new(fake));
         assert_eq!(d["rows"].as_array().unwrap().len(), 3);
         assert!(d["warning"].as_str().unwrap().contains("Store"));
+    }
+
+    #[test]
+    fn preflight_checks_whole_batch_without_replacing_list() {
+        let dir = TempDir::new("un-preflight");
+        let st = state(&dir);
+        let svc = Arc::new(FakeUninstall::new(vec![]));
+        let d = load(&st, &svc);
+        let token = d["token"].as_u64().unwrap();
+        let ids = [index_of(&d, "Cool App"), index_of(&d, "Gone Tool")];
+        let runner: Arc<dyn ScriptRunner> = Arc::new(|_: &str, _: &CancelToken| {
+            ok(
+                "Cool|C:\\Apps\\Cool App\\cool.exe\nOther|C:\\Apps\\Cool App 2\\app.exe\nSERVICES_UNAVAILABLE",
+            )
+        });
+        let sink = RecordingSink::new();
+        let id = preflight(&st, sink.clone(), runner, token, &ids).unwrap();
+        let (outcome, msg, result) = last(&sink, id);
+        assert_eq!(outcome, "succeeded", "{msg}");
+        let data = result.unwrap();
+        assert_eq!(data[0], serde_json::json!(["Cool App — Cool"]));
+        assert_eq!(data[1].as_array().unwrap().len(), 2);
+        assert!(list(&st, token).is_ok());
+        assert_eq!(svc.executed.load(Ordering::SeqCst), 0);
     }
 
     #[test]
