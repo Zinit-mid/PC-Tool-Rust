@@ -233,9 +233,36 @@ pub fn arrange(mut groups: Vec<DuplicateGroup>, rule: KeepRule) -> Vec<Duplicate
 /// File vẫn y như lúc quét (còn đó, cùng dung lượng, cùng giờ sửa).
 pub(crate) fn unchanged(f: &FileEntry) -> bool {
     match fs_util::link_meta(&f.path) {
-        Ok(m) => m.is_file() && m.len() == f.len && m.modified().ok() == Some(f.modified),
+        Ok(m) => {
+            !fs_util::is_link(&m)
+                && m.is_file()
+                && m.len() == f.len
+                && m.modified().ok() == Some(f.modified)
+        }
         Err(_) => false,
     }
+}
+
+// Không tin riêng dung lượng và thời gian sửa. Đọc từng khối để nút Dừng
+// vẫn phản hồi khi kiểm tra video lớn.
+fn matches_scan(f: &FileEntry, hash: &str, cancel: &CancelToken) -> bool {
+    use std::io::Read;
+    if cancel.is_cancelled() || !unchanged(f) {
+        return false;
+    }
+    let Ok(mut input) = std::fs::File::open(&f.path) else {
+        return false;
+    };
+    let mut sha = crate::sha256::Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    while !cancel.is_cancelled() {
+        match input.read(&mut buffer) {
+            Ok(0) => return unchanged(f) && crate::sha256::to_hex(&sha.finish()) == hash,
+            Ok(n) => sha.update(&buffer[..n]),
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 /// Dạng `yyyyMMdd-HHmm` cho tên thư mục.
@@ -292,10 +319,20 @@ impl DuplicateMoveFix {
             }
         }
         let now = now.unwrap_or_else(crate::framework::local_time::now);
-        let folder = PathBuf::from(format!(
+        let base = PathBuf::from(format!(
             "{root}\\{FOLDER_PREFIX}Trung_{}",
             stamp_minutes(&now)
         ));
+        let folder = (0..10000)
+            .map(|i| {
+                if i == 0 {
+                    base.clone()
+                } else {
+                    PathBuf::from(format!("{}-{i}", base.display()))
+                }
+            })
+            .find(|p| matches!(p.try_exists(), Ok(false)))
+            .ok_or("Không tìm được thư mục trống để lưu file trùng.")?;
         Ok(Self {
             title: format!("Chuyển các file trùng trong {root}"),
             root,
@@ -360,8 +397,13 @@ impl Fix for DuplicateMoveFix {
         progress: &mut dyn FnMut(&str),
         cancel: &CancelToken,
     ) -> Result<FixResult, Error> {
-        std::fs::create_dir_all(&self.folder)
+        cancel.check()?;
+        std::fs::create_dir(&self.folder)
             .map_err(|e| Error::other(format!("Không tạo được thư mục chứa: {e}")))?;
+        // Lưu ánh xạ trước khi di chuyển. Nếu mất điện có thể đối chiếu với file còn trong thư mục.
+        use std::io::Write;
+        let mut journal = std::fs::File::create_new(self.folder.join("khoi-phuc.tsv"))
+            .map_err(|e| Error::other(format!("Không tạo được nhật ký khôi phục: {e}")))?;
         let mut rows = Vec::new();
         let mut state = self.state.lock().unwrap();
         let (mut skipped, mut i) = (0usize, 0usize);
@@ -373,7 +415,7 @@ impl Fix for DuplicateMoveFix {
                 break;
             }
             // Bản giữ lại đã mất/đổi: không đụng bản nào trong nhóm.
-            if !unchanged(g.keep()) {
+            if !matches_scan(g.keep(), &g.hash, cancel) {
                 skipped += g.files.len() - 1;
                 continue;
             }
@@ -382,7 +424,10 @@ impl Fix for DuplicateMoveFix {
                     result = Err(e);
                     break 'groups;
                 }
-                if !unchanged(f) {
+                if !matches_scan(f, &g.hash, cancel)
+                    || !unchanged(g.keep())
+                    || cancel.is_cancelled()
+                {
                     skipped += 1;
                     continue;
                 }
@@ -392,6 +437,24 @@ impl Fix for DuplicateMoveFix {
                 if dest.exists() {
                     skipped += 1;
                     continue;
+                }
+                if let Err(e) = writeln!(
+                    journal,
+                    "{}\t{}\t{}",
+                    f.path.display(),
+                    dest.display(),
+                    g.hash
+                )
+                .and_then(|_| journal.sync_data())
+                {
+                    result = Err(Error::other(format!(
+                        "Đã dừng vì không ghi được nhật ký khôi phục: {e}"
+                    )));
+                    break 'groups;
+                }
+                if let Err(e) = cancel.check() {
+                    result = Err(e);
+                    break 'groups;
                 }
                 match std::fs::rename(&f.path, &dest) {
                     Ok(()) => {
@@ -409,6 +472,7 @@ impl Fix for DuplicateMoveFix {
         fs_util::write_moves_csv(&self.folder.join("vi-tri-cu.csv"), &rows)
             .map_err(|e| Error::other(format!("Không ghi được vi-tri-cu.csv: {e}")))?;
         result?;
+        cancel.check()?;
 
         let moved = state.moved_to.len();
         if moved == 0 {
@@ -513,7 +577,7 @@ impl Fix for DuplicateTrashFix {
         let mut first_error: Option<String> = None;
         'groups: for g in &self.groups {
             cancel.check()?;
-            if !unchanged(g.keep()) {
+            if !matches_scan(g.keep(), &g.hash, cancel) {
                 skipped += g.files.len() - 1;
                 continue;
             }
@@ -521,7 +585,10 @@ impl Fix for DuplicateTrashFix {
                 if cancel.is_cancelled() {
                     break 'groups;
                 }
-                if !unchanged(f) {
+                if !matches_scan(f, &g.hash, cancel)
+                    || !unchanged(g.keep())
+                    || cancel.is_cancelled()
+                {
                     skipped += 1;
                     continue;
                 }
@@ -786,6 +853,31 @@ mod tests {
         let csv = std::fs::read_to_string(fix.quarantine_folder().join("vi-tri-cu.csv")).unwrap();
         assert!(csv.contains(&b.display().to_string()));
         assert!(csv.contains(&c.display().to_string()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_size_same_timestamp_but_changed_bytes_and_existing_folder() {
+        let t = TestDir::new("dup-safe");
+        file_created(&t, "a.bin", 7, 2020);
+        let b = file_created(&t, "b.bin", 7, 2022);
+        let groups = scan(&t.path, &CancelToken::new()).unwrap();
+        let old = groups[0].extras()[0].modified;
+        let first =
+            DuplicateMoveFix::new(&s(&t), groups.clone(), Some(time(2026, 11, 21, 10, 0))).unwrap();
+        std::fs::create_dir(first.quarantine_folder()).unwrap();
+        let second =
+            DuplicateMoveFix::new(&s(&t), groups, Some(time(2026, 11, 21, 10, 0))).unwrap();
+        assert_ne!(first.quarantine_folder(), second.quarantine_folder());
+        std::fs::write(&b, [8; 2048]).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&b)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(exec(&second, REAL).outcome, FixOutcome::Failed);
+        assert!(b.exists());
     }
 
     #[cfg(windows)]
