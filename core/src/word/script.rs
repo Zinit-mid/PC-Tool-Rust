@@ -43,14 +43,26 @@ fn b64(p: &Path) -> String {
 pub const FIND_OWN_WORD_FN: &str = r#"
 function Find-PcToolWord([int[]]$before, [long]$since) {
   $cands = @()
-  foreach ($p in @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)) {
+  $uncertain = $false
+  $snapshot = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
+  foreach ($p in $snapshot) {
     if ($before -contains $p.Id) { continue }
     $st = 0L
-    try { $st = $p.StartTime.ToUniversalTime().Ticks } catch { continue }
+    try { $st = $p.StartTime.ToUniversalTime().Ticks } catch { $uncertain = $true; continue }
     if ($st -lt $since) { continue }
     $cl = ''
     try { $cl = [string](Get-CimInstance Win32_Process -Filter ('ProcessId=' + [int]$p.Id)).CommandLine } catch { }
+    if ([string]::IsNullOrWhiteSpace($cl)) { $uncertain = $true; continue }
     if ($cl -match '(?i)[/-]automation') { $cands += $p }
+  }
+  if ($uncertain) { $script:pctoolCands = 2; return $null }
+  if ($cands.Count -eq 1) {
+    $ids = @($snapshot | ForEach-Object { $_.Id })
+    $current = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
+    if ($current.Count -ne $ids.Count -or @($current | Where-Object { $ids -notcontains $_.Id }).Count -gt 0) {
+      $script:pctoolCands = 2
+      return $null
+    }
   }
   $script:pctoolCands = $cands.Count
   if ($cands.Count -eq 1) { return $cands[0] }

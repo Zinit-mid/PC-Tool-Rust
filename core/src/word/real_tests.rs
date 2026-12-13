@@ -2,7 +2,7 @@
 //! - PDFium thật: xem trước PDF tự tạo (chữ, scan, lẫn lộn, hai cột, bảng, danh sách, lỗi dấu) và
 //!   kiểm tra sau khi chuyển, với "Word giả" chép một file PDF thật làm kết quả.
 //! - PowerShell thật (chỉ Windows): đoạn lệnh viết đúng cú pháp; đoạn đóng Word chỉ đóng đúng
-//!   tiến trình đã ghi (thử với một "WINWORD.EXE" giả là bản chép của cmd.exe); chạy thật đoạn
+//!   tiến trình đã ghi (thử với một "PCTWORDTEST.EXE" giả là bản chép của cmd.exe); chạy thật đoạn
 //!   chuyển trên máy KHÔNG có Word thì báo "chưa cài Microsoft Word" và dọn sạch.
 //!
 //! Hành vi của Word thật (chuyển, treo, hộp thoại ẩn) KHÔNG kiểm được ở đây.
@@ -315,7 +315,8 @@ mod windows {
     use crate::system::{PowerShellRunner, ScriptRunner};
     use crate::word::job::PowerShellWordRunner;
     use crate::word::script::{
-        FIND_OWN_WORD_FN, KillOutcome, ScriptPaths, WordOwner, convert_script, kill_script,
+        KillOutcome, ScriptPaths, WordOwner, convert_script, find_own_fn, kill_script,
+        kill_script_for,
     };
     use std::process::{Child, Command, Stdio};
 
@@ -370,9 +371,9 @@ mod windows {
         assert_parses(&dir, "dong-chua-ro.ps1", &unknown);
     }
 
-    /// "WINWORD.EXE" giả: bản chép của cmd.exe, chờ ở chế độ /k với stdin giữ mở.
+    /// "PCTWORDTEST.EXE" giả: bản chép của cmd.exe, chờ ở chế độ /k với stdin giữ mở.
     fn fake_winword(dir: &TestDir, automation: bool) -> Child {
-        let exe = dir.join("WINWORD.EXE");
+        let exe = dir.join("PCTWORDTEST.EXE");
         if !exe.is_file() {
             std::fs::copy(
                 crate::system::process::windows_path(r"System32\cmd.exe"),
@@ -409,7 +410,7 @@ mod windows {
     }
 
     fn kill(owner: &WordOwner) -> KillOutcome {
-        KillOutcome::parse(&ps(&kill_script(owner).unwrap())).unwrap()
+        KillOutcome::parse(&ps(&kill_script_for(owner, "PCTWORDTEST").unwrap())).unwrap()
     }
 
     fn alive(c: &mut Child) -> bool {
@@ -421,16 +422,17 @@ mod windows {
     fn closes_only_the_recorded_word_process() {
         let dir = TestDir::new("word-real-kill");
         let since = now_ticks();
+        let finder = find_own_fn("PCTWORDTEST");
 
         // Tìm Word mới có /Automation.
         let mut a = fake_winword(&dir, true);
         let found = ps(&format!(
-            "{FIND_OWN_WORD_FN}\n$p = Find-PcToolWord @() {since}\nif ($p) {{ $p.Id }} else {{ 'NULL' }}"
+            "{finder}\n$p = Find-PcToolWord @() {since}\nif ($p) {{ $p.Id }} else {{ 'NULL' }}"
         ));
         assert_eq!(found.trim(), a.id().to_string());
         // Có trong danh sách "có trước" thì không phải của mình.
         let found = ps(&format!(
-            "{FIND_OWN_WORD_FN}\n$p = Find-PcToolWord @({}) {since}\nif ($p) {{ $p.Id }} else {{ 'NULL' }}",
+            "{finder}\n$p = Find-PcToolWord @({}) {since}\nif ($p) {{ $p.Id }} else {{ 'NULL' }}",
             a.id()
         ));
         assert_eq!(found.trim(), "NULL");
