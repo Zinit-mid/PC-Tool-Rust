@@ -22,6 +22,9 @@ pub const NO_UPDATE: &str = "Chưa có thông tin bản mới. Hãy bấm Kiểm
 /// Những gì cần từ máy. Bản thật: [`RealUpdate`]; test dùng bản giả.
 pub trait UpdateServices: Send + Sync {
     fn downloader(&self) -> Box<dyn Downloader>;
+    fn probe_startup(&self) -> bool {
+        false
+    }
     /// Đường dẫn file exe đang chạy.
     fn exe_path(&self) -> Result<PathBuf, String>;
     fn current(&self) -> Version;
@@ -32,6 +35,9 @@ pub trait UpdateServices: Send + Sync {
 pub struct RealUpdate;
 
 impl UpdateServices for RealUpdate {
+    fn probe_startup(&self) -> bool {
+        true
+    }
     fn downloader(&self) -> Box<dyn Downloader> {
         Box::new(UpdateDownloader::default())
     }
@@ -134,6 +140,11 @@ pub fn preview_install(state: &AppState, svc: &dyn UpdateServices) -> Result<Fix
         &stamp(),
         svc.downloader(),
     )?;
+    let fix = if svc.probe_startup() {
+        fix.with_startup_probe(Box::new(pctool_core::system::SystemProcessRunner))
+    } else {
+        fix
+    };
     pending.exe = Some(exe);
     drop(slot);
     Ok(fixes::preview(state, Box::new(fix)))

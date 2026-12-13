@@ -89,6 +89,9 @@ fn ping() -> &'static str {
 fn bao_san_sang(app: AppHandle, self_test: State<'_, SelfTest>, ok: bool, loi: Option<String>) {
     if ok {
         logger::info("Giao diện đã sẵn sàng.");
+        if !self_test.0 {
+            app_update::cleanup_on_start(&RealUpdate);
+        }
         pctool_core::perf::PerfTimer::record(
             "Mở app (tới lúc giao diện sẵn sàng)",
             pctool_core::perf::PerfTimer::since_process_start(),
@@ -1627,7 +1630,6 @@ pub fn run() {
                 "Mở Tool PC {} (giao diện Tauri).",
                 app_update::version_text()
             ));
-            app_update::cleanup_on_start(&RealUpdate);
             if self_test {
                 logger::info("Chạy tự kiểm (--tu-kiem).");
                 std::thread::spawn(|| {

@@ -337,6 +337,7 @@ pub struct UpdateFix {
     stamp: String,
     title: String,
     downloader: Box<dyn Downloader>,
+    startup_probe: Option<Box<dyn ProcessRunner>>,
 }
 
 impl UpdateFix {
@@ -366,7 +367,13 @@ impl UpdateFix {
             info,
             stamp: stamp.into(),
             downloader,
+            startup_probe: None,
         })
+    }
+
+    pub fn with_startup_probe(mut self, runner: Box<dyn ProcessRunner>) -> Self {
+        self.startup_probe = Some(runner);
+        self
     }
 
     pub fn exe(&self) -> &Path {
@@ -438,6 +445,12 @@ impl Fix for UpdateFix {
             let _ = std::fs::remove_file(&new);
             return Err(e);
         }
+        if old.exists() {
+            let _ = std::fs::remove_file(&new);
+            return Ok(FixResult::failed(
+                "Đã có bản sao lưu cùng tên. Hãy thử lại sau.",
+            ));
+        }
         progress("Đang thay file...");
         if let Err(e) = std::fs::rename(&self.exe, &old) {
             let _ = std::fs::remove_file(&new);
@@ -455,6 +468,46 @@ impl Fix for UpdateFix {
                     old.display()
                 ),
             }));
+        }
+        if let Some(probe) = &self.startup_probe {
+            progress("Đang tự kiểm tra giao diện bản mới. Bản cũ vẫn được giữ lại…");
+            let check = verify_file(&self.exe, self.info.size, &self.info.sha256)
+                .map_err(Error::other)
+                .and_then(|()| {
+                    probe.run(
+                        &self.exe.to_string_lossy(),
+                        &["--tu-kiem"],
+                        Duration::from_secs(135),
+                        cancel,
+                    )
+                })
+                .and_then(|r| {
+                    if r.timed_out || r.exit_code != 0 {
+                        Err(Error::other(format!(
+                            "Bản mới không vượt qua tự kiểm tra (mã {}).",
+                            r.exit_code
+                        )))
+                    } else {
+                        cancel.check()?;
+                        verify_file(&self.exe, self.info.size, &self.info.sha256)
+                            .map_err(Error::other)
+                    }
+                });
+            if let Err(reason) = check {
+                progress("Đang khôi phục bản cũ…");
+                // Thay thế trực tiếp để không bỏ trống đường dẫn nếu bản mới còn bị khóa.
+                if let Err(e) = std::fs::rename(&old, &self.exe) {
+                    return Ok(FixResult::failed(format!(
+                        "Tự kiểm tra thất bại. Không tự khôi phục được ({e}). Bản cũ nằm tại {}",
+                        old.display()
+                    )));
+                }
+                logger::info("Đã khôi phục bản cũ sau khi tự kiểm tra thất bại hoặc bị dừng.");
+                return match reason {
+                    Error::Cancelled => Err(Error::Cancelled),
+                    Error::Other(m) => Ok(FixResult::failed(format!("{m} Đã khôi phục bản cũ."))),
+                };
+            }
         }
         logger::info(&format!(
             "Đã cập nhật Tool PC lên bản {} (bản cũ: {}).",
@@ -790,6 +843,25 @@ mod tests {
         assert!(t.path.join("pctool.exe.old-abc").exists());
         assert!(t.path.join("ghi-chu.txt").exists());
         assert!(exe.exists());
+    }
+
+    #[test]
+    fn failed_startup_restores_previous_binary() {
+        let t = TestDir::new("upd-rollback");
+        let data = exe_bytes(1_300_000);
+        let (exe, info) = setup(&t, &data, "0.1.30");
+        let old = std::fs::read(&exe).unwrap();
+        let (d, _) = fake(vec![(info.url.clone(), data)]);
+        let probe = crate::system::test_doubles::FakeProcessRunner::returning(Err(Error::other(
+            "Lỗi khởi động",
+        )));
+        let fix = UpdateFix::new(&exe, info, Version(0, 1, 29), "20261213140000", d)
+            .unwrap()
+            .with_startup_probe(Box::new(probe));
+        let result = fix.execute(&mut |_| {}, &CancelToken::new()).unwrap();
+        assert!(!result.is_success());
+        assert!(result.message.contains("Đã khôi phục"));
+        assert_eq!(std::fs::read(exe).unwrap(), old);
     }
 
     #[test]
