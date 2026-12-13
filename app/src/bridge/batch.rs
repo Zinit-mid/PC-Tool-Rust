@@ -8,12 +8,23 @@ pub struct BatchFix {
     /// Động từ trong thông báo: "dọn", "cài", "gỡ".
     verb: &'static str,
     /// Tên mục + cách sửa của mục đó.
+    skipped: Vec<String>,
     items: Vec<(String, Box<dyn Fix>)>,
 }
 
 impl BatchFix {
     pub fn new(title: String, verb: &'static str, items: Vec<(String, Box<dyn Fix>)>) -> Self {
-        Self { title, verb, items }
+        Self {
+            title,
+            verb,
+            items,
+            skipped: Vec::new(),
+        }
+    }
+
+    pub fn with_skipped(mut self, skipped: Vec<String>) -> Self {
+        self.skipped = skipped;
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -34,6 +45,7 @@ impl Fix for BatchFix {
         self.items
             .iter()
             .flat_map(|(name, f)| f.actions().into_iter().map(move |a| format!("{name}: {a}")))
+            .chain(self.skipped.iter().map(|s| format!("Bỏ qua: {s}")))
             .collect()
     }
 
@@ -53,7 +65,8 @@ impl Fix for BatchFix {
         let verb = self.verb;
         let n = self.items.len();
         let mut done = Vec::new();
-        let mut failed = Vec::new();
+        let mut failed = self.skipped.clone();
+        let mut uncertain = Vec::new();
         for (i, (name, f)) in self.items.iter().enumerate() {
             if cancel.is_cancelled() {
                 // Báo rõ mục nào đã xong trước khi dừng (nhật ký + tiến độ).
@@ -73,7 +86,41 @@ impl Fix for BatchFix {
                 i + 1,
                 i * 100 / n.max(1)
             ));
-            let r = f.execute(progress, cancel)?;
+            let r = match f.execute(progress, cancel) {
+                Ok(r) => r,
+                Err(Error::Other(m)) if verb == "gỡ" => FixResult::failed(m),
+                Err(e) => return Err(e),
+            };
+            if r.outcome == FixOutcome::Cancelled {
+                return Err(Error::Cancelled);
+            }
+            if verb == "gỡ" && r.outcome == FixOutcome::Succeeded {
+                progress(&format!("Đang kiểm tra {name}…"));
+                let issue = match f.verify(cancel) {
+                    Ok(true) => None,
+                    Ok(false) => {
+                        Some("vẫn còn trong danh sách, có thể cần khởi động lại".to_owned())
+                    }
+                    Err(Error::Cancelled) => return Err(Error::Cancelled),
+                    Err(Error::Other(m)) => Some(m),
+                };
+                if let Some(reason) = issue {
+                    let line = format!("{name}: {reason} ({})", r.message);
+                    logger::info(&line);
+                    progress(&line);
+                    uncertain.push(line);
+                    continue;
+                }
+                done.push(format!("{name}: đã xác minh"));
+                progress(&format!("Đã xác minh gỡ {name}"));
+                continue;
+            }
+            if verb == "gỡ"
+                && matches!(r.outcome, FixOutcome::Unverified | FixOutcome::StillPresent)
+            {
+                uncertain.push(format!("{name}: {}", r.message));
+                continue;
+            }
             let line = format!("{name}: {}", r.message);
             logger::info(&format!("Xong mục {}/{n}: {line}", i + 1));
             if r.outcome == FixOutcome::Succeeded {
@@ -84,6 +131,12 @@ impl Fix for BatchFix {
             }
         }
         let mut msg = format!("Đã {verb} {} mục. {}", done.len(), done.join("; "));
+        if !uncertain.is_empty() {
+            msg.push_str(&format!(" Chưa xác nhận gỡ: {}", uncertain.join("; ")));
+            if failed.is_empty() {
+                return Ok(FixResult::new(FixOutcome::Unverified, msg));
+            }
+        }
         if !failed.is_empty() {
             msg.push_str(&format!(" Không {verb} được: {}", failed.join("; ")));
             return Ok(FixResult::failed(msg));
@@ -92,6 +145,11 @@ impl Fix for BatchFix {
     }
 
     fn verify(&self, cancel: &CancelToken) -> Result<bool, Error> {
+        // Gỡ đã xác minh ngay trong execute trước khi chạy mục kế tiếp.
+        cancel.check()?;
+        if self.verb == "gỡ" {
+            return Ok(true);
+        }
         let mut all = true;
         for (_, f) in &self.items {
             all &= f.verify(cancel)?;
@@ -111,6 +169,7 @@ mod tests {
     struct Step {
         runs: Arc<AtomicUsize>,
         ok: bool,
+        verified: bool,
         cancel_after: bool,
     }
 
@@ -139,7 +198,7 @@ mod tests {
             })
         }
         fn verify(&self, _c: &CancelToken) -> Result<bool, Error> {
-            Ok(true)
+            Ok(self.verified)
         }
     }
 
@@ -148,6 +207,7 @@ mod tests {
         let f = Step {
             runs: Arc::clone(&runs),
             ok,
+            verified: true,
             cancel_after,
         };
         (Box::new(f), runs)
@@ -174,6 +234,27 @@ mod tests {
             (1, 1)
         );
         assert!(lines.iter().any(|l| l == "Đang cài mục 2/2: B (50%)"));
+    }
+
+    #[test]
+    fn still_present_is_not_counted_as_removed() {
+        let pending = Step {
+            runs: Arc::new(AtomicUsize::new(0)),
+            ok: true,
+            verified: false,
+            cancel_after: false,
+        };
+        let (next, ran) = step(true, false);
+        let batch = BatchFix::new(
+            "Gỡ".into(),
+            "gỡ",
+            vec![("A".into(), Box::new(pending)), ("B".into(), next)],
+        );
+        let result = batch.execute(&mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!(result.outcome, FixOutcome::Unverified);
+        assert!(result.message.contains("Đã gỡ 1 mục"));
+        assert!(result.message.contains("A: vẫn còn"));
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -33,6 +33,18 @@ pub struct InstalledProgram {
 }
 
 impl InstalledProgram {
+    pub(super) fn still_registered(&self) -> Result<bool, Error> {
+        let (hive, root, _) = UNINSTALL_ROOTS
+            .into_iter()
+            .find(|(h, _, wow)| h.short() == self.hive && *wow == self.wow64)
+            .ok_or_else(|| Error::other("Không xác định được nhánh Registry."))?;
+        if self.key.is_empty() || self.key.contains(['\\', '\0']) {
+            return Err(Error::other("Tên khóa gỡ không hợp lệ."));
+        }
+        RegKey::exists_checked(hive, &format!(r"{root}\{}", self.key))
+            .map_err(|e| Error::other(format!("Không đọc được khóa gỡ của {}: {e}", self.name)))
+    }
+
     /// Cùng một mục Registry (cùng nhánh, cùng khóa).
     pub fn same_entry(&self, o: &InstalledProgram) -> bool {
         self.hive == o.hive && self.wow64 == o.wow64 && self.key == o.key
@@ -430,32 +442,24 @@ impl ProgramDates {
 pub struct ProgramList;
 
 impl ProgramList {
-    /// Hai mục cùng tên + cùng phiên bản coi là một; giữ mục gỡ được (rồi mục dung lượng lớn hơn).
+    /// Không ẩn hai bản cài có khóa gỡ khác nhau, kể cả khi trùng tên và phiên bản.
     pub fn dedupe(list: &[InstalledProgram]) -> Vec<InstalledProgram> {
-        let mut groups: Vec<((String, String), Vec<&InstalledProgram>)> = Vec::new();
+        let mut seen = std::collections::BTreeMap::new();
         for p in list {
-            let key = (p.name.trim().to_lowercase(), p.version.trim().to_string());
-            match groups.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, g)) => g.push(p),
-                None => groups.push((key, vec![p])),
+            let key = (
+                p.name.trim().to_lowercase(),
+                p.version.trim(),
+                p.hive.as_str(),
+                p.wow64,
+                p.key.to_lowercase(),
+            );
+            let best = seen.entry(key).or_insert(p);
+            let rank = |v: &InstalledProgram| (UninstallPolicy::evaluate(v).allowed, v.size_kb);
+            if rank(p) > rank(best) {
+                *best = p;
             }
         }
-        let mut out: Vec<InstalledProgram> = groups
-            .into_iter()
-            .map(|(_, g)| {
-                // Bản C#: OrderByDescending(gỡ được).ThenByDescending(dung lượng).First()
-                // => khi bằng nhau thì giữ mục xuất hiện trước.
-                let mut best = g[0];
-                for p in &g[1..] {
-                    let a = (UninstallPolicy::evaluate(p).allowed, p.size_kb);
-                    let b = (UninstallPolicy::evaluate(best).allowed, best.size_kb);
-                    if a > b {
-                        best = p;
-                    }
-                }
-                best.clone()
-            })
-            .collect();
+        let mut out: Vec<_> = seen.into_values().cloned().collect();
         out.sort_by(|a, b| cmp_ci(&a.name, &b.name));
         out
     }
@@ -748,7 +752,7 @@ pub(crate) mod tests {
     fn dedupe_keeps_removable_copy_of_same_name_and_version() {
         let mut good = disp("GameThuanViet", "3.3.2", "a");
         good.size_kb = 199_000;
-        let mut dup = disp("GameThuanViet", "3.3.2", "b");
+        let mut dup = disp("GameThuanViet", "3.3.2", "a");
         dup.is_system_component = true;
         dup.size_kb = 198_900;
         let list = ProgramList::dedupe(&[dup.clone(), good.clone()]);
@@ -756,6 +760,15 @@ pub(crate) mod tests {
         assert_eq!(list[0].key, "a");
         // đảo thứ tự vẫn giữ bản gỡ được
         assert_eq!(ProgramList::dedupe(&[good, dup])[0].key, "a");
+    }
+
+    #[test]
+    fn distinct_installations_survive_same_display_name() {
+        let a = disp("Suite", "1", "one");
+        let b = disp("Suite", "1", "two");
+        let mut c = a.clone();
+        c.wow64 = !a.wow64;
+        assert_eq!(ProgramList::dedupe(&[a, b, c]).len(), 3);
     }
 
     #[test]

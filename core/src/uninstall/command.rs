@@ -236,25 +236,28 @@ pub struct UninstallFix {
     scanner: Arc<dyn ScriptRunner>,
     poll_every: Duration,
     polls: u32,
+    native_verify: bool,
 }
 
 impl UninstallFix {
     /// Trình gỡ được chạy tối đa 30 phút.
     pub const TIMEOUT: Duration = Duration::from_secs(1800);
 
-    /// Bản thật: chạy trình gỡ trên máy này, đọc lại Registry bằng PowerShell.
+    /// Bản thật: chạy trình gỡ trên máy này, kiểm tra trực tiếp khóa gỡ.
     pub fn for_this_pc(program: InstalledProgram) -> Result<Self, String> {
-        Self::new(
+        let mut fix = Self::new(
             program,
             &windows_dir(),
             Arc::new(SystemProcessRunner),
             Arc::new(PowerShellRunner::default()),
             &|p| std::path::Path::new(p).is_file(),
-        )
+        )?;
+        fix.native_verify = true;
+        Ok(fix)
     }
 
     /// Kiểm tra lại chính sách và lệnh gỡ ngay ở đây (dù bên gọi quên kiểm tra).
-    /// Mặc định đọc lại tối đa 15 lần, cách nhau 2 giây (nhiều trình gỡ tự chạy tiếp ở nền).
+    /// Mặc định đọc lại tối đa 61 lần, cách nhau 2 giây (nhiều trình gỡ tự chạy tiếp ở nền).
     pub fn new(
         program: InstalledProgram,
         windows_dir: &str,
@@ -274,7 +277,8 @@ impl UninstallFix {
             process,
             scanner,
             poll_every: Duration::from_secs(2),
-            polls: 15,
+            polls: 61,
+            native_verify: false,
         })
     }
 
@@ -369,6 +373,12 @@ impl Fix for UninstallFix {
             self.program.name, r.exit_code
         ));
         if win_file_name(&self.command.exe).eq_ignore_ascii_case("msiexec.exe") {
+            if matches!(r.exit_code, 3010 | 1641) {
+                return Ok(FixResult::new(
+                    crate::framework::FixOutcome::Unverified,
+                    "Windows yêu cầu khởi động lại để hoàn tất. Hãy quét lại sau khi khởi động.",
+                ));
+            }
             let reason = match r.exit_code {
                 1602 => Some("Bạn đã hủy thao tác gỡ"),
                 1603 => Some("Windows Installer gặp lỗi. Hãy đóng ứng dụng rồi thử lại"),
@@ -390,12 +400,21 @@ impl Fix for UninstallFix {
     }
 
     fn verify(&self, cancel: &CancelToken) -> Result<bool, Error> {
-        for _ in 0..self.polls {
-            let now = scan_installed_programs(self.scanner.as_ref(), cancel)?;
-            if !now.iter().any(|x| x.same_entry(&self.program)) {
+        for i in 0..self.polls {
+            cancel.check()?;
+            let present = if self.native_verify {
+                self.program.still_registered()?
+            } else {
+                scan_installed_programs(self.scanner.as_ref(), cancel)?
+                    .iter()
+                    .any(|x| x.same_entry(&self.program))
+            };
+            if !present {
                 return Ok(true);
             }
-            sleep(self.poll_every, cancel)?;
+            if i + 1 < self.polls {
+                sleep(self.poll_every, cancel)?;
+            }
         }
         Ok(false)
     }

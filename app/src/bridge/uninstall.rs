@@ -350,24 +350,31 @@ pub fn preview_uninstall(
         return Err(SCAN_EXPIRED.into());
     }
     let mut batch = Vec::new();
+    let mut skipped = Vec::new();
     for i in wanted {
         let e = &all[i];
         // Kiểm tra lại ở đây, không tin dấu tick của giao diện.
         let v = e.verdict();
         if !v.allowed {
-            return Err(format!("{}: {}", e.name(), v.reason));
+            skipped.push(format!("{}: {}", e.name(), v.reason));
+            continue;
         }
         let fix = match e.clone() {
             ProgramEntry::Program(p) => svc.uninstall_fix(p),
             ProgramEntry::Store(a) => svc.store_fix(a),
+        };
+        match fix {
+            Ok(f) => batch.push((e.name().to_string(), f)),
+            Err(err) => skipped.push(format!("{}: {err}", e.name())),
         }
-        .map_err(|err| format!("{}: {err}", e.name()))?;
-        batch.push((e.name().to_string(), fix));
+    }
+    if batch.is_empty() {
+        return Err(skipped.join("; "));
     }
     let title = format!("Gỡ {} ứng dụng", batch.len());
     Ok(fixes::preview(
         state,
-        Box::new(BatchFix::new(title, "gỡ", batch)),
+        Box::new(BatchFix::new(title, "gỡ", batch).with_skipped(skipped)),
     ))
 }
 
@@ -758,7 +765,7 @@ mod tests {
             preview_uninstall(&st, svc.as_ref(), token, &[cool, 99]),
             Err(SCAN_EXPIRED.to_string())
         );
-        let blocked = preview_uninstall(&st, svc.as_ref(), token, &[cool, sys]).unwrap_err();
+        let blocked = preview_uninstall(&st, svc.as_ref(), token, &[sys]).unwrap_err();
         assert!(blocked.starts_with("Bộ phận hệ thống: "), "{blocked}");
         let many: Vec<usize> = (0..=MAX_UNINSTALL).collect();
         assert!(preview_uninstall(&st, svc.as_ref(), token, &many).is_err());
@@ -777,6 +784,15 @@ mod tests {
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         assert_eq!(last(&sink, id).0, "succeeded");
         assert_eq!(svc.executed.load(Ordering::SeqCst), 2);
+        let p = preview_uninstall(&st, svc.as_ref(), token, &[cool, sys]).unwrap();
+        assert!(
+            p.actions
+                .iter()
+                .any(|a| a.starts_with("Bỏ qua: Bộ phận hệ thống"))
+        );
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        assert_eq!(last(&sink, id).0, "failed");
+        assert_eq!(svc.executed.load(Ordering::SeqCst), 3);
     }
 
     #[test]

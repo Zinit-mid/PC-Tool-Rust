@@ -69,6 +69,11 @@ impl RegKey {
         imp::open(hive, path)
     }
 
+    /// Phân biệt khóa đã mất với lỗi quyền truy cập khi xác minh gỡ.
+    pub(crate) fn exists_checked(hive: Hive, path: &str) -> std::io::Result<bool> {
+        imp::exists_checked(hive, path)
+    }
+
     pub fn open_sub(&self, name: &str) -> Option<RegKey> {
         imp::open_sub(self, name)
     }
@@ -150,6 +155,24 @@ mod imp {
         // SAFETY: p kết thúc bằng 0; out là biến cục bộ. Thành công thì RegKey giữ và tự đóng.
         let r = unsafe { RegOpenKeyExW(parent, p.as_ptr(), 0, KEY_READ, &mut out) };
         (r == ERROR_SUCCESS && !out.is_null()).then_some(RegKey { handle: out })
+    }
+
+    pub(super) fn exists_checked(hive: Hive, path: &str) -> std::io::Result<bool> {
+        let root = match hive {
+            Hive::LocalMachine => HKEY_LOCAL_MACHINE,
+            Hive::CurrentUser => HKEY_CURRENT_USER,
+        } as Hkey;
+        let p = wide(path);
+        let mut out: Hkey = std::ptr::null_mut();
+        // SAFETY: p kết thúc bằng NUL, out sống hết lời gọi. RegKey đóng handle khi thành công.
+        match unsafe { RegOpenKeyExW(root, p.as_ptr(), 0, KEY_READ, &mut out) } {
+            ERROR_SUCCESS if !out.is_null() => {
+                drop(RegKey { handle: out });
+                Ok(true)
+            }
+            2 | 3 => Ok(false),
+            code => Err(std::io::Error::from_raw_os_error(code)),
+        }
     }
 
     pub(super) fn open(hive: Hive, path: &str) -> Option<RegKey> {
@@ -271,6 +294,9 @@ mod imp {
 mod imp {
     use super::{Hive, RegKey, RegValue};
 
+    pub(super) fn exists_checked(_: Hive, _: &str) -> std::io::Result<bool> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     pub(super) fn open(_hive: Hive, _path: &str) -> Option<RegKey> {
         None
     }
