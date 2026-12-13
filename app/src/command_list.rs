@@ -43,6 +43,8 @@ pub const COMMANDS: &[&str] = &[
     "xem_truoc_don_rac",
     "chon_thu_muc",
     "chon_file",
+    "phan_tich_dung_luong",
+    "xem_truoc_khoi_phuc_trung",
     "quet_file_trung",
     "xem_truoc_chuyen_trung",
     "xem_truoc_xoa_trung",

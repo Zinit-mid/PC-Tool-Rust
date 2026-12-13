@@ -228,6 +228,23 @@ fn duplicate_view(token: u64, root: &str, groups: &[DuplicateGroup]) -> Duplicat
 }
 
 /// Nút "Quét file trùng" (chỉ đọc). Kiểm tra thư mục TRƯỚC khi quét.
+pub fn start_usage(state: &AppState, sink: Arc<dyn EventSink>, path: &str) -> Result<u64, String> {
+    check_text(path, "Đường dẫn")?;
+    let root = folder_guard::check(path)?;
+    state.jobs.start_timed(
+        sink,
+        JobKind::ReadOnly,
+        "Phân tích dung lượng",
+        move |progress, cancel| {
+            progress("Đang cộng dung lượng các file đọc được…");
+            read_output(
+                duplicates::usage(Path::new(&root), cancel),
+                "Đã phân tích dung lượng.",
+            )
+        },
+    )
+}
+
 pub fn start_duplicate_scan(
     state: &AppState,
     sink: Arc<dyn EventSink>,
@@ -270,7 +287,9 @@ pub fn preview_duplicate_move(
     let Some(ScanData::Duplicates { root, groups }) = state.scans.get(token) else {
         return Err(SCAN_EXPIRED.into());
     };
-    let fix = DuplicateMoveFix::new(&root, groups, None)?.keeping(keep_rule(keep_newest));
+    let fix = DuplicateMoveFix::new(&root, groups, None)?
+        .keeping(keep_rule(keep_newest))
+        .with_recovery(Arc::clone(&state.recovery));
     Ok(fixes::preview(state, Box::new(fix)))
 }
 

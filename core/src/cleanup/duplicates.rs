@@ -288,6 +288,7 @@ pub struct DuplicateMoveFix {
     keep: KeepRule,
     folder: PathBuf,
     title: String,
+    recovery: Option<Arc<Recovery>>,
     state: Mutex<MoveState>,
 }
 
@@ -339,6 +340,7 @@ impl DuplicateMoveFix {
             groups,
             keep: KeepRule::Oldest,
             folder,
+            recovery: None,
             state: Mutex::new(MoveState::default()),
         })
     }
@@ -347,6 +349,11 @@ impl DuplicateMoveFix {
     pub fn keeping(mut self, rule: KeepRule) -> Self {
         self.groups = arrange(std::mem::take(&mut self.groups), rule);
         self.keep = rule;
+        self
+    }
+
+    pub fn with_recovery(mut self, recovery: Arc<Recovery>) -> Self {
+        self.recovery = Some(recovery);
         self
     }
 
@@ -459,6 +466,16 @@ impl Fix for DuplicateMoveFix {
                 match std::fs::rename(&f.path, &dest) {
                     Ok(()) => {
                         rows.push((f.path.display().to_string(), dest.display().to_string()));
+                        if let Some(history) = &self.recovery {
+                            history.0.lock().unwrap().push(RecoveryItem {
+                                source: FileEntry {
+                                    path: dest.clone(),
+                                    ..f.clone()
+                                },
+                                original: f.path.clone(),
+                                hash: g.hash.clone(),
+                            });
+                        }
                         state.moved_to.push(dest);
                     }
                     Err(_) => skipped += 1,
@@ -633,6 +650,175 @@ impl Fix for DuplicateTrashFix {
     }
 }
 
+// Chỉ dùng đường dẫn đã chuyển thật trong phiên hiện tại. Không nhận đường dẫn
+// từ giao diện hay đọc lại đường dẫn trong các file nhật ký có thể bị chỉnh sửa.
+#[derive(Clone)]
+struct RecoveryItem {
+    source: FileEntry,
+    original: PathBuf,
+    hash: String,
+}
+
+#[derive(Default)]
+pub struct Recovery(Mutex<Vec<RecoveryItem>>);
+
+pub struct RestoreDuplicates {
+    items: Vec<RecoveryItem>,
+    history: Arc<Recovery>,
+    restored: Mutex<Vec<PathBuf>>,
+}
+
+impl Recovery {
+    pub fn preview(self: &Arc<Self>) -> Result<RestoreDuplicates, String> {
+        let items = self.0.lock().unwrap();
+        let folder = items
+            .last()
+            .and_then(|x| x.source.path.parent())
+            .ok_or("Chưa có lần chuyển file trùng nào cần khôi phục trong phiên này.")?;
+        Ok(RestoreDuplicates {
+            items: items
+                .iter()
+                .filter(|x| x.source.path.parent() == Some(folder))
+                .cloned()
+                .collect(),
+            history: Arc::clone(self),
+            restored: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+#[cfg(windows)]
+fn restore_without_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(existing: *const u16, new_name: *const u16) -> i32;
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let a = wide(from);
+    let b = wide(to);
+    // SAFETY: hai chuỗi UTF-16 có NUL và còn sống trong lời gọi. MoveFileW từ chối ghi đè.
+    if unsafe { MoveFileW(a.as_ptr(), b.as_ptr()) } == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_without_overwrite(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+impl Fix for RestoreDuplicates {
+    fn title(&self) -> &str {
+        "Khôi phục lần chuyển file trùng gần nhất"
+    }
+    fn actions(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "Trả {} file về vị trí cũ. Bỏ qua file đã đổi hoặc trùng tên. Không ghi đè.",
+            self.items.len()
+        )];
+        lines.extend(
+            self.items
+                .iter()
+                .take(30)
+                .map(|i| i.original.display().to_string()),
+        );
+        if self.items.len() > 30 {
+            lines.push(format!(
+                "Và {} file khác trong cùng lần chuyển.",
+                self.items.len() - 30
+            ));
+        }
+        lines
+    }
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+    fn is_undoable(&self) -> bool {
+        false
+    }
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        let mut restored = self.restored.lock().unwrap();
+        let safe_parent = |p: &Path| {
+            p.ancestors()
+                .skip(1)
+                .all(|d| fs_util::link_meta(d).is_ok_and(|m| m.is_dir() && !fs_util::is_link(&m)))
+        };
+        for item in &self.items {
+            cancel.check()?;
+            let from = &item.source.path;
+            let to = &item.original;
+            if !safe_parent(from)
+                || !safe_parent(to)
+                || !matches_scan(&item.source, &item.hash, cancel)
+            {
+                continue;
+            }
+            cancel.check()?;
+            if restore_without_overwrite(from, to).is_ok() {
+                restored.push(to.clone());
+                self.history
+                    .0
+                    .lock()
+                    .unwrap()
+                    .retain(|x| x.source.path != *from);
+                progress(&format!(
+                    "Đã khôi phục {}/{} file",
+                    restored.len(),
+                    self.items.len()
+                ));
+            }
+        }
+        cancel.check()?;
+        let msg = format!("Đã khôi phục {}/{} file.", restored.len(), self.items.len());
+        if restored.len() != self.items.len() {
+            return Ok(FixResult::failed(format!(
+                "{msg} Các file bị đổi, đang khóa hoặc trùng tên được giữ nguyên. Xem vi-tri-cu.csv."
+            )));
+        }
+        Ok(FixResult::succeeded(msg))
+    }
+    fn verify(&self, cancel: &CancelToken) -> Result<bool, Error> {
+        for i in &self.items {
+            cancel.check()?;
+            if !i.original.is_file() || i.source.path.exists() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Tổng dung lượng logic và các mục lớn nhất ở cấp đầu tiên của thư mục.
+pub fn usage(root: &Path, cancel: &CancelToken) -> Result<(u64, u64, Vec<(String, u64)>), Error> {
+    let _io = crate::perf::BackgroundIoScope::when_low_end();
+    std::fs::read_dir(root).map_err(|e| Error::other(e.to_string()))?;
+    let mut sizes = BTreeMap::<String, u64>::new();
+    let (mut total, mut count) = (0u64, 0u64);
+    fs_util::walk_files(root, true, cancel, &|_, _| true, &mut |p, m| {
+        if let Ok(rel) = p.strip_prefix(root) {
+            if let Some(name) = rel.iter().next() {
+                *sizes
+                    .entry(name.to_string_lossy().into_owned())
+                    .or_default() += m.len();
+                total += m.len();
+                count += 1;
+            }
+        }
+        true
+    })?;
+    let mut rows: Vec<_> = sizes.into_iter().collect();
+    rows.sort_by_key(|r| Reverse(r.1));
+    rows.truncate(30);
+    Ok((total, count, rows))
+}
+
 #[cfg(test)]
 mod tests {
     // Nhiều test chỉ chạy trên Windows; ngoài Windows một số hàm phụ không dùng tới.
@@ -651,7 +837,7 @@ mod tests {
         create_restore_point: false,
     };
 
-    fn exec(fix: &DuplicateMoveFix, o: FixOptions) -> FixResult {
+    fn exec(fix: &dyn Fix, o: FixOptions) -> FixResult {
         FixExecutor::new(Arc::new(FakeRestorePoints::default())).run(
             fix,
             o,
@@ -878,6 +1064,36 @@ mod tests {
             .unwrap();
         assert_eq!(exec(&second, REAL).outcome, FixOutcome::Failed);
         assert!(b.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovery_refuses_overwrite_and_can_retry() {
+        let t = TestDir::new("dup-recover");
+        file_created(&t, "a.bin", 7, 2020);
+        let b = file_created(&t, "b.bin", 7, 2022);
+        let c = CancelToken::new();
+        let (total, n, _) = usage(&t.path, &c).unwrap();
+        assert_eq!((total, n), (4096, 2));
+        let groups = scan(&t.path, &c).unwrap();
+        let history = Arc::new(Recovery::default());
+        let fix = DuplicateMoveFix::new(&s(&t), groups, None)
+            .unwrap()
+            .with_recovery(history.clone());
+        assert_eq!(exec(&fix, REAL).outcome, FixOutcome::Succeeded);
+        std::fs::write(&b, b"keep").unwrap();
+        assert_eq!(
+            exec(&history.preview().unwrap(), REAL).outcome,
+            FixOutcome::Failed
+        );
+        assert_eq!(std::fs::read(&b).unwrap(), b"keep");
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(
+            exec(&history.preview().unwrap(), REAL).outcome,
+            FixOutcome::Succeeded
+        );
+        assert_eq!(std::fs::read(&b).unwrap(), vec![7; 2048]);
+        assert!(history.preview().is_err());
     }
 
     #[cfg(windows)]

@@ -48,6 +48,7 @@ pub struct AppState {
     pub executor: Arc<FixExecutor>,
     pub log: Arc<LogBuffer>,
     /// Kết quả quét (dọn rác, file trùng, sắp xếp) giữ trong Rust theo mã.
+    pub recovery: Arc<pctool_core::cleanup::duplicates::Recovery>,
     pub scans: Arc<scans::ScanStore>,
     /// File kết quả gần nhất (video...), để nút "Mở thư mục" không phải nhận đường dẫn từ giao diện.
     pub last_output: Arc<Mutex<Option<PathBuf>>>,
@@ -71,6 +72,7 @@ impl AppState {
             pending: PendingFixes::new(),
             executor: Arc::new(FixExecutor::new(restore_points)),
             log: Arc::new(LogBuffer::new()),
+            recovery: Arc::default(),
             scans: Arc::new(scans::ScanStore::new()),
             last_output: Arc::new(Mutex::new(None)),
             word_result: Arc::new(Mutex::new(None)),

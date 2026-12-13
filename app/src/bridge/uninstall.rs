@@ -124,6 +124,7 @@ pub struct ProgramRow {
     pub version: String,
     /// "Chương trình" hoặc "Store".
     pub kind: &'static str,
+    pub installation: String,
     pub is_store: bool,
     /// Gỡ được từ PC Tool không; không thì `reason` nói vì sao.
     pub allowed: bool,
@@ -171,6 +172,23 @@ fn row(index: usize, e: &ProgramEntry) -> ProgramRow {
         size,
         version,
         kind,
+        installation: match e {
+            ProgramEntry::Program(p) => format!(
+                "{}{} · {}",
+                if p.hive == "HKCU" {
+                    "Tài khoản hiện tại"
+                } else {
+                    "Toàn máy"
+                },
+                if p.wow64 { " (32 bit)" } else { "" },
+                if p.install_location.is_empty() {
+                    &p.key
+                } else {
+                    &p.install_location
+                }
+            ),
+            ProgramEntry::Store(_) => String::new(),
+        },
         is_store,
         bloat: matches!(e, ProgramEntry::Store(a) if suggest_bloat(a)),
         allowed: v.allowed,

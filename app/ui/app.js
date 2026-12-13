@@ -56,6 +56,9 @@ const app = {
   settings: null,
   /** Mã việc → hàm nhận sự kiện. */
   jobListeners: new Map(),
+  early: new Map(),
+  active: new Map(),
+  recent: [],
   /** Trang đang mở (null: Trang chủ). */
   page: null,
   /** Kết quả ô Tình trạng nhanh (đọc lại khi bấm "Đọc lại"). */
@@ -202,7 +205,17 @@ async function runFix(preview, container) {
 }
 
 /** Vẽ khung tiến độ của một việc chạy nền; trả về Promise của sự kiện "xong". */
+// Một việc rất nhanh có thể hoàn tất trước khi invoke trả mã về giao diện.
+function bindJob(id, fn) {
+  app.jobListeners.set(id, fn);
+  const ev = app.early.get(id);
+  app.early.delete(id);
+  if (ev) queueMicrotask(() => fn(ev));
+}
+
 function watchJob(jobId, container, title) {
+  const entry = { id: jobId, title, start: Date.now(), text: "Đang bắt đầu…" };
+  app.active.set(jobId, entry);
   const fill = el("div", { class: "job-bar-fill" });
   const bar = el("div", { class: "job-bar busy" }, fill);
   const text = el("div", { class: "job-text" }, "Đang bắt đầu...");
@@ -218,8 +231,9 @@ function watchJob(jobId, container, title) {
   container.append(box);
 
   return new Promise((resolve) => {
-    app.jobListeners.set(jobId, (ev) => {
+    bindJob(jobId, (ev) => {
       if (ev.loai === "tienDo") {
+        entry.text = ev.text;
         text.textContent = ev.text;
         if (typeof ev.percent === "number") {
           bar.classList.remove("busy");
@@ -230,6 +244,9 @@ function watchJob(jobId, container, title) {
         return;
       }
       app.jobListeners.delete(jobId);
+      app.active.delete(jobId);
+      app.recent.unshift({ ...entry, end: Date.now(), outcome: ev.outcome, text: ev.message });
+      app.recent.length = Math.min(app.recent.length, 100);
       bar.remove();
       stop.remove();
       const kind = { succeeded: "ok", simulated: "ok", blocked: "warn", cancelled: "warn",
@@ -260,7 +277,7 @@ const GROUPS = [
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive"] },
-  { title: "Khác", items: ["settings"] },
+  { title: "Khác", items: ["tasks", "settings"] },
 ];
 
 const PAGES = {
@@ -281,6 +298,7 @@ const PAGES = {
   pdf: { name: "PDF & tài liệu", desc: "Đọc chữ (OCR), chuyển Word ↔ PDF, tách / ghép / xoay trang PDF.", render: renderPdf },
   github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
   gdrive: { name: "Google Drive (rclone)", desc: "Upload / tải về file lớn Google Drive qua rclone.exe (cần mở khóa).", render: renderGDrive },
+  tasks: { name: "Tác vụ và khôi phục", desc: "Theo dõi tiến độ, dừng việc đang chạy, khôi phục file trùng và xuất báo cáo.", render: renderTasks },
   settings: { name: "Cài đặt", desc: "Chế độ an toàn, Defender, nhật ký, cập nhật.", render: renderSettings },
 };
 
@@ -321,6 +339,76 @@ function renderHome() {
     })));
   }
   return root;
+}
+
+function recoveryButton(jobs, busy) {
+  return el("button", { type: "button", onClick: () =>
+    previewAndRun("xem_truoc_khoi_phuc_trung", {}, jobs, busy) }, "Khôi phục lần chuyển gần nhất");
+}
+
+function renderTasks(container) {
+  const running = el("div", {});
+  const history = el("div", {});
+  const jobs = el("div", {});
+  const health = el("div", { class: "hint" });
+  const recovery = recoveryButton(jobs, (b) => { recovery.disabled = b; });
+  const labels = { succeeded: "Hoàn tất", failed: "Lỗi", blocked: "Bị chặn", cancelled: "Đã dừng",
+    unverified: "Chưa xác minh", stillPresent: "Vẫn còn", simulated: "Chạy thử" };
+  const summary = (v) => new Date(v.start).toLocaleTimeString("vi-VN") + " · " + v.title;
+  let prev = "";
+  function refresh() {
+    const key = [...app.active.keys()].join(",") + "/" + (app.recent[0]?.id || 0);
+    if (prev !== key) {
+      prev = key;
+      running.replaceChildren();
+      if (!app.active.size) running.append(el("p", { class: "hint" }, "Không có tác vụ đang chạy."));
+      for (const v of app.active.values()) {
+        const stop = el("button", { type: "button", onClick: async () => {
+          stop.disabled = true;
+          try { await invoke("dung_viec", { maViec: v.id }); stop.textContent = "Đang dừng…"; }
+          catch (e) { stop.disabled = false; await showMessage("Không dừng được", errorText(e)); }
+        } }, "Dừng");
+        running.append(el("div", { class: "row" }, el("strong", {}, summary(v)),
+          el("span", { id: "progress-" + v.id, class: "hint" }), stop));
+      }
+      history.replaceChildren();
+      if (!app.recent.length) history.append(el("p", { class: "hint" }, "Chưa có kết quả trong phiên này."));
+      for (const v of app.recent) history.append(el("details", {},
+        el("summary", {}, summary(v) + " · " + (labels[v.outcome] || v.outcome) + " · " + Math.ceil((v.end-v.start)/1000) + " giây"),
+        el("p", {}, v.text)));
+    }
+    for (const v of app.active.values()) {
+      const line = running.querySelector("#progress-" + v.id);
+      if (line) line.textContent = v.text;
+    }
+  }
+  const check = el("button", { type: "button", onClick: async () => {
+    check.disabled = true;
+    try {
+      const [pong, view, lines] = await Promise.all([invoke("ping"), invoke("lay_cai_dat"), invoke("lay_nhat_ky")]);
+      if (pong !== "pong" || !view.version || !Array.isArray(lines)) throw new Error("Dữ liệu trả về không hợp lệ.");
+      health.textContent = "Tool PC " + view.version + " · Giao diện, kết nối Rust và nhật ký hoạt động. " +
+        (view.readOnly ? "Cài đặt đang ở chế độ chỉ đọc." : "Đã đọc cài đặt.");
+    } catch (e) { health.textContent = errorText(e); }
+    finally { check.disabled = false; }
+  } }, "Kiểm tra ứng dụng");
+  const save = el("button", { type: "button", onClick: () => {
+    const rows = app.recent.map((v) => summary(v) + " · " + (labels[v.outcome] || v.outcome) + "\n" + v.text);
+    const data = ["Tool PC " + app.settings.version, health.textContent, ...rows].join("\n\n");
+    const url = URL.createObjectURL(new Blob(["\uFEFF", data], { type: "text/plain;charset=utf-8" }));
+    const a = el("a", { href: url, download: "Tool-PC-bao-cao.txt" });
+    container.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } }, "Xuất báo cáo phiên này");
+  container.append(el("div", { class: "card" }, el("h3", {}, "Đang chạy"), running),
+    el("div", { class: "card" }, el("h3", {}, "Khôi phục file trùng"),
+      el("p", {}, "Trả lại các file đã chuyển vào thư mục riêng trong phiên này, theo từng lần từ mới đến cũ. Không ghi đè file hiện có."),
+      recovery, el("p", { class: "hint" }, "Sau khi đóng app, xem vi-tri-cu.csv trong thư mục _PCTool_Trung_. File đã đưa vào Thùng rác được khôi phục từ Windows."), jobs),
+    el("div", { class: "card" }, el("h3", {}, "100 tác vụ gần nhất trong phiên"), history,
+      el("div", { class: "row" }, check, save), health,
+      el("p", { class: "hint" }, "Báo cáo lưu trên máy có thể chứa tên file và đường dẫn. Kiểm tra trước khi chia sẻ.")));
+  refresh();
+  const timer = setInterval(() => { if (container.isConnected) refresh(); else clearInterval(timer); }, 500);
 }
 
 function renderSettings(container) {
@@ -430,7 +518,7 @@ async function checkUpdateQuietly() {
   if (!app.settings || app.settings.version === "0.1.0") return;
   try {
     const jobId = await invoke("kiem_tra_cap_nhat");
-    app.jobListeners.set(jobId, (ev) => {
+    bindJob(jobId, (ev) => {
       if (ev.loai === "tienDo") return;
       app.jobListeners.delete(jobId);
       if (ev.outcome === "succeeded" && ev.data && ev.data.available) showUpdate(ev.data);
@@ -1085,6 +1173,8 @@ function renderSmartFolder(container) {
     el("option", { value: "old" }, "Giữ bản cũ nhất"),
     el("option", { value: "new" }, "Giữ bản mới nhất (sửa gần nhất)"));
   let lastDup = null;
+  const sizeBtn = el("button", { type: "button" }, "Phân tích dung lượng");
+  const restoreBtn = recoveryButton(jobs, (b) => busy(b));
   const planBtn = el("button", { type: "button" }, "Xem gợi ý sắp xếp");
   const sortBtn = el("button", { type: "button" }, "Sắp xếp theo loại");
   let running = false;
@@ -1092,6 +1182,8 @@ function renderSmartFolder(container) {
     running = b;
     pick.disabled = b;
     scanBtn.disabled = b || !path;
+    sizeBtn.disabled = b || !path;
+    restoreBtn.disabled = b;
     planBtn.disabled = b || !path;
     moveBtn.disabled = b || dupToken === null;
     trashBtn.disabled = b || dupToken === null;
@@ -1187,6 +1279,12 @@ function renderSmartFolder(container) {
   }
 
   scanBtn.addEventListener("click", () => read("quet_file_trung", "Tìm file trùng", showDuplicates));
+  sizeBtn.addEventListener("click", () => read("phan_tich_dung_luong", "Phân tích dung lượng", ([total, count, rows]) => {
+    result.append(el("div", { class: "card" }, el("h3", {}, formatBytesVi(total) + " · " + count + " file đọc được"),
+      el("p", { class: "hint" }, "Tối đa 30 mục lớn nhất trong thư mục. Bỏ qua liên kết và file không đọc được."),
+      el("table", { class: "findings" }, el("tbody", {}, rows.map(([name, n]) =>
+        el("tr", {}, el("td", {}, name), el("td", {}, formatBytesVi(n)), el("td", {}, total ? (100*n/total).toFixed(1) + "%" : "0%")))))));
+  }));
   planBtn.addEventListener("click", () => read("goi_y_sap_xep", "Xem gợi ý sắp xếp", showPlan));
   const keepArg = () => ({ giuMoiNhat: keepSel.value === "new" });
   moveBtn.addEventListener("click", () => change("xem_truoc_chuyen_trung", dupToken, keepArg()));
@@ -1205,8 +1303,8 @@ function renderSmartFolder(container) {
         el("li", {}, "Xóa file trùng: vào Thùng rác của Windows, lấy lại được bằng Khôi phục. " +
           "Chỉ dùng được cho ổ cứng trong máy (ổ USB / ổ mạng không có Thùng rác).")),
       el("div", { class: "row" }, pick, pathText),
-      el("div", { class: "row" }, scanBtn, keepSel),
-      el("div", { class: "row" }, moveBtn, trashBtn),
+      el("div", { class: "row" }, sizeBtn, scanBtn, keepSel),
+      el("div", { class: "row" }, moveBtn, trashBtn, restoreBtn),
       el("div", { class: "row" }, planBtn, sortBtn),
       confirmHint()),
     jobs, result);
@@ -1371,7 +1469,7 @@ function renderInstaller(container) {
     } catch (e) {
       return;
     }
-    app.jobListeners.set(jobId, (ev) => {
+    bindJob(jobId, (ev) => {
       if (ev.loai === "tienDo") return;
       app.jobListeners.delete(jobId);
       if (ev.outcome !== "succeeded" || !Array.isArray(ev.data)) return;
@@ -1565,7 +1663,7 @@ function renderUninstall(container) {
           onClick: () => select(r.index) },
           el("td", {}, box),
           el("td", {}, el("div", { class: "un-name" }, appBadge(r.name, icons.get(r.index)),
-            el("div", {}, r.name, r.allowed ? null : el("div", { class: "hint" }, r.reason)))),
+            el("div", {}, r.name, r.installation ? el("div", { class: "hint" }, r.installation) : null, r.allowed ? null : el("div", { class: "hint" }, r.reason)))),
           el("td", {}, r.publisher), el("td", {}, r.date), el("td", { class: "num" }, r.size),
           el("td", {}, r.version), el("td", {}, r.kind));
       }))));
@@ -1612,7 +1710,7 @@ function renderUninstall(container) {
   async function loadIcons(forList) {
     try {
       const id = await invoke("doc_icon_ds_go", { maDs: forList.token });
-      app.jobListeners.set(id, (ev) => {
+      bindJob(id, (ev) => {
         if (ev.loai === "tienDo") return;
         app.jobListeners.delete(id);
         if (list !== forList || !Array.isArray(ev.data)) return;
@@ -1691,6 +1789,7 @@ function renderUninstall(container) {
   uninstallBtn.addEventListener("click", async () => {
     const done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: [...ticked] }, jobs, busy);
     if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+      ticked.clear(); activityToken = leftoverToken = null; draw(); busy(false);
       jobs.append(el("p", { class: "hint" }, "Bấm \"Tải danh sách\" để xem lại. Muốn dọn thư mục còn sót: chọn dòng rồi bấm \"Quét tàn dư\"."));
     }
   });
@@ -2479,7 +2578,7 @@ async function loadSpecTicker() {
   const track = document.getElementById("spec-track");
   try {
     const id = await invoke("doc_phan_cung");
-    app.jobListeners.set(id, (ev) => {
+    bindJob(id, (ev) => {
       if (ev.loai === "tienDo") return;
       app.jobListeners.delete(id);
       const specs = ev.data && Array.isArray(ev.data.specs) ? ev.data.specs : [];
@@ -4521,6 +4620,10 @@ async function start() {
   await listen("viec", (e) => {
     const fn = app.jobListeners.get(e.payload.jobId);
     if (fn) fn(e.payload);
+    else {
+      if (app.early.size >= 16) app.early.delete(app.early.keys().next().value);
+      app.early.set(e.payload.jobId, e.payload);
+    }
   });
   await listen("nhat-ky", (e) => appendLog(e.payload));
   for (const line of await invoke("lay_nhat_ky")) appendLog(line);

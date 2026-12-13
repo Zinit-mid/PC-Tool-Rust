@@ -465,6 +465,21 @@ fn path_text(picked: Option<tauri_plugin_dialog::FilePath>) -> Result<Option<Str
 }
 
 #[tauri::command]
+fn phan_tich_dung_luong(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    duong_dan: String,
+) -> Result<u64, String> {
+    cleanup::start_usage(&state, sink(&app), &duong_dan)
+}
+
+#[tauri::command]
+fn xem_truoc_khoi_phuc_trung(state: State<'_, AppState>) -> Result<FixPreview, String> {
+    let fix = state.recovery.preview()?;
+    Ok(fixes::preview(&state, Box::new(fix)))
+}
+
+#[tauri::command]
 fn quet_file_trung(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1683,6 +1698,8 @@ pub fn run() {
             xem_truoc_don_rac,
             chon_thu_muc,
             chon_file,
+            phan_tich_dung_luong,
+            xem_truoc_khoi_phuc_trung,
             quet_file_trung,
             xem_truoc_chuyen_trung,
             xem_truoc_xoa_trung,
