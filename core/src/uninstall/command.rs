@@ -22,6 +22,7 @@ pub struct UninstallCommand {
 
 /// Các chương trình có thể chạy lệnh tùy ý: không bao giờ chạy từ lệnh gỡ.
 const BLOCKED_EXE: &[&str] = &[
+    "msiexec.exe",
     "cmd.exe",
     "powershell.exe",
     "pwsh.exe",
@@ -83,7 +84,10 @@ impl UninstallCommand {
         };
 
         // Dùng `\` cho chắc, để `C:/Windows/...` không lọt qua bước kiểm tra thư mục Windows.
-        let exe = exe.replace('/', "\\");
+        let exe = super::text::expand_env(exe).replace('/', "\\");
+        if exe.chars().any(char::is_control) || exe.contains('"') || utf16_len(&exe) > MAX_LEN {
+            return Err("Đường dẫn trình gỡ không hợp lệ.".into());
+        }
         if !is_drive_path(&exe) || exe.contains("..") {
             return Err("Đường dẫn trình gỡ không hợp lệ.".into());
         }
@@ -123,14 +127,13 @@ impl UninstallCommand {
     }
 }
 
-/// Giống regex C#
-/// `^"?(?:[A-Za-z]:\\Windows\\System32\\)?msiexec(?:\.exe)?"?\s+/[IiXx]\s*(\{GUID\})\s*$`
-/// (không phân biệt hoa thường). Trả mã `{GUID}` nếu khớp.
+/// Chỉ lấy mã sản phẩm. Không chuyển tham số Registry sang Windows Installer.
 fn msi_product_code(s: &str) -> Option<&str> {
     let mut r = s.strip_prefix('"').unwrap_or(s);
     let b = r.as_bytes();
     if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-        r = strip_prefix_ci(&r[2..], r"\Windows\System32\")?;
+        r = strip_prefix_ci(&r[2..], r"\Windows\System32\")
+            .or_else(|| strip_prefix_ci(&r[2..], r"\Windows\SysWOW64\"))?;
     }
     r = strip_prefix_ci(r, "msiexec")?;
     r = strip_prefix_ci(r, ".exe").unwrap_or(r);
@@ -142,8 +145,31 @@ fn msi_product_code(s: &str) -> Option<&str> {
     r = trimmed.strip_prefix('/')?;
     r = r.strip_prefix(['I', 'i', 'X', 'x'])?;
     let r = r.trim_start();
+    let quoted = r.starts_with('"');
+    let r = r.strip_prefix('"').unwrap_or(r);
     let guid = r.get(..38)?;
-    if !is_braced_guid(guid) || !r[38..].trim().is_empty() {
+    let tail = if quoted {
+        r[38..].strip_prefix('"')?
+    } else {
+        &r[38..]
+    };
+    // Kaspersky đăng ký /I{GUID} REMOVE=ALL [REINSTALLMODE=omus].
+    // /x đã yêu cầu gỡ toàn bộ. Bỏ cờ giao diện để người dùng xác nhận.
+    if !is_braced_guid(guid)
+        || (!tail.is_empty() && !tail.starts_with(' '))
+        || !tail.split_whitespace().all(|arg| {
+            [
+                "REMOVE=ALL",
+                "REINSTALLMODE=omus",
+                "/qn",
+                "/qb",
+                "/quiet",
+                "/passive",
+            ]
+            .iter()
+            .any(|allowed| arg.eq_ignore_ascii_case(allowed))
+        })
+    {
         return None;
     }
     Some(guid)
@@ -314,10 +340,17 @@ impl Fix for UninstallFix {
             self.program.name
         ));
         let args: Vec<&str> = self.command.args.iter().map(String::as_str).collect();
-        let r = match self
-            .process
-            .run(&self.command.exe, &args, Self::TIMEOUT, cancel)
-        {
+        // Một số trình gỡ tìm DLL và dữ liệu theo thư mục làm việc.
+        let exe = std::path::Path::new(&self.command.exe);
+        let result = match exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(dir) => self
+                .process
+                .run_in(&self.command.exe, &args, dir, Self::TIMEOUT, cancel),
+            None => self
+                .process
+                .run(&self.command.exe, &args, Self::TIMEOUT, cancel),
+        };
+        let r = match result {
             Ok(r) => r,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(Error::Other(m)) => {
@@ -335,6 +368,21 @@ impl Fix for UninstallFix {
             "Trình gỡ {} kết thúc với mã {}.",
             self.program.name, r.exit_code
         ));
+        if win_file_name(&self.command.exe).eq_ignore_ascii_case("msiexec.exe") {
+            let reason = match r.exit_code {
+                1602 => Some("Bạn đã hủy thao tác gỡ"),
+                1603 => Some("Windows Installer gặp lỗi. Hãy đóng ứng dụng rồi thử lại"),
+                1612 => Some("Thiếu bộ cài gốc. Hãy sửa chữa bằng bộ cài của hãng rồi thử lại"),
+                1618 => Some("Windows đang cài hoặc gỡ ứng dụng khác. Hãy đợi rồi thử lại"),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                return Ok(FixResult::failed(format!(
+                    "{reason} (MSI {}).",
+                    r.exit_code
+                )));
+            }
+        }
         Ok(FixResult::succeeded(format!(
             "Trình gỡ đã chạy xong (mã {}); đang kiểm tra lại.",
             r.exit_code
@@ -454,8 +502,27 @@ mod tests {
     }
 
     #[test]
+    fn wps_user_install_preserves_arguments() {
+        #[cfg(windows)]
+        {
+            let c = parse(r#""%LOCALAPPDATA%\Kingsoft\WPS Office\12.1\office6\uninst.exe" /from=controlpanel"#).unwrap();
+            assert_eq!(
+                c.exe,
+                format!(
+                    r"{}\Kingsoft\WPS Office\12.1\office6\uninst.exe",
+                    std::env::var("LOCALAPPDATA").unwrap()
+                )
+            );
+            assert_eq!(c.args, ["/from=controlpanel"]);
+        }
+    }
+
+    #[test]
     fn command_msi_becomes_interactive_uninstall() {
         for s in [
+            r"C:\WINDOWS\SysWOW64\MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB} REMOVE=ALL REINSTALLMODE=omus",
+            r"MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB} REMOVE=ALL",
+            r#"msiexec /X "{12345678-1234-1234-1234-1234567890AB}" /qn"#,
             r"MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}",
             r"MsiExec.exe /X{12345678-1234-1234-1234-1234567890AB}",
             r#""C:\Windows\System32\msiexec.exe" /x {12345678-1234-1234-1234-1234567890AB}"#,
@@ -476,6 +543,8 @@ mod tests {
     fn command_rejects_dangerous_or_odd() {
         for s in [
             "",
+            r"C:\Other\msiexec.exe /I{12345678-1234-1234-1234-1234567890AB} REMOVE=ALL",
+            r"msiexec /I{12345678-1234-1234-1234-1234567890AB} REMOVE=ALL TRANSFORMS=x",
             r"MsiExec.exe /X{NOT-A-GUID}",
             r"msiexec.exe /x {12345678-1234-1234-1234-1234567890AB} /quiet & calc",
             r"cmd.exe /c del C:\x",
