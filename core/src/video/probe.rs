@@ -232,17 +232,33 @@ pub fn parse_probe_json(json: &str) -> Result<MediaInfo, String> {
     })
 }
 
+/// Cả hai chương trình chỉ được mở file cục bộ khi đọc DAV. Nhận cả luồng
+/// H.264/H.265 thô của đầu ghi, không mở danh sách phát hoặc URL trong file.
+pub(super) const DAV_OPTIONS: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "dhav,h264,hevc,mpeg,mpegts",
+];
+
 /// Tham số ffprobe cho một file.
 pub fn probe_args(path: &Path) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "-v".into(),
         "error".into(),
         "-print_format".into(),
         "json".into(),
         "-show_format".into(),
         "-show_streams".into(),
-        path.to_string_lossy().into_owned(),
-    ]
+    ];
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dav"))
+    {
+        args.extend(DAV_OPTIONS.map(String::from));
+    }
+    args.push(path.to_string_lossy().into_owned());
+    args
 }
 
 /// Thời gian chờ ffprobe cho một file.

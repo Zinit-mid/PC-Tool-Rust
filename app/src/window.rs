@@ -828,16 +828,38 @@ async fn chon_video(app: AppHandle) -> Result<Option<String>, String> {
     path_text(picked)
 }
 
-/// Nút "Chọn nơi lưu..." (thẻ Cắt / Ghép): hộp Lưu file của Windows. Chỉ trả đường dẫn;
+/// Tách riêng để không đưa DAV vào danh sách cắt nhanh và ghép.
+#[tauri::command]
+async fn chon_video_doi_dinh_dang(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn bản ghi camera")
+        .add_filter("Video camera DAV", &["dav"])
+        .blocking_pick_file();
+    path_text(picked)
+}
+
+/// Nút "Chọn nơi lưu..." dùng chung cho các thẻ video. Chỉ trả đường dẫn;
 /// lúc xem trước Rust mới kiểm tra (đuôi đúng, không ghi đè, không thư mục hệ thống).
 #[tauri::command]
-async fn chon_noi_luu_video(app: AppHandle, ten_goi_y: String) -> Result<Option<String>, String> {
+async fn chon_noi_luu_video(
+    app: AppHandle,
+    ten_goi_y: String,
+    chi_mp4: Option<bool>,
+) -> Result<Option<String>, String> {
     let name: String = ten_goi_y
         .chars()
         .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
         .take(120)
         .collect();
-    let picked = video_filter(app.dialog().file().set_title("Chọn nơi lưu video"))
+    let dialog = app.dialog().file().set_title("Chọn nơi lưu video");
+    let dialog = if chi_mp4.unwrap_or(false) {
+        dialog.add_filter("Video MP4", &["mp4"])
+    } else {
+        video_filter(dialog)
+    };
+    let picked = dialog
         .set_file_name(if name.trim().is_empty() {
             "video.mp4"
         } else {
@@ -889,6 +911,21 @@ fn xem_truoc_cat(
         &bat_dau,
         &ket_thuc,
         cat_nhanh,
+        noi_luu.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn xem_truoc_doi_dinh_dang_video(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    duong_dan: String,
+    noi_luu: Option<String>,
+) -> Result<FixPreview, String> {
+    video::preview_convert(
+        &state,
+        services.video.as_ref(),
+        &duong_dan,
         noi_luu.as_deref(),
     )
 }
@@ -1799,10 +1836,12 @@ pub fn run() {
             xem_truoc_cai_ffmpeg,
             mo_trang_video,
             chon_video,
+            chon_video_doi_dinh_dang,
             chon_nhieu_video,
             chon_noi_luu_video,
             doc_thong_so_video,
             xem_truoc_cat,
+            xem_truoc_doi_dinh_dang_video,
             xep_video,
             kiem_tra_ghep,
             xem_truoc_ghep,

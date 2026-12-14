@@ -1,4 +1,4 @@
-//! Màn hình Cắt / ghép video.
+//! Màn hình cắt, ghép và đổi định dạng video.
 //!
 //! Đường dẫn video đến từ hộp chọn file của Windows; mỗi lần nhận, Rust kiểm tra lại (lõi
 //! `check_video`: có thật, đúng đuôi video, không phải đường dẫn mạng). Ghép phải qua bước
@@ -12,13 +12,13 @@ use pctool_core::framework::{CancelToken, Error, Fix, FixResult};
 use pctool_core::installer::InstallAppFix;
 use pctool_core::system::{ProcessRunner, SystemProcessRunner};
 use pctool_core::video::info::{
-    MAX_MERGE_FILES, check_video, fmt_seconds, human_duration, install_entry,
+    MAX_MERGE_FILES, check_dav, check_video, fmt_seconds, human_duration, install_entry,
 };
 use pctool_core::video::natural::{sort_by_date, sort_by_name};
 use pctool_core::video::probe::probe;
 use pctool_core::video::{
-    EncodeSettings, FfmpegTools, FrameRate, Orientation, Resolution, VideoCutFix, VideoMergeFix,
-    pages,
+    EncodeSettings, FfmpegTools, FrameRate, Orientation, Resolution, VideoConvertFix, VideoCutFix,
+    VideoMergeFix, pages,
 };
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +134,12 @@ pub(crate) trait MakesFile: Fix {
     fn created(&self) -> Option<PathBuf>;
 }
 
+impl MakesFile for VideoConvertFix {
+    fn created(&self) -> Option<PathBuf> {
+        self.created_path()
+    }
+}
+
 impl MakesFile for VideoCutFix {
     fn created(&self) -> Option<PathBuf> {
         self.created_path()
@@ -223,14 +229,24 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Sau khi chọn file để cắt: đọc thông số (chỉ đọc).
+/// Đọc thông số để cắt hoặc đổi định dạng. DAV chỉ được phép đọc và chuyển sang MP4.
 pub fn start_info(
     state: &AppState,
     sink: Arc<dyn EventSink>,
     svc: Arc<dyn VideoServices>,
     path: &str,
 ) -> Result<u64, String> {
-    let p = video_path(path)?;
+    check_text(path, "Đường dẫn")?;
+    let p = PathBuf::from(path);
+    let dav = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dav"));
+    let error = if dav {
+        check_dav(&p)
+    } else {
+        check_video(Some(&p))
+    };
+    if let Some(reason) = error {
+        return Err(reason);
+    }
     let t = tools(svc.as_ref())?;
     state.jobs.start_timed(
         sink,
@@ -238,13 +254,23 @@ pub fn start_info(
         "Đọc thông số video",
         move |progress, cancel| {
             progress("Đang đọc thông số video...");
-            let result =
-                probe(svc.runner().as_ref(), &t.ffprobe, &p, cancel).map(|m| VideoInfoView {
+            let result = probe(svc.runner().as_ref(), &t.ffprobe, &p, cancel).and_then(|m| {
+                if dav && m.video.is_none() {
+                    return Err(Error::other("Bản ghi DAV không có hình."));
+                }
+                Ok(VideoInfoView {
                     name: file_name(&p),
                     summary: m.summary(),
-                    duration: human_duration(m.duration),
+                    duration: if dav && m.duration == 0.0 {
+                        "Chưa rõ thời lượng".into()
+                    } else if dav {
+                        format!("Khoảng {}", human_duration(m.duration))
+                    } else {
+                        human_duration(m.duration)
+                    },
                     end_text: fmt_seconds(m.duration),
-                });
+                })
+            });
             read_output(result, "Đã đọc thông số.")
         },
     )
@@ -269,6 +295,21 @@ pub fn preview_cut(
     if let Some(place) = place {
         fix = fix.save_to(&place)?;
     }
+    Ok(fixes::preview(state, recorded(state, fix)))
+}
+
+// ---------------------------------------------------------------- Đổi định dạng
+
+pub fn preview_convert(
+    state: &AppState,
+    svc: &dyn VideoServices,
+    path: &str,
+    save_to: Option<&str>,
+) -> Result<FixPreview, String> {
+    check_text(path, "Đường dẫn")?;
+    let place = save_place(save_to)?;
+    let fix = VideoConvertFix::new(tools(svc)?, Path::new(path), place.as_deref(), svc.runner())?
+        .with_hardware_encoder(svc.hardware_encoder());
     Ok(fixes::preview(state, recorded(state, fix)))
 }
 
@@ -637,6 +678,65 @@ mod tests {
             preview_cut(&st, &none, &v, "0", "3", false, None).unwrap_err(),
             NO_FFMPEG
         );
+    }
+
+    #[test]
+    fn dav_preview_and_save_keep_source_and_existing_mp4() {
+        let dir = TempDir::new("vid-dav");
+        let st = state(&dir);
+        let svc = FakeVideo::new();
+        let sink = RecordingSink::new();
+        let v = video(&dir, "Cổng trước.DAV");
+        let old = video(&dir, "Cổng trước.mp4");
+        assert!(preview_convert(&st, svc.as_ref(), &old, None).is_err());
+        assert!(preview_convert(&st, svc.as_ref(), &"x".repeat(MAX_TEXT + 1), None).is_err());
+        assert!(preview_cut(&st, svc.as_ref(), &v, "0", "2", true, None).is_err());
+        let id = start_info(&st, sink.clone(), svc.clone(), &v).unwrap();
+        assert_eq!(last(&sink, id).2.unwrap()["name"], "Cổng trước.DAV");
+
+        let preview = || preview_convert(&st, svc.as_ref(), &v, None).unwrap();
+        let id = fixes::confirm(&st, sink.clone(), preview().token, true).unwrap();
+        assert_eq!(last(&sink, id).0, "simulated");
+        assert_eq!(svc.runner.ffmpeg_runs.load(Ordering::SeqCst), 0);
+        let id = fixes::confirm(&st, sink.clone(), preview().token, false).unwrap();
+        assert_eq!(last(&sink, id).0, "succeeded");
+        assert_eq!(std::fs::read(&v).unwrap(), b"goc");
+        assert_eq!(std::fs::read(&old).unwrap(), b"goc");
+        assert!(dir.0.join("Cổng trước (2).mp4").is_file());
+        let out = dir.0.join("ra");
+        std::fs::create_dir(&out).unwrap();
+        let chosen = out.join("Ban sao.avi");
+        let p = preview_convert(&st, svc.as_ref(), &v, chosen.to_str()).unwrap();
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        assert_eq!(last(&sink, id).0, "succeeded");
+        assert!(out.join("Ban sao.mp4").is_file());
+        assert_eq!(last_output_folder(&st).unwrap(), out);
+    }
+
+    #[test]
+    fn dav_block_or_cancel_leaves_only_input() {
+        let dir = TempDir::new("vid-dav-stop");
+        let st = state(&dir);
+        let svc = FakeVideo::new();
+        let v = video(&dir, "camera.dav");
+        let sink = RecordingSink::new();
+        let run = || {
+            let p = preview_convert(&st, svc.as_ref(), &v, None).unwrap();
+            let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+            last(&sink, id).0
+        };
+        st.settings.set_safe_mode(true);
+        assert_eq!(run(), "blocked");
+        assert_eq!(svc.runner.ffmpeg_runs.load(Ordering::SeqCst), 0);
+        st.settings.set_safe_mode(false);
+        // Đổi chế độ an toàn có tạo bản sao lưu riêng của cài đặt.
+        let before = files_in(&dir);
+        svc.runner.stop_during_ffmpeg.store(true, Ordering::SeqCst);
+        assert_eq!(run(), "cancelled");
+        assert_eq!(svc.runner.ffmpeg_runs.load(Ordering::SeqCst), 1);
+        assert_eq!(files_in(&dir), before);
+        assert_eq!(std::fs::read(v).unwrap(), b"goc");
+        assert!(last_output_folder(&st).is_err());
     }
 
     #[test]

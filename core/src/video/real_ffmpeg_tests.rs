@@ -423,3 +423,112 @@ fn real_cancel_stops_ffmpeg_and_removes_partial_file() {
     assert!(started.elapsed() < Duration::from_secs(60));
     assert_eq!(names(&d), before, "file dở phải bị xóa");
 }
+
+/// Đóng gói khung hình hoặc tiếng vào một gói DHAV có mốc thời gian của đầu ghi.
+/// Dùng dữ liệu tự tạo để kiểm tra bộ đọc DAV thật, không cần camera hoặc file riêng tư.
+fn dav_packet(buf: &mut Vec<u8>, kind: u8, n: u32, extra: &[u8], data: &[u8]) {
+    let start = buf.len();
+    let len = (32 + extra.len() + data.len()) as u32;
+    let date = (26 << 26) | (12 << 22) | (14 << 17) | (n / 10);
+    buf.extend(b"DHAV");
+    buf.extend([kind, 0, 0, 0]);
+    buf.extend(n.to_le_bytes());
+    buf.extend(len.to_le_bytes());
+    buf.extend(date.to_le_bytes());
+    buf.extend(((n * 100) as u16).to_le_bytes());
+    buf.extend([extra.len() as u8, 0]);
+    buf.extend(extra);
+    buf[start + 23] = buf[start..].iter().fold(0u8, |a, b| a.wrapping_add(*b));
+    buf.extend(data);
+    buf.extend(b"dhav");
+    buf.extend(len.to_le_bytes());
+}
+
+#[test]
+fn real_dav_to_mp4_preserves_all_frames_and_optional_audio() {
+    let Some(t) = tools() else { return };
+    for (codec, raw, id) in [("libx264", "h264", 8), ("libx265", "hevc", 12)] {
+        let d = TestDir::new("real-dav");
+        let frame = d.join("frame.bin");
+        let mut args = vec![
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x96:r=10",
+            "-frames:v",
+            "1",
+            "-c:v",
+            codec,
+            "-preset",
+            "ultrafast",
+            "-f",
+            raw,
+        ];
+        args.push(frame.to_str().unwrap());
+        run_ffmpeg(&t, &args.into_iter().map(String::from).collect::<Vec<_>>());
+        let data = std::fs::read(frame).unwrap();
+        for sound in [false, true] {
+            let source = d.join(if sound {
+                "Cổng 1.DAV"
+            } else {
+                "Cổng 2.dav"
+            });
+            let mut dav = Vec::new();
+            for i in 0..30 {
+                dav_packet(
+                    &mut dav,
+                    0xfd,
+                    i,
+                    &[0x80, 0, 20, 12, 0x81, 0, id, 10],
+                    &data,
+                );
+                if sound {
+                    // 100 ms G.711 A-law mono ở 8 kHz.
+                    dav_packet(&mut dav, 0xf0, i, &[0x83, 1, 0x0e, 0], &[0xd5; 800]);
+                }
+            }
+            std::fs::write(&source, &dav).unwrap();
+            let before = info_of(&t, &source);
+            assert_eq!(before.video.unwrap().codec, raw);
+            assert_eq!(before.audio.is_some(), sound);
+            let fix = super::VideoConvertFix::new(t.clone(), &source, None, runner()).unwrap();
+            let result = run_fix(&fix, &CancelToken::new());
+            assert_eq!(result.outcome, FixOutcome::Succeeded, "{result:?}");
+            let output = fix.created_path().unwrap();
+            assert_eq!(output, source.with_extension("mp4"));
+            assert_eq!(std::fs::read(&source).unwrap(), dav);
+            let after = info_of(&t, &output);
+            assert_eq!(after.video.unwrap().codec, "h264");
+            assert_eq!(after.audio.map(|a| a.codec), sound.then(|| "aac".into()));
+            assert!((after.duration - 3.0).abs() < 0.25, "{}", after.duration);
+
+            // Giải mã MP4 thật, kiểm tra đủ 30 hình kể cả khi DAV chỉ báo 2 giây.
+            let decoded = d.join("decoded.yuv");
+            run_ffmpeg(
+                &t,
+                &[
+                    "-v".into(),
+                    "error".into(),
+                    "-xerror".into(),
+                    "-y".into(),
+                    "-i".into(),
+                    output.to_str().unwrap().into(),
+                    "-fps_mode".into(),
+                    "passthrough".into(),
+                    "-pix_fmt".into(),
+                    "yuv420p".into(),
+                    "-f".into(),
+                    "rawvideo".into(),
+                    decoded.to_str().unwrap().into(),
+                ],
+            );
+            assert_eq!(
+                std::fs::metadata(decoded).unwrap().len(),
+                30 * 160 * 96 * 3 / 2
+            );
+        }
+    }
+}

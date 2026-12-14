@@ -228,6 +228,15 @@ fn extension_lower(p: &Path) -> String {
 
 /// Kiểm tra một file video người dùng chọn. `None` = dùng được.
 pub fn check_video(path: Option<&Path>) -> Option<String> {
+    check_video_with(path, &EXTENSIONS)
+}
+
+/// DAV chỉ dùng làm đầu vào khi đổi định dạng. Cắt nhanh không thể xuất lại DAV.
+pub fn check_dav(path: &Path) -> Option<String> {
+    check_video_with(Some(path), &[".dav"])
+}
+
+fn check_video_with(path: Option<&Path>, allowed: &[&str]) -> Option<String> {
     let path = match path {
         Some(p) if !p.as_os_str().is_empty() && !p.to_string_lossy().trim().is_empty() => p,
         _ => return Some("Chưa chọn file.".into()),
@@ -242,8 +251,8 @@ pub fn check_video(path: Option<&Path>) -> Option<String> {
     if text.chars().any(char::is_control) {
         return Some("Đường dẫn có ký tự lạ.".into());
     }
-    if !EXTENSIONS.contains(&extension_lower(&full).as_str()) {
-        return Some(format!("Chỉ nhận file video: {}", EXTENSIONS.join(", ")));
+    if !allowed.contains(&extension_lower(&full).as_str()) {
+        return Some(format!("Chỉ nhận file video: {}", allowed.join(", ")));
     }
     if !full.is_file() {
         let name = full

@@ -295,12 +295,31 @@ pub(crate) fn verify_temp(
     progress: &mut dyn FnMut(&str),
     cancel: &CancelToken,
 ) -> Result<Result<(), String>, Error> {
+    verify_temp_with(
+        runner,
+        ffprobe,
+        temp,
+        |info| check_output(info, expect),
+        progress,
+        cancel,
+    )
+}
+
+/// Đổi định dạng có thể thiếu thời lượng nguồn và cần kiểm tra cả codec đầu ra.
+pub(super) fn verify_temp_with(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    temp: &Path,
+    check: impl FnOnce(&MediaInfo) -> Vec<String>,
+    progress: &mut dyn FnMut(&str),
+    cancel: &CancelToken,
+) -> Result<Result<(), String>, Error> {
     progress("Đang kiểm tra file kết quả...");
     if !temp.is_file() {
         return Ok(Err("FFmpeg báo xong nhưng không thấy file kết quả.".into()));
     }
     let problems = match probe(runner, ffprobe, temp, cancel) {
-        Ok(info) => check_output(&info, expect),
+        Ok(info) => check(&info),
         Err(Error::Cancelled) => {
             remove_own_file(temp);
             return Err(Error::Cancelled);
