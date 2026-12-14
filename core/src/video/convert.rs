@@ -1,268 +1,343 @@
-//! Đổi toàn bộ bản ghi DAV sang MP4. Không dùng thời lượng ước tính để cắt file.
+//! Đổi định dạng bất đồng bộ. Xem ví dụ trong `core/examples/convert_video.rs`.
+//! Các hàm tự tìm FFmpeg trên máy. Dùng phương thức của [FfmpegTools] để truyền binary riêng.
+mod adapter;
+mod format;
+mod process;
+#[cfg(test)]
+mod tests;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+pub use super::FfmpegTools;
+pub use crate::framework::CancelToken;
+pub use adapter::VideoConvertFix;
+pub use format::{ConversionMode, TargetFormat, VideoMetadata, can_remux};
 
-use crate::framework::{CancelToken, Error, Fix, FixResult};
-use crate::system::ProcessRunner;
-
-use super::encode::{encode_args, h264_aac_args, pick_encoder};
-use super::info::{check_dav, chosen_output, file_name, full_path};
-use super::job::{
-    Expect, FfmpegRun, FfmpegTools, base_tolerance, check_output, finalize, remove_own_file,
-    temp_output_for, verify_temp_with,
+use super::{
+    MediaInfo,
+    info::{chosen_output, full_path},
+    job,
 };
-use super::probe::{DAV_OPTIONS, MediaInfo, VideoStream, probe};
+use serde::Deserialize;
+use std::{
+    path::{Path, PathBuf},
+    process::ExitStatus,
+};
 
-pub struct VideoConvertFix {
-    tools: FfmpegTools,
-    runner: Arc<dyn ProcessRunner>,
-    input: PathBuf,
-    output: PathBuf,
-    hardware_encoder: bool,
-    created: Mutex<Option<PathBuf>>,
+#[derive(Debug, thiserror::Error)]
+pub enum ConversionError {
+    #[error("Không tìm thấy FFmpeg hoặc ffprobe. Hãy cài FFmpeg hoặc chỉ định đường dẫn.")]
+    MissingTools,
+    #[error("Không thể mở {tool}: {source}")]
+    Spawn {
+        tool: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{tool} báo lỗi ({status}). {tail}")]
+    Process {
+        tool: &'static str,
+        status: ExitStatus,
+        tail: String,
+    },
+    #[error("Quá thời gian chờ {0}.")]
+    Timeout(&'static str),
+    #[error("Đã dừng chuyển đổi.")]
+    Cancelled,
+    #[error("Không đọc được luồng hình của video.")]
+    NoVideo,
+    #[error("Video không có âm thanh để trích xuất MP3.")]
+    NoAudio,
+    #[error("Lỗi đường dẫn: {0}")]
+    Path(String),
+    #[error("Không đọc được thông số: {0}")]
+    Probe(String),
+    #[error("Kết quả không hợp lệ: {0}")]
+    Verification(String),
+    #[error("Lỗi đọc hoặc ghi file: {0}")]
+    Io(#[from] std::io::Error),
 }
 
-impl VideoConvertFix {
-    pub fn new(
-        tools: FfmpegTools,
-        input: &Path,
-        save_to: Option<&Path>,
-        runner: Arc<dyn ProcessRunner>,
-    ) -> Result<Self, String> {
-        if let Some(reason) = check_dav(input) {
-            return Err(reason);
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversionOptions {
+    pub target_format: TargetFormat,
+    pub prefer_remux: bool,
+    pub use_hw_accel: bool,
+}
+impl Default for ConversionOptions {
+    fn default() -> Self {
+        Self {
+            target_format: TargetFormat::Mp4,
+            prefer_remux: true,
+            use_hw_accel: true,
         }
-        let input = full_path(input).ok_or("Đường dẫn không hợp lệ.")?;
-        // Cả nơi lưu mặc định và nơi người dùng chọn đều phải qua cùng một bước kiểm tra.
-        let output = chosen_output(save_to.unwrap_or(&input), ".mp4")?;
-        Ok(Self {
-            tools,
-            runner,
-            input,
-            output,
-            hardware_encoder: false,
-            created: Mutex::new(None),
-        })
-    }
-
-    pub fn with_hardware_encoder(mut self, on: bool) -> Self {
-        self.hardware_encoder = on;
-        self
-    }
-
-    pub fn created_path(&self) -> Option<PathBuf> {
-        self.created.lock().unwrap().clone()
-    }
-
-    fn input_args(&self, video: &VideoStream) -> Vec<String> {
-        let mut args =
-            Vec::from(["-hide_banner", "-nostdin", "-n", "-fflags", "+genpts"].map(String::from));
-        args.extend(DAV_OPTIONS.map(String::from));
-        args.extend([
-            "-i".into(),
-            self.input.to_string_lossy().into_owned(),
-            "-map".into(),
-            format!("0:{}", video.index),
-            "-map".into(),
-            "0:a:0?".into(),
-        ]);
-        args
     }
 }
 
-fn check_mp4(src: &MediaInfo, video: &VideoStream, out: &MediaInfo) -> Vec<String> {
-    // Đầu ghi có thể chỉ ghi thời gian đến giây, hoặc không ghi tổng thời lượng.
-    let expected = Expect {
+#[derive(Debug, Clone, Copy)]
+pub struct ConversionProgress {
+    /// 0..100, chỉ gửi 100 sau khi đã kiểm tra và lưu file. Không có thời lượng thì
+    /// gửi số giây đã xử lý và để phần trăm ở 0 cho đến khi hoàn tất.
+    pub percent: f64,
+    pub processed_secs: f64,
+    pub duration_secs: f64,
+    pub mode: ConversionMode,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConversionResult {
+    pub output_path: PathBuf,
+    pub mode: ConversionMode,
+}
+
+type Result<T> = std::result::Result<T, ConversionError>;
+
+fn system_tools() -> Result<FfmpegTools> {
+    FfmpegTools::find().ok_or(ConversionError::MissingTools)
+}
+
+/// Đọc thông tin của file cục bộ, bỏ qua ảnh bìa.
+pub async fn probe_video(input_path: impl AsRef<Path>) -> Result<VideoMetadata> {
+    system_tools()?.probe_video(input_path).await
+}
+
+/// `output_path` là đường dẫn file hoặc thư mục đã tồn tại. Luôn tạo file mới.
+/// Callback chạy trên task hiện tại, nên chuyển sự kiện nhanh sang UI.
+pub async fn convert_video(
+    input_path: impl AsRef<Path>,
+    output_path: impl AsRef<Path>,
+    target_format: TargetFormat,
+    prefer_remux: bool,
+    use_hw_accel: bool,
+    cancel: &CancelToken,
+    on_progress: impl FnMut(ConversionProgress),
+) -> Result<ConversionResult> {
+    system_tools()?
+        .convert_video(
+            input_path,
+            output_path,
+            ConversionOptions {
+                target_format,
+                prefer_remux,
+                use_hw_accel,
+            },
+            cancel,
+            on_progress,
+        )
+        .await
+}
+
+fn source_path(p: &Path) -> Result<PathBuf> {
+    let p = full_path(p).ok_or_else(|| ConversionError::Path("Đường dẫn không hợp lệ.".into()))?;
+    let text = p.to_string_lossy();
+    if text.starts_with(r"\\") || text.chars().any(char::is_control) || !p.is_file() {
+        return Err(ConversionError::Path(format!(
+            "Hãy chọn file có sẵn trên máy: {text}"
+        )));
+    }
+    Ok(p)
+}
+
+fn destination(input: &Path, output: &Path, target: TargetFormat) -> Result<PathBuf> {
+    let wanted = if output.is_dir() {
+        output.join(input.file_name().ok_or(ConversionError::NoVideo)?)
+    } else {
+        output.to_path_buf()
+    };
+    chosen_output(&wanted, &format!(".{}", target.extension())).map_err(ConversionError::Path)
+}
+
+// Tạo thư mục riêng cạnh đích để giữ chỗ và dọn cả khi future bị hủy.
+// Không bao giờ xóa file có sẵn của người dùng.
+struct PendingFile(PathBuf);
+impl PendingFile {
+    fn new(output: &Path, target: TargetFormat) -> Result<Self> {
+        let unique = job::temp_file(".pctool-video", "");
+        let dir = output.with_file_name(
+            unique
+                .file_name()
+                .ok_or_else(|| ConversionError::Path("Không tạo được tên tạm.".into()))?,
+        );
+        std::fs::create_dir(&dir)?;
+        Ok(Self(dir.join(format!("output.{}", target.extension()))))
+    }
+}
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        if let Some(dir) = self.0.parent() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+fn verify(
+    src: &MediaInfo,
+    out: &MediaInfo,
+    target: TargetFormat,
+    mode: ConversionMode,
+) -> Result<()> {
+    use ConversionError::Verification;
+    if out.container != target.extension() || out.duration <= 0.0 {
+        return Err(Verification(
+            "Sai định dạng hoặc file không có thời lượng.".into(),
+        ));
+    }
+    let audio_only = target == TargetFormat::Mp3AudioOnly;
+    if audio_only {
+        if out.video.is_some() || out.audio.as_ref().map(|a| a.codec.as_str()) != Some("mp3") {
+            return Err(Verification("Thiếu âm thanh MP3.".into()));
+        }
+        // Luồng tiếng có thể ngắn hơn hình. Không ép MP3 dài bằng video.
+        return Ok(());
+    }
+    let input = src.video.as_ref().ok_or(ConversionError::NoVideo)?;
+    let encoded = matches!(mode, ConversionMode::Software | ConversionMode::Nvenc);
+    let (w, h) = input.display_size();
+    let size = if encoded {
+        (w.next_multiple_of(2), h.next_multiple_of(2))
+    } else {
+        (w, h)
+    };
+    let expect = job::Expect {
         duration: if src.duration > 0.0 {
             src.duration
         } else {
             out.duration
         },
-        tolerance: base_tolerance(src.duration).max(1.5),
+        tolerance: job::base_tolerance(src.duration).max(1.5),
         need_audio: src.audio.is_some(),
-        size: Some(video.display_size()),
+        size: Some(size),
     };
-    let mut problems = check_output(out, &expected);
-    if out.duration <= 0.0 || out.video.as_ref().is_some_and(|v| v.codec != "h264") {
-        problems.push("MP4 thiếu thời lượng hoặc hình H.264 không hợp lệ.".into());
+    let errors = job::check_output(out, &expect);
+    if !errors.is_empty() {
+        return Err(Verification(errors.join(" ")));
     }
-    if out.audio.as_ref().is_some_and(|a| a.codec != "aac") {
-        problems.push("Âm thanh trong MP4 chưa ở dạng AAC.".into());
-    }
-    problems
-}
-
-impl Fix for VideoConvertFix {
-    fn title(&self) -> &str {
-        "Đổi DAV sang MP4"
-    }
-
-    fn actions(&self) -> Vec<String> {
-        vec![
-            format!("Chuyển toàn bộ bản ghi {} sang MP4.", file_name(&self.input)),
-            "Giữ nguyên hình khi đã tương thích với H.264. Chuyển âm thanh sang AAC nếu bản ghi có tiếng.".into(),
-            format!("Lưu file mới tại {}. Giữ nguyên bản gốc và mọi file đã có.", self.output.display()),
-            "Kiểm tra MP4 trước khi lưu. Nếu bấm Dừng, ứng dụng sẽ xóa file làm dở.".into(),
-        ]
-    }
-
-    fn requires_restore_point(&self) -> bool {
-        false
-    }
-
-    fn is_undoable(&self) -> bool {
-        false
-    }
-
-    fn execute(
-        &self,
-        progress: &mut dyn FnMut(&str),
-        cancel: &CancelToken,
-    ) -> Result<FixResult, Error> {
-        progress("Đang đọc bản ghi DAV...");
-        let runner = self.runner.as_ref();
-        let src = match probe(runner, &self.tools.ffprobe, &self.input, cancel) {
-            Ok(info) => info,
-            Err(Error::Cancelled) => return Err(Error::Cancelled),
-            Err(Error::Other(msg)) => {
-                return Ok(FixResult::failed(format!(
-                    "Không đọc được DAV. Hãy kiểm tra file hoặc xuất lại bản ghi không mã hóa từ đầu ghi. {msg}"
-                )));
-            }
-        };
-        let Some(video) = &src.video else {
-            return Ok(FixResult::failed("Bản ghi DAV không có hình."));
-        };
-        if video.width == 0 || video.height == 0 || video.codec.is_empty() {
-            return Ok(FixResult::failed(
-                "FFmpeg không đọc được hình trong bản ghi DAV này.",
-            ));
+    let video = if !encoded {
+        input.codec.as_str()
+    } else {
+        match target {
+            TargetFormat::Webm => "vp9",
+            TargetFormat::Avi => "mpeg4",
+            _ => "h264",
         }
-
-        let temp = temp_output_for(&self.output);
-        let mut args = self.input_args(video);
-        let copy = video.codec == "h264" && video.pix_fmt == "yuv420p";
-        let mut cpu_fallback = None;
-        if copy {
-            progress("Đang chuyển sang MP4, giữ nguyên hình H.264...");
-            args.extend(
-                ["-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart"].map(String::from),
-            );
+    };
+    let audio = src.audio.as_ref().map(|a| {
+        if mode == ConversionMode::Remux {
+            a.codec.as_str()
         } else {
-            // Giữ nhịp hình theo mốc thời gian, tránh nhân bản khung hình ở khoảng trống.
-            args.extend(["-fps_mode", "vfr"].map(String::from));
-            if self.hardware_encoder {
-                let enc = pick_encoder(runner, &self.tools.ffmpeg, cancel)?;
-                progress(&format!(
-                    "Đang chuyển hình sang H.264 bằng {}...",
-                    enc.title
-                ));
-                if enc.hardware {
-                    let mut cpu = args.clone();
-                    cpu.extend(h264_aac_args());
-                    cpu_fallback = Some(cpu);
-                }
-                args.extend(encode_args(&enc));
-            } else {
-                progress("Đang chuyển hình sang H.264...");
-                args.extend(h264_aac_args());
+            match target {
+                TargetFormat::Webm => "opus",
+                TargetFormat::Avi => "mp3",
+                _ => "aac",
             }
         }
-
-        let run = FfmpegRun {
-            runner,
-            ffmpeg: &self.tools.ffmpeg,
-            args,
-            output: &temp,
-            media_seconds: src.duration,
-            label: "Đang đổi DAV sang MP4",
-            cpu_fallback,
-        };
-        if let Err(msg) = run.run(progress, cancel)? {
-            return Ok(FixResult::failed(msg));
-        }
-        if let Err(msg) = verify_temp_with(
-            runner,
-            &self.tools.ffprobe,
-            &temp,
-            |out| check_mp4(&src, video, out),
-            progress,
-            cancel,
-        )? {
-            return Ok(FixResult::failed(msg));
-        }
-        if cancel.is_cancelled() {
-            remove_own_file(&temp);
-            return Err(Error::Cancelled);
-        }
-        let created = finalize(&temp, &self.output).map_err(Error::other)?;
-        *self.created.lock().unwrap() = Some(created.clone());
-        Ok(FixResult::succeeded(format!(
-            "Đã tạo MP4 tại {}",
-            created.display()
-        )))
+    });
+    if out.video.as_ref().map(|v| v.codec.as_str()) != Some(video)
+        || out.audio.as_ref().map(|a| a.codec.as_str()) != audio
+    {
+        return Err(Verification("Codec hình hoặc tiếng không đúng.".into()));
     }
-
-    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
-        Ok(self
-            .created_path()
-            .and_then(|p| p.metadata().ok())
-            .is_some_and(|m| m.is_file() && m.len() > 0))
-    }
+    Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cleanup::fs_util::test_support::TestDir;
-    use crate::video::test_support::{FfmpegAct, ProbeJson, ScriptedRunner, info, probe_json};
-
-    #[test]
-    fn unknown_duration_still_requires_valid_video_and_source_audio() {
-        let src = info(&ProbeJson {
-            duration: 0.0,
-            ..Default::default()
-        });
-        let v = src.video.as_ref().unwrap();
-        let mut out = info(&ProbeJson::default());
-        assert!(check_mp4(&src, v, &out).is_empty());
-        out.duration = 0.0;
-        assert!(!check_mp4(&src, v, &out).is_empty());
-        out.duration = 10.0;
-        out.audio = None;
-        assert!(!check_mp4(&src, v, &out).is_empty());
+impl FfmpegTools {
+    pub async fn probe_video(&self, input: impl AsRef<Path>) -> Result<VideoMetadata> {
+        self.probe_video_cancellable(input, &CancelToken::new())
+            .await
     }
 
-    #[test]
-    fn failed_conversion_or_bad_output_never_leaves_a_partial_mp4() {
-        for action in [FfmpegAct::FailLeavingPartial, FfmpegAct::Succeed] {
-            let dir = TestDir::new("dav-error");
-            let input = dir.join("camera.dav");
-            std::fs::write(&input, b"original").unwrap();
-            let runner = Arc::new(ScriptedRunner::new(action, |path| {
-                Some(probe_json(&ProbeJson {
-                    duration: if path.extension().unwrap() == "dav" {
-                        90.0
-                    } else {
-                        1.0
-                    },
-                    ..Default::default()
-                }))
-            }));
-            let tools = FfmpegTools {
-                ffmpeg: "ffmpeg".into(),
-                ffprobe: "ffprobe".into(),
-            };
-            let fix = VideoConvertFix::new(tools, &input, None, runner.clone()).unwrap();
-            let result = fix.execute(&mut |_| {}, &CancelToken::new()).unwrap();
-            assert!(!result.is_success());
-            assert!(fix.created_path().is_none());
-            assert_eq!(std::fs::read_dir(&dir.path).unwrap().count(), 1);
-            assert_eq!(std::fs::read(&input).unwrap(), b"original");
-            let calls = runner.ffmpeg_calls();
-            assert!(calls[0].windows(2).any(|s| s == ["-c:v", "copy"]));
-            assert!(!calls[0].iter().any(|s| s == "-t" || s == "-shortest"));
+    pub async fn probe_video_cancellable(
+        &self,
+        input: impl AsRef<Path>,
+        token: &CancelToken,
+    ) -> Result<VideoMetadata> {
+        let src = process::inspect(&self.ffprobe, &source_path(input.as_ref())?, token).await?;
+        VideoMetadata::try_from(&src)
+    }
+
+    /// Dùng đường dẫn tin cậy do ứng dụng cấu hình, không nhận lệnh shell từ giao diện.
+    pub async fn convert_video(
+        &self,
+        input: impl AsRef<Path>,
+        output: impl AsRef<Path>,
+        options: ConversionOptions,
+        token: &CancelToken,
+        mut report: impl FnMut(ConversionProgress),
+    ) -> Result<ConversionResult> {
+        let input = source_path(input.as_ref())?;
+        let target = options.target_format;
+        let wanted = destination(&input, output.as_ref(), target)?;
+        let src = process::inspect(&self.ffprobe, &input, token).await?;
+        let meta = VideoMetadata::try_from(&src)?;
+        let audio_only = target == TargetFormat::Mp3AudioOnly;
+        if audio_only && src.audio.is_none() {
+            return Err(ConversionError::NoAudio);
         }
+        let mut last = 0.0_f64;
+        for mode in format::modes(&meta, target, options.prefer_remux, options.use_hw_accel) {
+            if token.is_cancelled() {
+                return Err(ConversionError::Cancelled);
+            }
+            let temp = PendingFile::new(&wanted, target)?;
+            let mut cmd = process::ffmpeg(&self.ffmpeg, &input);
+            if audio_only {
+                cmd.args(["-vn", "-map", "0:a:0"]);
+            } else {
+                cmd.args(["-map", "0:V:0", "-map", "0:a:0?"]);
+            }
+            cmd.args(format::codec_args(target, mode));
+            let threads = crate::perf::current_plan().ffmpeg_threads;
+            if threads > 0 && mode == ConversionMode::Software && !audio_only {
+                cmd.arg("-threads:v").arg(threads.to_string());
+            }
+            cmd.arg(&temp.0);
+            let mut event = ConversionProgress {
+                percent: last,
+                processed_secs: 0.0,
+                duration_secs: src.duration,
+                mode,
+            };
+            report(event);
+            let result = async {
+                process::encode(cmd, token, src.duration, |seconds| {
+                    if src.duration > 0.0 {
+                        last = last.max((seconds / src.duration * 100.0).clamp(0.0, 99.0));
+                    }
+                    event.percent = last;
+                    event.processed_secs = seconds;
+                    report(event);
+                })
+                .await?;
+                let out = process::inspect(&self.ffprobe, &temp.0, token).await?;
+                verify(&src, &out, target, mode)?;
+                Ok(out.duration)
+            }
+            .await;
+            let duration = match result {
+                Ok(duration) => duration,
+                Err(e @ (ConversionError::Process { .. } | ConversionError::Verification(_)))
+                    if mode != ConversionMode::Software =>
+                {
+                    crate::framework::logger::warn(&format!(
+                        "Chuyển video bằng {mode:?} lỗi, thử chế độ tiếp theo. {e}"
+                    ));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if token.is_cancelled() {
+                return Err(ConversionError::Cancelled);
+            }
+            let output_path = job::finalize(&temp.0, &wanted).map_err(ConversionError::Path)?;
+            report(ConversionProgress {
+                percent: 100.0,
+                processed_secs: duration,
+                ..event
+            });
+            return Ok(ConversionResult { output_path, mode });
+        }
+        Err(ConversionError::Verification(
+            "Không có phương án chuyển đổi phù hợp.".into(),
+        ))
     }
 }

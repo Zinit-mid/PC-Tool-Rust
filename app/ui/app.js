@@ -294,7 +294,7 @@ const PAGES = {
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
-  video: { name: "Cắt / ghép video", desc: "Cắt, ghép video và đổi DAV sang MP4.", render: renderVideo },
+  video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Đọc chữ (OCR), chuyển Word ↔ PDF, tách / ghép / xoay trang PDF.", render: renderPdf },
   github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
   gdrive: { name: "Google Drive (rclone)", desc: "Upload / tải về file lớn Google Drive qua rclone.exe (cần mở khóa).", render: renderGDrive },
@@ -2306,6 +2306,7 @@ function renderVideo(container) {
   const statusBox = el("div", {});
   const jobs = el("div", {});
   let installed = false;
+  let formats = [];
   /** Các thẻ đăng ký để bật/tắt nút khi FFmpeg đổi trạng thái. */
   const onStatus = [];
 
@@ -2318,6 +2319,7 @@ function renderVideo(container) {
       return null;
     }
     installed = s.installed;
+    formats = s.formats;
     const installBtn = el("button", { type: "button", class: "primary" }, "Cài FFmpeg");
     installBtn.addEventListener("click", async () => {
       const done = await previewAndRun("xem_truoc_cai_ffmpeg", {}, jobs, (b) => { installBtn.disabled = b; });
@@ -2347,7 +2349,7 @@ function renderVideo(container) {
 
   // Nút "Chọn nơi lưu..." dùng chung cho các thẻ video. Không chọn = lưu cạnh file gốc như cũ.
   // Rust kiểm tra lại lúc xem trước: đuôi đúng, không ghi đè, không lưu vào thư mục hệ thống.
-  function savePlace(suggest, mp4Only = false) {
+  function savePlace(suggest, target = null) {
     let place = null;
     const text = el("span", { class: "mono" }, "Mặc định: lưu cạnh file gốc.");
     const pickBtn = el("button", { type: "button" }, "Chọn nơi lưu...");
@@ -2355,7 +2357,7 @@ function renderVideo(container) {
     pickBtn.addEventListener("click", async () => {
       let p;
       try {
-        p = await invoke("chon_noi_luu_video", { tenGoiY: suggest(), chiMp4: mp4Only });
+        p = await invoke("chon_noi_luu_video", { tenGoiY: suggest(), dinhDang: target ? target() : null });
       } catch (e) {
         await showMessage("Không mở được hộp lưu", errorText(e));
         return;
@@ -2374,8 +2376,8 @@ function renderVideo(container) {
     return {
       row: el("div", {},
         el("div", { class: "row" }, pickBtn, resetBtn, text),
-        el("p", { class: "hint" }, mp4Only
-          ? "Luôn lưu thành .mp4. Nếu trùng tên, ứng dụng tự thêm (2), (3)…"
+        el("p", { class: "hint" }, target
+          ? "Giữ nguyên file gốc. Nếu trùng tên, ứng dụng tự thêm (2), (3)…"
           : "Đuôi file tự theo kiểu xuất (.mp4 khi mã hóa lại, giữ đuôi gốc khi làm nhanh). " +
           "Tên đã có thì thêm (2), không ghi đè. Không lưu được vào thư mục Windows / Program Files.")),
       reset,
@@ -2621,24 +2623,57 @@ function renderVideo(container) {
   }
 
   function renderConvert(c) {
-    const local = el("div", {});
-    const pathText = el("span", { class: "mono" }, "Chưa chọn bản ghi.");
-    const info = el("div", { class: "hint" });
+    const local = el("div", { "aria-live": "polite" });
+    const pathText = el("span", { class: "mono" }, "Chưa chọn video.");
+    const info = el("div", {});
+    const plan = el("p", { class: "hint", "aria-live": "polite" });
+    const target = el("select", { id: "video-target" });
+    const copy = el("input", { type: "checkbox", checked: true });
+    const gpu = el("input", { type: "checkbox", checked: true });
     const convert = el("button", { type: "button", class: "primary" }, "Đổi sang MP4");
     const open = el("button", { type: "button", hidden: true,
       onClick: () => invoke("mo_thu_muc_ket_qua").catch((e) => showMessage("Không mở được", errorText(e))),
     }, "Mở thư mục chứa file kết quả");
     let path = null;
+    let source = null;
     let running = false;
-    const save = savePlace(() => baseName(path) + ".mp4", true);
-    const busy = (b) => {
+    const save = savePlace(() => baseName(path) + "." + target.value, () => target.value);
+
+    function busy(b) {
       running = b;
+      if (!target.options.length && formats.length) {
+        for (const f of formats) target.append(el("option", { value: f.value }, f.label));
+      }
+      const silent = source && !source.metadata.audioCodec;
+      const mp3 = target.querySelector('option[value="mp3"]');
+      if (mp3) mp3.disabled = !!silent;
+      if (silent && target.value === "mp3") target.value = "mp4";
+      const option = formats.find((f) => f.value === target.value);
+      const audioOnly = target.value === "mp3";
+      const remux = copy.checked && source?.remuxTargets.includes(target.value);
       pick.disabled = b || !installed;
-      convert.disabled = b || !installed || !path;
+      target.disabled = copy.disabled = b || !option;
+      gpu.disabled = b || !option?.supportsNvenc;
+      convert.disabled = b || !installed || !path || !option || (audioOnly && !!silent);
       save.disable(convert.disabled);
-    };
-    const pick = pickButton("Chọn file DAV...", "chon_video_doi_dinh_dang", async (p) => {
-      path = null;
+      convert.textContent = audioOnly ? "Trích xuất MP3" : "Đổi sang " + (option?.label || "MP4");
+      if (!source) {
+        plan.textContent = "Chọn video để xem thông số và cách chuyển đổi.";
+      } else {
+        const m = source.metadata;
+        const keepVideo = copy.checked && m.container === "dav" && m.videoCodec === "h264" && option?.supportsNvenc;
+        const encoding = audioOnly ? "Trích xuất và mã hóa tiếng sang MP3."
+          : target.value === "webm" ? "Mã hóa hình VP9 và tiếng Opus nếu có."
+          : target.value === "avi" ? "Mã hóa hình MPEG-4 và tiếng MP3 nếu có."
+          : keepVideo ? "Giữ nguyên hình H.264 và chuyển tiếng sang AAC."
+          : "Mã hóa hình H.264 và tiếng AAC nếu có." + (gpu.checked ? " Nếu NVIDIA không khả dụng, dùng CPU." : "");
+        plan.textContent = (remux ? "Có thể sao chép luồng trực tiếp, không cần mã hóa lại." : encoding)
+          + (silent ? " Video không có âm thanh nên không thể trích xuất MP3." : "");
+      }
+    }
+
+    const pick = pickButton("Chọn video hoặc DAV...", "chon_video_doi_dinh_dang", async (p) => {
+      path = source = null;
       open.hidden = true;
       pathText.textContent = p;
       save.reset();
@@ -2646,33 +2681,45 @@ function renderVideo(container) {
       fill(local);
       busy(true);
       try {
-        const done = await runRead("doc_thong_so_video", { duongDan: p }, local, "Đọc bản ghi DAV");
+        const done = await runRead("doc_thong_so_video", { duongDan: p }, local, "Đọc thông số video");
         if (done?.data) {
           path = p;
-          info.textContent = done.data.duration + " · " + done.data.summary;
+          source = done.data;
+          info.textContent = source.metadata.container.toUpperCase() + " · " + source.duration + " · " + source.summary;
           fill(local);
-        } else if (done?.outcome !== "cancelled") {
+        } else if (done?.outcome !== "cancelled" && p.toLowerCase().endsWith(".dav")) {
           info.textContent = "Nếu đầu ghi bảo vệ video bằng mật khẩu, hãy xuất bản ghi không mã hóa rồi thử lại.";
         }
       } finally {
         busy(false);
       }
     });
+    for (const control of [target, copy, gpu]) control.addEventListener("change", () => {
+      if (control === target) save.reset();
+      open.hidden = true;
+      fill(local);
+      busy(running);
+    });
     convert.addEventListener("click", async () => {
       open.hidden = true;
+      const tuyChon = { targetFormat: target.value, preferRemux: copy.checked, useHwAccel: gpu.checked && !gpu.disabled };
       const done = await previewAndRun("xem_truoc_doi_dinh_dang_video",
-        { duongDan: path, noiLuu: save.value() }, local, busy);
+        { duongDan: path, noiLuu: save.value(), tuyChon }, local, busy);
       open.hidden = done?.outcome !== "succeeded";
     });
     onStatus.push(() => busy(running));
     busy(false);
     c.append(el("div", { class: "card" },
-      el("h3", {}, "Video camera · DAV → MP4"),
-      el("p", {}, "Chuyển toàn bộ bản ghi sang MP4 để xem trên máy tính hoặc điện thoại. File DAV gốc được giữ nguyên."),
+      el("h3", {}, "Đổi định dạng video hoặc trích xuất âm thanh"),
       el("div", { class: "row" }, pick, pathText),
-      info, save.row,
+      info,
+      el("div", { class: "row" }, el("label", { for: "video-target" }, "Định dạng đích"), target),
+      el("div", { class: "row" },
+        el("label", {}, copy, " Ưu tiên sao chép luồng khi tương thích"),
+        el("label", {}, gpu, " Ưu tiên NVIDIA NVENC khi mã hóa H.264")),
+      plan, save.row,
       el("div", { class: "row" }, convert, open),
-      el("p", { class: "hint" }, "MP4 dùng hình H.264 và âm thanh AAC nếu bản ghi có tiếng.")), local);
+      el("p", { class: "hint" }, "Chỉ lấy luồng hình và tiếng đầu tiên. Không kèm phụ đề hoặc các bản âm thanh khác.")), local);
   }
 
   function renderVideoPages(c) {

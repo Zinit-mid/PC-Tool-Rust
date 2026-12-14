@@ -12,6 +12,7 @@ use pctool_core::defender::{DefenderControl, DefenderService, local_utc_offset_s
 use pctool_core::framework::{CancelToken, RestorePointService, SettingsService, logger};
 use pctool_core::hardware::{HardwareReader, WmiHardwareReader, unix_now};
 use pctool_core::system::{PowerShellRunner, ScriptRunner};
+use pctool_core::video::convert::{ConversionOptions, TargetFormat};
 use pctool_core::word::PowerShellWordRunner;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
@@ -831,10 +832,18 @@ async fn chon_video(app: AppHandle) -> Result<Option<String>, String> {
 /// Tách riêng để không đưa DAV vào danh sách cắt nhanh và ghép.
 #[tauri::command]
 async fn chon_video_doi_dinh_dang(app: AppHandle) -> Result<Option<String>, String> {
+    let exts: Vec<_> = std::iter::once("dav")
+        .chain(
+            pctool_core::video::info::EXTENSIONS
+                .iter()
+                .map(|e| e.trim_start_matches('.')),
+        )
+        .collect();
     let picked = app
         .dialog()
         .file()
-        .set_title("Chọn bản ghi camera")
+        .set_title("Chọn video để đổi định dạng")
+        .add_filter("Video và bản ghi DAV", &exts)
         .add_filter("Video camera DAV", &["dav"])
         .blocking_pick_file();
     path_text(picked)
@@ -846,7 +855,7 @@ async fn chon_video_doi_dinh_dang(app: AppHandle) -> Result<Option<String>, Stri
 async fn chon_noi_luu_video(
     app: AppHandle,
     ten_goi_y: String,
-    chi_mp4: Option<bool>,
+    dinh_dang: Option<TargetFormat>,
 ) -> Result<Option<String>, String> {
     let name: String = ten_goi_y
         .chars()
@@ -854,8 +863,8 @@ async fn chon_noi_luu_video(
         .take(120)
         .collect();
     let dialog = app.dialog().file().set_title("Chọn nơi lưu video");
-    let dialog = if chi_mp4.unwrap_or(false) {
-        dialog.add_filter("Video MP4", &["mp4"])
+    let dialog = if let Some(target) = dinh_dang {
+        dialog.add_filter(target.to_string().as_str(), &[target.extension()])
     } else {
         video_filter(dialog)
     };
@@ -921,12 +930,14 @@ fn xem_truoc_doi_dinh_dang_video(
     services: State<'_, Services>,
     duong_dan: String,
     noi_luu: Option<String>,
+    tuy_chon: ConversionOptions,
 ) -> Result<FixPreview, String> {
     video::preview_convert(
         &state,
         services.video.as_ref(),
         &duong_dan,
         noi_luu.as_deref(),
+        tuy_chon,
     )
 }
 

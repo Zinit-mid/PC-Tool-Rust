@@ -23,7 +23,15 @@ impl FfmpegTools {
     /// Tìm trên máy này. `None` = chưa cài (hoặc thiếu ffprobe).
     pub fn find() -> Option<Self> {
         let ffmpeg = super::info::find_ffmpeg()?;
-        let ffprobe = super::info::ffprobe_next_to(&ffmpeg, &|p| p.is_file())?;
+        let ffprobe = super::info::ffprobe_next_to(&ffmpeg, &|p| p.is_file()).or_else(|| {
+            // Một số bộ cài đặt hai binary ở hai thư mục khác nhau trên PATH.
+            let path = std::env::var_os("PATH")?;
+            let probe = super::info::exe_name("ffprobe");
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(&probe))
+                .find(|p| p.is_file())
+        })?;
         Some(Self { ffmpeg, ffprobe })
     }
 }
@@ -295,31 +303,12 @@ pub(crate) fn verify_temp(
     progress: &mut dyn FnMut(&str),
     cancel: &CancelToken,
 ) -> Result<Result<(), String>, Error> {
-    verify_temp_with(
-        runner,
-        ffprobe,
-        temp,
-        |info| check_output(info, expect),
-        progress,
-        cancel,
-    )
-}
-
-/// Đổi định dạng có thể thiếu thời lượng nguồn và cần kiểm tra cả codec đầu ra.
-pub(super) fn verify_temp_with(
-    runner: &dyn ProcessRunner,
-    ffprobe: &Path,
-    temp: &Path,
-    check: impl FnOnce(&MediaInfo) -> Vec<String>,
-    progress: &mut dyn FnMut(&str),
-    cancel: &CancelToken,
-) -> Result<Result<(), String>, Error> {
     progress("Đang kiểm tra file kết quả...");
     if !temp.is_file() {
         return Ok(Err("FFmpeg báo xong nhưng không thấy file kết quả.".into()));
     }
     let problems = match probe(runner, ffprobe, temp, cancel) {
-        Ok(info) => check(&info),
+        Ok(info) => check_output(&info, expect),
         Err(Error::Cancelled) => {
             remove_own_file(temp);
             return Err(Error::Cancelled);

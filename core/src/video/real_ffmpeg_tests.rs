@@ -494,7 +494,16 @@ fn real_dav_to_mp4_preserves_all_frames_and_optional_audio() {
             let before = info_of(&t, &source);
             assert_eq!(before.video.unwrap().codec, raw);
             assert_eq!(before.audio.is_some(), sound);
-            let fix = super::VideoConvertFix::new(t.clone(), &source, None, runner()).unwrap();
+            let fix = super::VideoConvertFix::new(
+                t.clone(),
+                &source,
+                None,
+                super::convert::ConversionOptions {
+                    use_hw_accel: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             let result = run_fix(&fix, &CancelToken::new());
             assert_eq!(result.outcome, FixOutcome::Succeeded, "{result:?}");
             let output = fix.created_path().unwrap();
@@ -531,4 +540,213 @@ fn real_dav_to_mp4_preserves_all_frames_and_optional_audio() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn real_conversion_all_targets_and_stream_copy() {
+    use super::convert::{ConversionMode, ConversionOptions, TargetFormat::*};
+    let Some(t) = tools() else { return };
+    let dir = TestDir::new("convert-all");
+    let src = make(
+        &t,
+        &dir,
+        Clip {
+            name: "Nguồn gốc.mkv",
+            size: (160, 96),
+            seconds: 1.4,
+            ..Default::default()
+        },
+    );
+    let old = std::fs::read(&src).unwrap();
+    let m = t.probe_video(&src).await.unwrap();
+    assert_eq!(
+        (
+            m.container.as_str(),
+            m.video_codec.as_str(),
+            m.audio_codec.as_deref()
+        ),
+        ("mkv", "h264", Some("aac"))
+    );
+    assert_eq!(m.resolution, (160, 96));
+    assert!((m.duration_secs - 1.4).abs() < 0.15);
+    for (target, copy, video, audio) in [
+        (Mp4, true, Some("h264"), "aac"),
+        (Mkv, false, Some("h264"), "aac"),
+        (Mov, false, Some("h264"), "aac"),
+        (Webm, true, Some("vp9"), "opus"),
+        (Avi, true, Some("mpeg4"), "mp3"),
+        (Mp3AudioOnly, true, None, "mp3"),
+    ] {
+        let mut events = Vec::new();
+        let opts = ConversionOptions {
+            target_format: target,
+            prefer_remux: copy,
+            use_hw_accel: false,
+        };
+        let result = t
+            .convert_video(&src, &dir.path, opts, &CancelToken::new(), |e| {
+                events.push(e)
+            })
+            .await
+            .unwrap();
+        assert_ne!(src, result.output_path);
+        assert_eq!(
+            result.mode,
+            if target == Mp4 {
+                ConversionMode::Remux
+            } else {
+                ConversionMode::Software
+            }
+        );
+        let out = info_of(&t, &result.output_path);
+        assert_eq!(out.container, target.extension());
+        assert_eq!(out.video.as_ref().map(|v| v.codec.as_str()), video);
+        assert_eq!(out.audio.unwrap().codec, audio);
+        assert_eq!(events.first().unwrap().percent, 0.0);
+        assert_eq!(events.last().unwrap().percent, 100.0);
+        assert!(
+            events.iter().any(|e| e.percent > 0.0 && e.percent < 100.0),
+            "{events:?}"
+        );
+        assert!(events.windows(2).all(|p| p[0].percent <= p[1].percent));
+        assert_eq!(std::fs::read(&src).unwrap(), old);
+    }
+}
+
+#[tokio::test]
+async fn real_conversion_silent_input_cancel_and_missing_binary() {
+    use super::convert::{ConversionError, ConversionOptions, TargetFormat};
+    let Some(t) = tools() else { return };
+    let dir = TestDir::new("convert-stop");
+    let src = make(
+        &t,
+        &dir,
+        Clip {
+            name: "silent.mp4",
+            audio: false,
+            seconds: 2.0,
+            ..Default::default()
+        },
+    );
+    let mut opts = ConversionOptions {
+        target_format: TargetFormat::Mp3AudioOnly,
+        ..Default::default()
+    };
+    let token = CancelToken::new();
+    let e = t
+        .convert_video(&src, &dir.path, opts, &token, |_| {})
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ConversionError::NoAudio));
+    opts.target_format = TargetFormat::Webm;
+    let mut broken = t.clone();
+    broken.ffmpeg = dir.join("missing-ffmpeg");
+    let e = broken
+        .convert_video(&src, &dir.path, opts, &token, |_| {})
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ConversionError::Spawn { .. }));
+    let mut events = Vec::new();
+    let result = t
+        .convert_video(&src, &dir.path, opts, &token, |e| {
+            events.push(e.percent);
+            // Chỉ hủy khi đã nhận out_time_us thật, không phụ thuộc tốc độ máy CI.
+            if events.len() == 2 {
+                token.cancel();
+            }
+        })
+        .await;
+    assert!(events.len() >= 2);
+    assert!(
+        matches!(result, Err(ConversionError::Cancelled)),
+        "{result:?}"
+    );
+    assert!(!events.contains(&100.0));
+    assert_eq!(names(&dir), ["silent.mp4"]);
+}
+
+#[tokio::test]
+async fn real_old_avi_to_mp4_tries_nvenc_and_falls_back_to_cpu() {
+    use super::convert::{ConversionMode, ConversionOptions};
+    let Some(t) = tools() else { return };
+    let dir = TestDir::new("avi-nvenc");
+    let src = make(
+        &t,
+        &dir,
+        Clip {
+            name: "old.avi",
+            codec: "mpeg4",
+            size: (320, 192),
+            audio: false,
+            ..Default::default()
+        },
+    );
+    let mut seen = Vec::new();
+    let result = t
+        .convert_video(
+            &src,
+            &dir.path,
+            ConversionOptions::default(),
+            &CancelToken::new(),
+            |e| seen.push(e.mode),
+        )
+        .await
+        .unwrap();
+    assert_eq!(seen[0], ConversionMode::Nvenc);
+    assert!(matches!(
+        result.mode,
+        ConversionMode::Software | ConversionMode::Nvenc
+    ));
+    let output = info_of(&t, &result.output_path);
+    assert_eq!(output.video.unwrap().codec, "h264");
+    assert!(output.audio.is_none());
+    assert_eq!(names(&dir), ["old.avi", "old.mp4"]);
+}
+
+#[tokio::test]
+async fn real_mp3_copy_and_invalid_input() {
+    use super::convert::{ConversionMode, ConversionOptions, TargetFormat};
+    let Some(t) = tools() else { return };
+    let dir = TestDir::new("real-mp3-copy");
+    let bad = dir.join("invalid.dav");
+    std::fs::write(&bad, b"not a camera recording").unwrap();
+    let token = CancelToken::new();
+    let opts = ConversionOptions {
+        target_format: TargetFormat::Mp3AudioOnly,
+        ..Default::default()
+    };
+    assert!(
+        t.convert_video(&bad, &dir.path, opts, &token, |_| {})
+            .await
+            .is_err()
+    );
+    assert_eq!(names(&dir), ["invalid.dav"]);
+    let src = dir.join("source.avi");
+    let args = [
+        "-v",
+        "error",
+        "-nostdin",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=160x96:r=10:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "libmp3lame",
+        src.to_str().unwrap(),
+    ];
+    run_ffmpeg(&t, &args.map(String::from));
+    let result = t
+        .convert_video(&src, &dir.path, opts, &token, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(result.mode, ConversionMode::Remux);
+    let audio = info_of(&t, &result.output_path);
+    assert!(audio.video.is_none());
+    assert_eq!(audio.audio.unwrap().codec, "mp3");
 }

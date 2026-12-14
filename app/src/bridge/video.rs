@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use pctool_core::framework::{CancelToken, Error, Fix, FixResult};
 use pctool_core::installer::InstallAppFix;
 use pctool_core::system::{ProcessRunner, SystemProcessRunner};
+use pctool_core::video::convert::{ConversionOptions, TargetFormat, VideoMetadata, can_remux};
 use pctool_core::video::info::{
     MAX_MERGE_FILES, check_dav, check_video, fmt_seconds, human_duration, install_entry,
 };
@@ -91,7 +92,16 @@ fn tools(svc: &dyn VideoServices) -> Result<FfmpegTools, String> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FormatOption {
+    pub value: TargetFormat,
+    pub label: String,
+    pub supports_nvenc: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VideoStatus {
+    pub formats: Vec<FormatOption>,
     pub installed: bool,
     pub ffmpeg: String,
     pub pages: Vec<&'static str>,
@@ -101,6 +111,14 @@ pub struct VideoStatus {
 pub fn status(svc: &dyn VideoServices) -> VideoStatus {
     let t = svc.tools();
     VideoStatus {
+        formats: TargetFormat::all()
+            .iter()
+            .map(|&value| FormatOption {
+                value,
+                label: value.to_string(),
+                supports_nvenc: value.supports_nvenc(),
+            })
+            .collect(),
         installed: t.is_some(),
         ffmpeg: t
             .map(|t| t.ffmpeg.display().to_string())
@@ -207,6 +225,8 @@ pub fn last_output_folder(state: &AppState) -> Result<PathBuf, String> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoInfoView {
+    pub metadata: VideoMetadata,
+    pub remux_targets: Vec<TargetFormat>,
     pub name: String,
     pub summary: String,
     pub duration: String,
@@ -229,7 +249,7 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Đọc thông số để cắt hoặc đổi định dạng. DAV chỉ được phép đọc và chuyển sang MP4.
+/// Đọc thông số để cắt hoặc đổi định dạng. DAV chỉ dùng trong thẻ Đổi định dạng.
 pub fn start_info(
     state: &AppState,
     sink: Arc<dyn EventSink>,
@@ -255,13 +275,19 @@ pub fn start_info(
         move |progress, cancel| {
             progress("Đang đọc thông số video...");
             let result = probe(svc.runner().as_ref(), &t.ffprobe, &p, cancel).and_then(|m| {
-                if dav && m.video.is_none() {
-                    return Err(Error::other("Bản ghi DAV không có hình."));
-                }
+                let metadata =
+                    VideoMetadata::try_from(&m).map_err(|e| Error::other(e.to_string()))?;
+                let remux_targets = TargetFormat::all()
+                    .iter()
+                    .copied()
+                    .filter(|t| can_remux(&metadata, *t))
+                    .collect();
                 Ok(VideoInfoView {
+                    metadata,
+                    remux_targets,
                     name: file_name(&p),
                     summary: m.summary(),
-                    duration: if dav && m.duration == 0.0 {
+                    duration: if m.duration == 0.0 {
                         "Chưa rõ thời lượng".into()
                     } else if dav {
                         format!("Khoảng {}", human_duration(m.duration))
@@ -305,11 +331,11 @@ pub fn preview_convert(
     svc: &dyn VideoServices,
     path: &str,
     save_to: Option<&str>,
+    options: ConversionOptions,
 ) -> Result<FixPreview, String> {
     check_text(path, "Đường dẫn")?;
     let place = save_place(save_to)?;
-    let fix = VideoConvertFix::new(tools(svc)?, Path::new(path), place.as_deref(), svc.runner())?
-        .with_hardware_encoder(svc.hardware_encoder());
+    let fix = VideoConvertFix::new(tools(svc)?, Path::new(path), place.as_deref(), options)?;
     Ok(fixes::preview(state, recorded(state, fix)))
 }
 
@@ -681,62 +707,97 @@ mod tests {
     }
 
     #[test]
-    fn dav_preview_and_save_keep_source_and_existing_mp4() {
-        let dir = TempDir::new("vid-dav");
+    fn conversion_preview_validates_options_and_inputs() {
+        let dir = TempDir::new("vid-convert");
         let st = state(&dir);
         let svc = FakeVideo::new();
         let sink = RecordingSink::new();
         let v = video(&dir, "Cổng trước.DAV");
-        let old = video(&dir, "Cổng trước.mp4");
-        assert!(preview_convert(&st, svc.as_ref(), &old, None).is_err());
-        assert!(preview_convert(&st, svc.as_ref(), &"x".repeat(MAX_TEXT + 1), None).is_err());
+        let invalid = video(&dir, "not-video.txt");
+        let opts = ConversionOptions::default();
+        assert!(preview_convert(&st, svc.as_ref(), &invalid, None, opts).is_err());
+        assert!(preview_convert(&st, svc.as_ref(), &"x".repeat(MAX_TEXT + 1), None, opts).is_err());
         assert!(preview_cut(&st, svc.as_ref(), &v, "0", "2", true, None).is_err());
         let id = start_info(&st, sink.clone(), svc.clone(), &v).unwrap();
-        assert_eq!(last(&sink, id).2.unwrap()["name"], "Cổng trước.DAV");
-
-        let preview = || preview_convert(&st, svc.as_ref(), &v, None).unwrap();
+        let data = last(&sink, id).2.unwrap();
+        assert_eq!(data["name"], "Cổng trước.DAV");
+        assert_eq!(data["metadata"]["videoCodec"], "h264");
+        assert_eq!(data["metadata"]["audioCodec"], "aac");
+        assert_eq!(
+            data["metadata"]["resolution"],
+            serde_json::json!([1920, 1080])
+        );
+        assert!(
+            data["remuxTargets"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("mp4"))
+        );
+        let status = serde_json::to_value(status(svc.as_ref())).unwrap();
+        assert_eq!(status["formats"][5]["value"], "mp3");
+        assert_eq!(status["formats"][3]["supportsNvenc"], false);
+        assert!(serde_json::from_str::<TargetFormat>(r#""exe""#).is_err());
+        let preview = || preview_convert(&st, svc.as_ref(), &v, None, opts).unwrap();
         let id = fixes::confirm(&st, sink.clone(), preview().token, true).unwrap();
         assert_eq!(last(&sink, id).0, "simulated");
-        assert_eq!(svc.runner.ffmpeg_runs.load(Ordering::SeqCst), 0);
+        st.settings.set_safe_mode(true);
         let id = fixes::confirm(&st, sink.clone(), preview().token, false).unwrap();
-        assert_eq!(last(&sink, id).0, "succeeded");
-        assert_eq!(std::fs::read(&v).unwrap(), b"goc");
-        assert_eq!(std::fs::read(&old).unwrap(), b"goc");
-        assert!(dir.0.join("Cổng trước (2).mp4").is_file());
-        let out = dir.0.join("ra");
-        std::fs::create_dir(&out).unwrap();
-        let chosen = out.join("Ban sao.avi");
-        let p = preview_convert(&st, svc.as_ref(), &v, chosen.to_str()).unwrap();
-        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
-        assert_eq!(last(&sink, id).0, "succeeded");
-        assert!(out.join("Ban sao.mp4").is_file());
-        assert_eq!(last_output_folder(&st).unwrap(), out);
+        assert_eq!(last(&sink, id).0, "blocked");
+        assert!(last_output_folder(&st).is_err());
+        assert_eq!(std::fs::read(v).unwrap(), b"goc");
     }
 
     #[test]
-    fn dav_block_or_cancel_leaves_only_input() {
-        let dir = TempDir::new("vid-dav-stop");
-        let st = state(&dir);
-        let svc = FakeVideo::new();
-        let v = video(&dir, "camera.dav");
-        let sink = RecordingSink::new();
-        let run = || {
-            let p = preview_convert(&st, svc.as_ref(), &v, None).unwrap();
-            let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
-            last(&sink, id).0
+    fn convert_preserves_source_and_existing_mp4_and_remembers_folder() {
+        let Some(tools) = FfmpegTools::find() else {
+            assert!(std::env::var_os("PCTOOL_REQUIRE_FFMPEG").is_none());
+            return;
         };
-        st.settings.set_safe_mode(true);
-        assert_eq!(run(), "blocked");
-        assert_eq!(svc.runner.ffmpeg_runs.load(Ordering::SeqCst), 0);
-        st.settings.set_safe_mode(false);
-        // Đổi chế độ an toàn có tạo bản sao lưu riêng của cài đặt.
-        let before = files_in(&dir);
-        svc.runner.stop_during_ffmpeg.store(true, Ordering::SeqCst);
-        assert_eq!(run(), "cancelled");
-        assert_eq!(svc.runner.ffmpeg_runs.load(Ordering::SeqCst), 1);
-        assert_eq!(files_in(&dir), before);
-        assert_eq!(std::fs::read(v).unwrap(), b"goc");
-        assert!(last_output_folder(&st).is_err());
+        let dir = TempDir::new("vid-save-convert");
+        let st = state(&dir);
+        let src = dir.0.join("Cổng trước.mkv");
+        let args = [
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x96:r=10:d=1",
+            "-c:v",
+            "libx264",
+            src.to_str().unwrap(),
+        ];
+        let r = SystemProcessRunner
+            .run(
+                tools.ffmpeg.to_str().unwrap(),
+                &args,
+                std::time::Duration::from_secs(30),
+                &CancelToken::new(),
+            )
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "{}", r.error);
+        let original = std::fs::read(&src).unwrap();
+        let out = dir.0.join("ra");
+        std::fs::create_dir(&out).unwrap();
+        let old = out.join("Ban sao.mp4");
+        std::fs::write(&old, b"cu").unwrap();
+        let p = preview_convert(
+            &st,
+            &RealVideo,
+            src.to_str().unwrap(),
+            out.join("Ban sao.avi").to_str(),
+            ConversionOptions::default(),
+        )
+        .unwrap();
+        let sink = RecordingSink::new();
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        let (o, m, _) = last(&sink, id);
+        assert_eq!(o, "succeeded", "{m}");
+        assert_eq!(std::fs::read(src).unwrap(), original);
+        assert_eq!(std::fs::read(old).unwrap(), b"cu");
+        assert!(out.join("Ban sao (2).mp4").is_file());
+        assert_eq!(last_output_folder(&st).unwrap(), out);
     }
 
     #[test]

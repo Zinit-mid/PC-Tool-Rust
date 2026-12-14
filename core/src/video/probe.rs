@@ -66,6 +66,7 @@ pub struct AudioStream {
 /// Thông số một file video.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaInfo {
+    pub container: String,
     /// Thời lượng (giây).
     pub duration: f64,
     /// Luồng hình đầu tiên KHÔNG phải ảnh bìa.
@@ -164,6 +165,35 @@ fn as_f64_signed(v: &Value, key: &str) -> Option<f64> {
     .filter(|x: &f64| x.is_finite())
 }
 
+// ffprobe dùng chung tên bộ đọc cho MP4/MOV và MKV/WebM. Chỉ dùng đuôi
+// để phân biệt các thành viên cùng họ khi không có nhãn rõ ràng hơn.
+fn container(format: &Value) -> String {
+    let name = as_str(format, "format_name");
+    let filename = as_str(format, "filename");
+    let ext = Path::new(&filename)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match name.as_str() {
+        "dhav" => "dav".into(),
+        "asf" if ext == "wmv" => "wmv".into(),
+        "matroska,webm" | "matroska" => if ext == "webm" { "webm" } else { "mkv" }.into(),
+        "mpegts" => "ts".into(),
+        n if n.split(',').any(|s| s == "mp4") => {
+            let brand = as_str(&format["tags"], "major_brand");
+            match brand.trim() {
+                "qt" => "mov",
+                "" if ext == "mov" => "mov",
+                _ => "mp4",
+            }
+            .into()
+        }
+        "" => ext,
+        other => other.split(',').next().unwrap_or_default().to_string(),
+    }
+}
+
 /// Đọc kết quả JSON của `ffprobe -show_format -show_streams`.
 pub fn parse_probe_json(json: &str) -> Result<MediaInfo, String> {
     let root: Value =
@@ -217,6 +247,7 @@ pub fn parse_probe_json(json: &str) -> Result<MediaInfo, String> {
     let duration = root
         .get("format")
         .and_then(|f| as_f64(f, "duration"))
+        .filter(|d| *d > 0.0)
         .unwrap_or(longest);
     if nv == 0 && na == 0 {
         return Err(
@@ -224,6 +255,7 @@ pub fn parse_probe_json(json: &str) -> Result<MediaInfo, String> {
         );
     }
     Ok(MediaInfo {
+        container: container(&root["format"]),
         duration,
         video,
         audio,
@@ -234,29 +266,37 @@ pub fn parse_probe_json(json: &str) -> Result<MediaInfo, String> {
 
 /// Cả hai chương trình chỉ được mở file cục bộ khi đọc DAV. Nhận cả luồng
 /// H.264/H.265 thô của đầu ghi, không mở danh sách phát hoặc URL trong file.
-pub(super) const DAV_OPTIONS: [&str; 4] = [
+const DAV_OPTIONS: [&str; 4] = [
     "-protocol_whitelist",
     "file",
     "-format_whitelist",
     "dhav,h264,hevc,mpeg,mpegts",
 ];
 
-/// Tham số ffprobe cho một file.
-pub fn probe_args(path: &Path) -> Vec<String> {
-    let mut args = vec![
-        "-v".into(),
-        "error".into(),
-        "-print_format".into(),
-        "json".into(),
-        "-show_format".into(),
-        "-show_streams".into(),
-    ];
+pub(super) fn input_options(path: &Path) -> &'static [&'static str] {
     if path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("dav"))
     {
-        args.extend(DAV_OPTIONS.map(String::from));
+        &DAV_OPTIONS
+    } else {
+        &["-protocol_whitelist", "file"]
     }
+}
+
+pub(super) const PROBE_OPTIONS: [&str; 6] = [
+    "-v",
+    "error",
+    "-print_format",
+    "json",
+    "-show_format",
+    "-show_streams",
+];
+
+/// Tham số ffprobe cho một file.
+pub fn probe_args(path: &Path) -> Vec<String> {
+    let mut args = Vec::from(PROBE_OPTIONS.map(String::from));
+    args.extend(input_options(path).iter().map(|&arg| arg.to_string()));
     args.push(path.to_string_lossy().into_owned());
     args
 }
