@@ -75,7 +75,17 @@ async fn run<T, F: Future<Output = io::Result<T>>>(
     let (status, output, tail) = match result {
         Ok(done) => done,
         Err(e) => {
-            // Chờ Windows nhả file trước khi dọn bản ghi dở.
+            // Chocolatey có thể chạy FFmpeg qua một tiến trình trung gian.
+            // Dừng cả cây trước khi đóng handle của tiến trình cha.
+            #[cfg(windows)]
+            if let Some(pid) = child.id() {
+                let taskkill = crate::system::process::windows_path(r"System32\taskkill.exe");
+                let mut stop = command(&taskkill);
+                stop.args(["/T", "/F", "/PID", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                let _ = tokio::time::timeout(Duration::from_secs(5), stop.status()).await;
+            }
             let _ = child.start_kill();
             let _ = child.wait().await;
             return Err(e);

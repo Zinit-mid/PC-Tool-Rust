@@ -160,13 +160,33 @@ impl PendingFile {
         std::fs::create_dir(&dir)?;
         Ok(Self(dir.join(format!("output.{}", target.extension()))))
     }
+
+    fn cleanup(&self) -> std::io::Result<()> {
+        if let Err(e) = std::fs::remove_file(&self.0) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(e);
+            }
+        }
+        if let Some(dir) = self.0.parent() {
+            std::fs::remove_dir(dir)?;
+        }
+        Ok(())
+    }
+
+    // Windows có thể giữ khóa file một lúc sau khi dừng tiến trình.
+    #[cfg(windows)]
+    async fn wait_for_cleanup(&self) {
+        for ms in [20, 50, 100, 200, 400, 800] {
+            if self.cleanup().is_ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
+    }
 }
 impl Drop for PendingFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        if let Some(dir) = self.0.parent() {
-            let _ = std::fs::remove_dir(dir);
-        }
+        let _ = self.cleanup();
     }
 }
 
@@ -313,6 +333,10 @@ impl FfmpegTools {
                 Ok(out.duration)
             }
             .await;
+            #[cfg(windows)]
+            if result.is_err() || token.is_cancelled() {
+                temp.wait_for_cleanup().await;
+            }
             let duration = match result {
                 Ok(duration) => duration,
                 Err(e @ (ConversionError::Process { .. } | ConversionError::Verification(_)))
