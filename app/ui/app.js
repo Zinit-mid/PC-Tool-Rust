@@ -79,6 +79,7 @@ function applySettings(view) {
 
 /** Công tắc "Máy yếu" ở thanh trên. */
 function applyLowEnd(v) {
+  document.body.classList.toggle("lightweight", !!v.active);
   document.getElementById("low-end").value = v.mode;
   document.getElementById("low-end-state").textContent =
     (v.active ? "đang BẬT" : "đang tắt") + (v.tier ? " · máy " + v.tier : "");
@@ -304,6 +305,7 @@ const PAGES = {
 
 function showPage(id) {
   app.page = id;
+  document.getElementById("page").scrollTop = 0;
   const page = document.getElementById("page");
   const backBar = document.getElementById("back-bar");
   if (!id || !PAGES[id]) {
@@ -327,18 +329,7 @@ function showPage(id) {
 }
 
 function renderHome() {
-  const root = el("div", {});
-  for (const group of GROUPS) {
-    root.append(el("div", { class: "group-title" }, group.title));
-    root.append(el("div", { class: "tiles" }, group.items.map((id) => {
-      const p = PAGES[id];
-      return el("button", { type: "button", class: "tile", onClick: () => showPage(id) },
-        el("span", { class: "tile-name" }, p.name),
-        el("span", { class: "tile-desc" }, p.desc),
-        p.render ? null : el("span", { class: "tile-badge" }, "Sắp có (bước " + p.step + ")"));
-    })));
-  }
-  return root;
+  return pinUI.home();
 }
 
 function recoveryButton(jobs, busy) {
@@ -1067,12 +1058,18 @@ function tabbed(container, tabs) {
   const panes = tabs.map(() => el("div", { role: "tabpanel" }));
   const drawn = new Set();
   function select(i) {
-    buttons.forEach((b, j) => b.classList.toggle("active", i === j));
+    const old = buttons.find(b => b.classList.contains("active"));
+    buttons.forEach((b, j) => {
+      b.classList.toggle("active", i === j);
+      b.setAttribute("aria-selected", String(i === j));
+      b.tabIndex = i === j ? 0 : -1;
+    });
+    pinUI.slide(old, buttons[i]);
     panes.forEach((p, j) => { p.hidden = i !== j; });
     if (!drawn.has(i)) { drawn.add(i); tabs[i].render(panes[i]); }
   }
   body.append(...panes);
-  container.append(el("div", { class: "tabs", role: "tablist" }, buttons), body);
+  container.append(el("div", { class: "tabs", role: "tablist", onKeydown: e => pinUI.keys(e, buttons) }, buttons), body);
   select(0);
 }
 
@@ -4808,6 +4805,7 @@ async function start() {
     invoke("mo_thu_muc_nhat_ky").catch((e) => showMessage("Không mở được", errorText(e)));
   });
 
+  pinUI.init();
   showPage(null);
   checkUpdateQuietly();
 }
