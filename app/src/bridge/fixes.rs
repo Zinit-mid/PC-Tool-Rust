@@ -116,11 +116,24 @@ pub fn confirm(
     // Chế độ an toàn đọc lại ngay lúc chạy (không tin giá trị lúc xem trước).
     let options = state.settings.build_options(dry_run, true);
     let executor = Arc::clone(&state.executor);
+    let pending = Arc::clone(&state.pending);
+    let settings = Arc::clone(&state.settings);
     let task = fix.title().to_string();
     state
         .jobs
         .start_timed(sink, JobKind::ChangesPc, &task, move |progress, cancel| {
-            JobOutput::from(executor.run(fix.as_ref(), options, progress, cancel))
+            let mut blocked = false;
+            let result = executor.run_with_restore_notice(fix.as_ref(), options, progress, cancel, || blocked = true);
+            let mut output = JobOutput::from(result);
+            if blocked && !cancel.is_cancelled() && !settings.safe_mode() {
+                if let Some(retry) = fix.retry_after_restore_failure() {
+                    // Giữ nguyên danh sách đã kiểm tra, cấp mã xác nhận mới dùng một lần.
+                    let preview = pending.add(retry, false);
+                    output.result.message = "Chưa gỡ ứng dụng nào vì Windows không tạo được điểm khôi phục. Xem chi tiết trong nhật ký.".into();
+                    output.data = Some(serde_json::json!({ "uninstallRetry": preview }));
+                }
+            }
+            output
         })
 }
 

@@ -175,7 +175,7 @@ function showMessage(title, text) {
  * từng màn hình). Hiện tiến độ + nút Dừng trong `container`. Trả về sự kiện "xong", hoặc null
  * nếu người dùng bấm Thôi.
  */
-async function runFix(preview, container) {
+async function runFix(preview, container, retryUninstall = false) {
   const body = [
     el("p", {}, "Tool PC sẽ làm những việc sau:"),
     el("ul", {}, preview.actions.map((a) => el("li", {}, a))),
@@ -189,7 +189,13 @@ async function runFix(preview, container) {
     if (!preview.undoable) body.push(el("p", { class: "hint" }, "Lưu ý: việc này không hoàn tác được."));
     body.push(el("p", { class: "strong" }, "Bấm Đồng ý là làm thật, máy sẽ thay đổi ngay."));
   }
-  const agreed = await showModal(preview.title, body, "Đồng ý");
+  if (retryUninstall) {
+    body.unshift(el("div", { class: "note warn" },
+      "Windows không tạo được điểm khôi phục. Chưa có ứng dụng nào bị gỡ. " +
+      "Nếu tiếp tục, bạn có thể phải cài lại ứng dụng và mất dữ liệu cục bộ. " +
+      "Hãy sao lưu dữ liệu cần giữ. Lựa chọn này chỉ áp dụng cho lần gỡ bên dưới."));
+  }
+  const agreed = await showModal(preview.title, body, retryUninstall ? "Vẫn gỡ lần này" : "Đồng ý");
   if (!agreed) {
     invoke("bo_sua", { ma: preview.token }).catch(() => {});
     return null;
@@ -202,6 +208,7 @@ async function runFix(preview, container) {
     await showMessage("Chưa chạy được", errorText(e));
     return null;
   }
+  if (retryUninstall) container.replaceChildren();
   return watchJob(jobId, container, preview.title);
 }
 
@@ -1846,7 +1853,25 @@ function renderUninstall(container) {
       }
     } finally { busy(false); }
     if (!container.isConnected) return;
-    const done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: chosen }, jobs, busy);
+    let done = await previewAndRun("xem_truoc_go", { maDs: list.token, cacDong: chosen }, jobs, busy);
+    const retry = done?.data?.uninstallRetry;
+    if (retry) {
+      if (!container.isConnected) {
+        invoke("bo_sua", { ma: retry.token }).catch(() => {});
+        return;
+      }
+      busy(true);
+      try {
+        done = await runFix(retry, jobs, true);
+      } finally {
+        busy(false);
+      }
+      if (!done) {
+        jobs.append(el("p", { class: "hint" },
+          "Đã giữ các mục đã tick. Bạn có thể kiểm tra Bảo vệ hệ thống rồi thử lại, hoặc chọn Gỡ bằng Windows."));
+        return;
+      }
+    }
     if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
       ticked.clear(); activityToken = leftoverToken = null; draw(); busy(false);
       jobs.append(el("p", { class: "hint" }, "Bấm \"Tải danh sách\" để xem lại. Muốn dọn thư mục còn sót: chọn dòng rồi bấm \"Quét tàn dư\"."));

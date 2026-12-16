@@ -396,7 +396,7 @@ pub fn preview_uninstall(
     let title = format!("Gỡ {} ứng dụng", batch.len());
     Ok(fixes::preview(
         state,
-        Box::new(BatchFix::new(title, "gỡ", batch).with_skipped(skipped)),
+        Box::new(BatchFix::uninstall(title, batch).with_skipped(skipped)),
     ))
 }
 
@@ -639,6 +639,7 @@ mod tests {
         fn fake_fix(&self) -> Box<dyn Fix> {
             self.built.fetch_add(1, Ordering::SeqCst);
             let (mut f, _) = FakeFix::new();
+            f.restore_point = true;
             f.executed = Arc::clone(&self.executed);
             Box::new(f)
         }
@@ -889,6 +890,65 @@ mod tests {
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         assert_eq!(last(&sink, id).0, "failed");
         assert_eq!(svc.executed.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn disabled_restore_service_requires_a_new_one_use_confirmation() {
+        use pctool_core::framework::{
+            RestorePointResult, RestorePointStatus, restore_point::RestorePoints,
+        };
+        struct Disabled(AtomicUsize);
+        impl RestorePoints for Disabled {
+            fn create(&self, _: &str, _: &CancelToken) -> Result<RestorePointResult, Error> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(RestorePointResult::new(
+                    RestorePointStatus::Failed,
+                    "The service cannot be started because it is disabled",
+                ))
+            }
+        }
+        let dir = TempDir::new("un-restore");
+        let restore = Arc::new(Disabled(AtomicUsize::new(0)));
+        let st = AppState::new(
+            Arc::new(SettingsService::open(dir.0.join("s.json"))),
+            restore.clone(),
+        );
+        let svc = Arc::new(FakeUninstall::new(vec![]));
+        let d = load(&st, &svc);
+        let token = d["token"].as_u64().unwrap();
+        let sink = RecordingSink::new();
+        let attempt = || {
+            let p =
+                preview_uninstall(&st, svc.as_ref(), token, &[index_of(&d, "Cool App")]).unwrap();
+            assert!(p.restore_point);
+            let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+            let (status, _, data) = last(&sink, id);
+            assert_eq!(status, "failed");
+            let retry = data.unwrap()["uninstallRetry"].clone();
+            assert_eq!(retry["restorePoint"], false);
+            assert_eq!(retry["undoable"], false);
+            assert_eq!(retry["actions"], serde_json::json!(p.actions));
+            let next = retry["token"].as_u64().unwrap();
+            assert_ne!(next, p.token);
+            next
+        };
+        let declined = attempt();
+        st.pending.discard(declined);
+        assert!(fixes::confirm(&st, sink.clone(), declined, false).is_err());
+        let blocked = attempt();
+        st.settings.set_safe_mode(true);
+        let id = fixes::confirm(&st, sink.clone(), blocked, false).unwrap();
+        assert_eq!(last(&sink, id).0, "blocked");
+        st.settings.set_safe_mode(false);
+        let yes = attempt();
+        assert_eq!(svc.executed.load(Ordering::SeqCst), 0);
+        let id = fixes::confirm(&st, sink.clone(), yes, false).unwrap();
+        assert_eq!(last(&sink, id).0, "succeeded");
+        assert!(fixes::confirm(&st, sink.clone(), yes, false).is_err());
+        assert_eq!(svc.executed.load(Ordering::SeqCst), 1);
+        assert_eq!(restore.0.load(Ordering::SeqCst), 3);
+        st.pending.discard(attempt());
+        assert_eq!(restore.0.load(Ordering::SeqCst), 4);
     }
 
     #[test]

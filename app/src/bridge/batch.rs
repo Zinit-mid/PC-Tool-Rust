@@ -3,7 +3,15 @@
 
 use pctool_core::framework::{CancelToken, Error, Fix, FixOutcome, FixResult, logger};
 
+#[derive(PartialEq, Eq)]
+enum RestorePolicy {
+    Normal,
+    OfferUninstallRetry,
+    ConfirmedRetry,
+}
+
 pub struct BatchFix {
+    restore: RestorePolicy,
     title: String,
     /// Động từ trong thông báo: "dọn", "cài", "gỡ".
     verb: &'static str,
@@ -19,7 +27,14 @@ impl BatchFix {
             verb,
             items,
             skipped: Vec::new(),
+            restore: RestorePolicy::Normal,
         }
+    }
+
+    pub(super) fn uninstall(title: String, items: Vec<(String, Box<dyn Fix>)>) -> Self {
+        let mut batch = Self::new(title, "gỡ", items);
+        batch.restore = RestorePolicy::OfferUninstallRetry;
+        batch
     }
 
     pub fn with_skipped(mut self, skipped: Vec<String>) -> Self {
@@ -50,7 +65,17 @@ impl Fix for BatchFix {
     }
 
     fn requires_restore_point(&self) -> bool {
-        self.items.iter().any(|(_, f)| f.requires_restore_point())
+        self.restore != RestorePolicy::ConfirmedRetry
+            && self.items.iter().any(|(_, f)| f.requires_restore_point())
+    }
+
+    fn retry_after_restore_failure(mut self: Box<Self>) -> Option<Box<dyn Fix>> {
+        if self.restore != RestorePolicy::OfferUninstallRetry {
+            return None;
+        }
+        self.restore = RestorePolicy::ConfirmedRetry;
+        self.title = format!("{} không có điểm khôi phục mới", self.title);
+        Some(self)
     }
 
     fn is_undoable(&self) -> bool {
@@ -62,6 +87,12 @@ impl Fix for BatchFix {
         progress: &mut dyn FnMut(&str),
         cancel: &CancelToken,
     ) -> Result<FixResult, Error> {
+        if self.restore == RestorePolicy::ConfirmedRetry {
+            cancel.check()?;
+            let notice = "Người dùng đã xác nhận gỡ lần này không có điểm khôi phục mới.";
+            logger::warn(notice);
+            progress(notice);
+        }
         let verb = self.verb;
         let n = self.items.len();
         let mut done = Vec::new();

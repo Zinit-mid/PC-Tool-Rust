@@ -45,7 +45,7 @@ pub use log::LogBuffer;
 pub struct AppState {
     pub settings: Arc<SettingsService>,
     pub jobs: Arc<Jobs>,
-    pub pending: PendingFixes,
+    pub pending: Arc<PendingFixes>,
     pub executor: Arc<FixExecutor>,
     pub log: Arc<LogBuffer>,
     /// Kết quả quét (dọn rác, file trùng, sắp xếp) giữ trong Rust theo mã.
@@ -70,7 +70,7 @@ impl AppState {
         Self {
             settings,
             jobs: Arc::new(Jobs::new()),
-            pending: PendingFixes::new(),
+            pending: Arc::new(PendingFixes::new()),
             executor: Arc::new(FixExecutor::new(restore_points)),
             log: Arc::new(LogBuffer::new()),
             recovery: Arc::default(),

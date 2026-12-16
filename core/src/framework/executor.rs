@@ -55,6 +55,18 @@ impl FixExecutor {
         progress: &mut dyn FnMut(&str),
         cancel: &CancelToken,
     ) -> FixResult {
+        self.run_with_restore_notice(fix, options, progress, cancel, || {})
+    }
+
+    /// Báo đúng lỗi chặn trước khi chạy. Không suy luận từ nội dung lỗi của trình gỡ.
+    pub fn run_with_restore_notice(
+        &self,
+        fix: &dyn Fix,
+        options: FixOptions,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+        mut on_restore_blocked: impl FnMut(),
+    ) -> FixResult {
         let title = fix.title().to_string();
         let say = |text: &str, progress: &mut dyn FnMut(&str)| {
             logger::info(text);
@@ -98,6 +110,8 @@ impl FixExecutor {
                                 "Không tạo được điểm khôi phục, dừng: {}",
                                 rp.message
                             ));
+                            cancel.check()?;
+                            on_restore_blocked();
                             return Ok(FixResult::failed(format!(
                                 "Chưa sửa gì cả vì không tạo được điểm khôi phục, mà cách sửa này không hoàn tác được. Chi tiết: {}",
                                 rp.message

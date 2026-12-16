@@ -24,6 +24,12 @@ pub trait Fix: Send + Sync {
     /// Có nên tạo điểm khôi phục Windows trước khi sửa không.
     fn requires_restore_point(&self) -> bool;
 
+    /// Chỉ cho phép đề xuất lần chạy mới sau khi bị chặn trước execute.
+    /// Người dùng phải xem và xác nhận lại. Mặc định không cho phép.
+    fn retry_after_restore_failure(self: Box<Self>) -> Option<Box<dyn Fix>> {
+        None
+    }
+
     /// Sửa xong có hoàn tác được không (ví dụ xóa file tạm thì không).
     fn is_undoable(&self) -> bool;
 
