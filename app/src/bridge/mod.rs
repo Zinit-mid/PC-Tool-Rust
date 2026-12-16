@@ -9,6 +9,7 @@ pub mod findings;
 pub mod fixes;
 pub mod gdrive;
 pub mod github;
+pub mod gmail;
 pub mod hardware;
 pub mod installer;
 pub mod jobs;

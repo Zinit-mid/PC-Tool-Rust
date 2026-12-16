@@ -284,7 +284,7 @@ const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender", "security"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
-  { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive"] },
+  { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive", "gmail"] },
   { title: "Khác", items: ["tasks", "settings"] },
 ];
 
@@ -305,6 +305,7 @@ const PAGES = {
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Đọc chữ (OCR), chuyển Word ↔ PDF, tách / ghép / xoay trang PDF.", render: renderPdf },
   github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
+  gmail: { name: "Dọn dẹp Gmail", desc: "Quét và chuyển thư quảng cáo / rác vào Thùng rác Gmail, dọn Thùng rác (có khóa Vault).", render: renderGmail },
   gdrive: { name: "Google Drive (rclone)", desc: "Upload / tải về file lớn Google Drive qua rclone.exe (cần mở khóa).", render: renderGDrive },
   tasks: { name: "Tác vụ và khôi phục", desc: "Theo dõi tiến độ, dừng việc đang chạy, khôi phục file trùng và xuất báo cáo.", render: renderTasks },
   settings: { name: "Cài đặt", desc: "Chế độ an toàn, Defender, nhật ký, cập nhật.", render: renderSettings },
@@ -4510,6 +4511,251 @@ function renderGitHub(container) {
         el("button", { type: "button", onClick: clearToken }, "Xóa Token")));
 
     body.append(tokenCard, jobBox, reposBox, detailBox);
+  });
+}
+
+// ---------- Trang Dọn dẹp Gmail (Có khóa Vault) ----------
+
+function renderGmail(container) {
+  renderVaultGate(container, (body) => {
+    const authCard = el("div", { class: "card" });
+    const keepCard = el("div", { class: "card" });
+    const scanCard = el("div", { class: "card" });
+    const jobs = el("div", {});
+    const resultBox = el("div", {});
+    body.append(authCard, keepCard, scanCard, jobs, resultBox);
+
+    let status = null;
+    let report = null;
+    let running = false;
+    const selected = new Map(); // id -> subject
+
+    function setBusy(b) {
+      running = b;
+      drawScanControls();
+    }
+
+    async function refreshStatus() {
+      try {
+        status = await invoke("trang_thai_gmail");
+      } catch (e) {
+        authCard.replaceChildren(el("div", { class: "note bad" }, errorText(e)));
+        return;
+      }
+      drawAuth();
+      drawKeep();
+      drawScanControls();
+    }
+
+    function drawAuth() {
+      if (status && status.connected) {
+        const logoutBtn = el("button", {
+          type: "button",
+          onClick: async () => {
+            try {
+              await invoke("dang_xuat_gmail");
+              report = null;
+              selected.clear();
+              resultBox.replaceChildren();
+              await refreshStatus();
+            } catch (e) {
+              jobs.replaceChildren(el("div", { class: "note bad" }, errorText(e)));
+            }
+          },
+        }, "Đăng xuất / Xóa token");
+        authCard.replaceChildren(
+          el("h3", {}, "Kết nối Gmail"),
+          el("p", {}, "Đang kết nối tài khoản: ", el("strong", {}, status.email || "(không rõ)")),
+          el("div", { class: "row" }, logoutBtn));
+        return;
+      }
+
+      const cid = el("input", { type: "text", placeholder: "Google OAuth Client ID", autocomplete: "off" });
+      const csec = el("input", { type: "password", placeholder: "Google OAuth Client Secret", autocomplete: "off" });
+      const loginBtn = el("button", {
+        type: "button",
+        class: "primary",
+        onClick: async () => {
+          setBusy(true);
+          jobs.replaceChildren();
+          const done = await runRead("dang_nhap_gmail", {
+            clientId: cid.value.trim(),
+            clientSecret: csec.value.trim(),
+          }, jobs, "Đăng nhập Gmail");
+          setBusy(false);
+          if (done && done.data) {
+            jobs.replaceChildren();
+            await refreshStatus();
+          }
+        },
+      }, "Đăng nhập Gmail");
+
+      authCard.replaceChildren(
+        el("h3", {}, "Kết nối Gmail (OAuth2)"),
+        el("p", {}, "Dùng chung Client ID & Client Secret trên Google Cloud (nhớ bật thêm Gmail API và thêm Gmail của bạn vào Test users). " +
+          "Token được mã hóa bằng Windows DPAPI trên máy này."),
+        el("div", { class: "row" }, cid, csec, loginBtn));
+    }
+
+    function drawKeep() {
+      const ta = el("textarea", {
+        rows: "2",
+        placeholder: "Ví dụ: @vietcombank.com.vn, boss@congty.vn (ngăn cách bằng dấu phẩy hoặc xuống dòng)",
+      });
+      ta.value = (status && status.keepList ? status.keepList : []).join(", ");
+      const msg = el("div", {});
+      const saveBtn = el("button", {
+        type: "button",
+        onClick: async () => {
+          msg.replaceChildren();
+          try {
+            const saved = await invoke("luu_giu_lai_gmail", { danhSach: [ta.value] });
+            if (status) status.keepList = saved;
+            msg.replaceChildren(el("div", { class: "note ok" }, "Đã lưu " + saved.length + " mục giữ lại."));
+          } catch (e) {
+            msg.replaceChildren(el("div", { class: "note bad" }, errorText(e)));
+          }
+        },
+      }, "Lưu danh sách giữ lại");
+      keepCard.replaceChildren(
+        el("h3", {}, "Danh sách người gửi luôn giữ lại"),
+        el("p", { class: "hint" }, "Thư gắn sao, thư quan trọng và các địa chỉ / tên miền dưới đây sẽ luôn được đánh dấu bảo vệ, không chọn xóa tự động."),
+        ta,
+        el("div", { class: "row" }, saveBtn),
+        msg);
+    }
+
+    function drawScanControls() {
+      const connected = !!(status && status.connected);
+      const scanBtn = el("button", {
+        type: "button",
+        class: "primary",
+        disabled: running || !connected,
+        onClick: async () => {
+          setBusy(true);
+          selected.clear();
+          jobs.replaceChildren();
+          resultBox.replaceChildren();
+          const done = await runRead("quet_gmail", {}, jobs, "Quét thư Gmail");
+          setBusy(false);
+          if (done && done.data) {
+            jobs.replaceChildren();
+            report = done.data;
+            drawReport();
+          }
+        },
+      }, "Quét Gmail (chỉ đọc)");
+
+      const trashBtn = el("button", {
+        type: "button",
+        disabled: running || !connected || selected.size === 0,
+        onClick: async () => {
+          const ids = [...selected.keys()];
+          const tieuDeMau = [...selected.values()].slice(0, 8);
+          const done = await previewAndRun("xem_truoc_chuyen_thung_gmail", { ids, tieuDeMau }, jobs, setBusy);
+          if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+            selected.clear();
+            drawScanControls();
+            jobs.append(el("p", { class: "hint" }, "Bấm \"Quét Gmail\" để cập nhật lại danh sách."));
+          }
+        },
+      }, "Chuyển vào Thùng rác (" + selected.size + " thư)");
+
+      const emptyBtn = el("button", {
+        type: "button",
+        class: "danger",
+        disabled: running || !connected,
+        onClick: async () => {
+          const done = await previewAndRun("xem_truoc_don_thung_gmail", {}, jobs, setBusy);
+          if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+            jobs.append(el("p", { class: "hint" }, "Đã dọn Thùng rác Gmail."));
+          }
+        },
+      }, "Dọn sạch Thùng rác Gmail (xóa vĩnh viễn)");
+
+      const trashInfo = report ? "Thùng rác Gmail hiện có khoảng " + report.trashEstimate + " thư." : "";
+      scanCard.replaceChildren(
+        el("h3", {}, "Quét & Dọn dẹp"),
+        el("p", { class: "hint" }, trashInfo || "Bấm \"Quét Gmail\" để xem các nhóm thư quảng cáo / mạng xã hội / đính kèm nặng và top người gửi nhiều nhất."),
+        el("div", { class: "row" }, scanBtn, trashBtn, emptyBtn),
+        confirmHint());
+    }
+
+    function drawReport() {
+      if (!report) return;
+      resultBox.replaceChildren();
+      tabbed(resultBox, [
+        {
+          name: "Theo nhóm sẵn",
+          render: (tab) => {
+            for (const cat of report.categories) {
+              const selectable = cat.messages.filter((m) => !m.protected);
+              const pickAll = el("button", {
+                type: "button",
+                disabled: selectable.length === 0,
+                onClick: () => {
+                  for (const m of selectable) selected.set(m.id, m.fromEmail + ": " + m.subject);
+                  drawScanControls();
+                  drawReport();
+                },
+              }, "Chọn cả nhóm (" + selectable.length + " thư mẫu)");
+              tab.append(el("div", { class: "card" },
+                el("h4", {}, cat.title + " — ước tính " + cat.totalEstimate + " thư"),
+                el("div", { class: "row" }, pickAll),
+                cat.messages.length === 0
+                  ? el("p", { class: "hint" }, "Không có thư nào trong nhóm này.")
+                  : el("table", { class: "findings" },
+                      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Người gửi"), el("th", {}, "Tiêu đề"), el("th", {}, "Ngày"))),
+                      el("tbody", {}, cat.messages.map((m) => el("tr", { class: m.protected ? "blocked" : null },
+                        el("td", {}, m.protected ? "Giữ" : el("input", {
+                          type: "checkbox",
+                          checked: selected.has(m.id),
+                          onChange: (e) => {
+                            if (e.target.checked) selected.set(m.id, m.fromEmail + ": " + m.subject);
+                            else selected.delete(m.id);
+                            drawScanControls();
+                          },
+                        })),
+                        el("td", {}, m.fromEmail || m.from),
+                        el("td", {}, m.subject),
+                        el("td", {}, m.date)))))));
+            }
+          },
+        },
+        {
+          name: "Theo người gửi (Top gửi nhiều)",
+          render: (tab) => {
+            if (report.topSenders.length === 0) {
+              tab.append(el("p", { class: "hint" }, "Chưa có dữ liệu người gửi."));
+              return;
+            }
+            tab.append(el("table", { class: "findings" },
+              el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Người gửi"), el("th", {}, "Số thư mẫu"), el("th", {}, "Tiêu đề mẫu"))),
+              el("tbody", {}, report.topSenders.map((s) => {
+                const allChecked = !s.protected && s.messageIds.length > 0 && s.messageIds.every((id) => selected.has(id));
+                return el("tr", { class: s.protected ? "blocked" : null },
+                  el("td", {}, s.protected ? "Giữ" : el("input", {
+                    type: "checkbox",
+                    checked: allChecked,
+                    onChange: (e) => {
+                      for (let i = 0; i < s.messageIds.length; i++) {
+                        const id = s.messageIds[i];
+                        if (e.target.checked) selected.set(id, s.email + ": " + (s.sampleSubjects[0] || ""));
+                        else selected.delete(id);
+                      }
+                      drawScanControls();
+                    },
+                  })),
+                  el("td", {}, s.email),
+                  el("td", {}, String(s.count)),
+                  el("td", {}, s.sampleSubjects.join(" | ")));
+              }))));
+          },
+        },
+      ]);
+    }
+
+    refreshStatus();
   });
 }
 

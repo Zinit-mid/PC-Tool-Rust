@@ -31,8 +31,8 @@ use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoSt
 use crate::bridge::viewer::{self, RealViewer, ViewerServices};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
-    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, hardware, log, lowend,
-    netspeed, overview, printer, security, startup,
+    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, gmail, hardware, log,
+    lowend, netspeed, overview, printer, security, startup,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -201,6 +201,60 @@ fn xem_truoc_doi_theo_doi(
     bat: bool,
 ) -> Result<FixPreview, String> {
     security::preview_telemetry(&state, ma, bat)
+}
+
+/// Trang Gmail: kiểm tra trạng thái đăng nhập và danh sách giữ lại.
+#[tauri::command]
+fn trang_thai_gmail(state: State<'_, AppState>) -> Result<gmail::GmailStatusView, String> {
+    gmail::status(&state)
+}
+
+/// Trang Gmail: đăng nhập OAuth2 (mở trình duyệt, lưu refresh_token bằng DPAPI).
+#[tauri::command]
+fn dang_nhap_gmail(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: String,
+) -> Result<u64, String> {
+    gmail::start_login(&state, sink(&app), client_id, client_secret)
+}
+
+/// Trang Gmail: đăng xuất và xóa token đã lưu.
+#[tauri::command]
+fn dang_xuat_gmail(state: State<'_, AppState>) -> Result<(), String> {
+    gmail::logout(&state)
+}
+
+/// Trang Gmail: lưu danh sách địa chỉ / tên miền luôn giữ lại.
+#[tauri::command]
+fn luu_giu_lai_gmail(
+    state: State<'_, AppState>,
+    danh_sach: Vec<String>,
+) -> Result<Vec<String>, String> {
+    gmail::update_keep_list(&state, danh_sach)
+}
+
+/// Trang Gmail: quét thư theo nhóm sẵn và top người gửi (chỉ đọc).
+#[tauri::command]
+fn quet_gmail(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
+    gmail::start_scan(&state, sink(&app))
+}
+
+/// Trang Gmail: xem trước chuyển các thư đã chọn vào Thùng rác Gmail.
+#[tauri::command]
+fn xem_truoc_chuyen_thung_gmail(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    tieu_de_mau: Vec<String>,
+) -> Result<FixPreview, String> {
+    gmail::preview_trash(&state, ids, tieu_de_mau)
+}
+
+/// Trang Gmail: xem trước dọn sạch Thùng rác Gmail (xóa vĩnh viễn).
+#[tauri::command]
+fn xem_truoc_don_thung_gmail(state: State<'_, AppState>) -> Result<FixPreview, String> {
+    gmail::preview_empty_trash(&state)
 }
 
 #[tauri::command]
@@ -1774,6 +1828,13 @@ pub fn run() {
             may_yeu,
             doi_may_yeu,
             quet_khoi_dong,
+            trang_thai_gmail,
+            dang_nhap_gmail,
+            dang_xuat_gmail,
+            luu_giu_lai_gmail,
+            quet_gmail,
+            xem_truoc_chuyen_thung_gmail,
+            xem_truoc_don_thung_gmail,
             quet_virus,
             doc_defender,
             quet_tien_trinh,

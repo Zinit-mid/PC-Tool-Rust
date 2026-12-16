@@ -33,6 +33,16 @@ pub fn github_token_file() -> PathBuf {
     data_dir().join("github-token.dpapi")
 }
 
+/// File lưu thông tin đăng nhập Gmail (OAuth2 refresh token) mã hóa bằng Windows DPAPI.
+pub fn gmail_token_file() -> PathBuf {
+    data_dir().join("gmail-token.dpapi")
+}
+
+/// File lưu danh sách địa chỉ / tên miền Gmail luôn giữ lại.
+pub fn gmail_keep_file() -> PathBuf {
+    data_dir().join("gmail-keep.json")
+}
+
 #[cfg(windows)]
 pub fn program_data() -> PathBuf {
     // Hỏi thẳng Windows (SHGetKnownFolderPath) giống C# Environment.GetFolderPath,
