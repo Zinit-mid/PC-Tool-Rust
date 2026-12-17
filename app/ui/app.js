@@ -1905,73 +1905,76 @@ function renderUninstall(container) {
 // ---------- Trang Khởi động cùng Windows ----------
 
 function renderStartup(container) {
-  const jobs = el("div", {});
-  const info = el("div", {});
-  const tableBox = el("div", {}, el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để bắt đầu (chỉ đọc, mất vài giây)."));
-  let list = null;
-  let running = false;
-
-  const loadBtn = el("button", { type: "button", class: "primary" }, "Đọc danh sách");
-  const search = el("input", { type: "text", id: "st-search", placeholder: "Gõ tên để lọc", autocomplete: "off" });
-  const busy = (b) => { running = b; loadBtn.disabled = b; draw(); };
-
+  const jobs = el("div", {}), stats = el("span"), detail = el("div", { class: "win-detail" });
+  const button = (label, onClick) => el("button", { type:"button", onClick }, label);
+  const scan = button("↻  Quét lại", load);
+  const action = button("Bật / Tắt", toggle);
+  const search = el("input", { type:"search", placeholder:"Tìm tên, nhà phát hành hoặc lệnh chạy", "aria-label":"Tìm ứng dụng khởi động" });
+  const filter = el("select", { "aria-label":"Lọc danh sách" },
+    ["Ứng dụng", "Đang bật", "Đã tắt", "Tác vụ hẹn giờ", "Tất cả"].map((v,i)=>el("option",{value:i},v)));
+  const header = el("tr"), body = el("tbody");
+  let list=null, selected=null, running=false, key="name", order=1;
+  const norm = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d");
+  const cols=[["name","Tên"],["publisher","Nhà phát hành"],["enabled","Trạng thái"],["impact","Ảnh hưởng khởi động"]];
   function draw() {
-    if (!list) return;
-    const q = search.value.trim().toLocaleLowerCase();
-    const rows = list.rows.filter((r) => q === "" || r.name.toLocaleLowerCase().includes(q) ||
-      r.command.toLocaleLowerCase().includes(q));
-    tableBox.replaceChildren(el("table", { class: "findings" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Tên"), el("th", {}, "Nơi đặt"), el("th", {}, "Trạng thái"),
-        el("th", {}, "Lệnh chạy"), el("th", {}, ""))),
-      el("tbody", {}, rows.map((r) => el("tr", { class: r.enabled ? null : "blocked" },
-        el("td", {}, r.name),
-        el("td", {}, r.place),
-        el("td", {}, r.enabled ? "Đang bật" : "Đã tắt"),
-        el("td", { class: "mono" }, r.command),
-        el("td", {}, el("button", { type: "button", disabled: running,
-          onClick: () => toggle(r) }, r.enabled ? "Tắt" : "Bật lại")))))));
+    const q=norm(search.value.trim()), f=Number(filter.value);
+    const rows=(list?.rows || []).filter(r =>
+      [!r.isTask,!r.isTask && r.enabled,!r.isTask && !r.enabled,r.isTask,true][f] &&
+      norm([r.name,r.publisher,r.command,r.place].join(" ")).includes(q));
+    const val = r => key==="impact" ? Number(r.enabled) : String(r[key] || "");
+    rows.sort((a,b)=>order*String(val(a)).localeCompare(String(val(b)),"vi",{numeric:true,sensitivity:"base"}) || a.index-b.index);
+    if (!rows.includes(selected)) selected=null;
+    stats.textContent = list ? rows.length+" mục  ·  "+rows.filter(r=>r.enabled).length+" đang bật" : running ? "Đang quét…" : "Chưa có dữ liệu";
+    scan.disabled=running;
+    action.disabled=running || !selected || selected.packaged;
+    action.textContent=selected ? (selected.enabled ? "⊘  Tắt" : "✓  Bật") : "Bật / Tắt";
+    fill(header,cols.map(([k,title])=>el("th",{"aria-sort":k!==key?"none":order===1?"ascending":"descending"},
+      button(title+(key===k?(order===1?"  ↑":"  ↓"):""),()=>{order=k===key?-order:1;key=k;draw();}))));
+    const lines=rows.map(r=>{
+      const icon=r.icon ? el("img",{src:"data:image/png;base64,"+r.icon,alt:""}) : el("span",{class:"win-icon"},r.name.slice(0,1).toUpperCase());
+      const row=el("tr",{tabindex:"0","aria-selected":r===selected?"true":"false",onClick:()=>{selected=r;draw();},
+        onKeydown:e=>{if(e.key==="Enter" || e.key===" "){e.preventDefault();selected=r;draw();body.children[rows.indexOf(r)]?.focus();}}},
+        el("td",{title:r.name},el("div",{class:"win-name"},icon,el("span",{},r.name))),
+        el("td",{title:r.publisher},r.publisher || "—"),
+        el("td",{},r.enabled?"Đang bật":"Đã tắt"),
+        el("td",{},r.enabled?"Chưa đo":"Không có"));
+      return row;
+    });
+    fill(body,lines.length ? lines : el("tr",{},el("td",{colspan:4},running?"Đang đọc danh sách…":list?"Không có mục phù hợp.":"Bấm Quét lại để đọc danh sách.")));
+    fill(detail,selected ? [el("strong",{},selected.name+" · "+selected.place),el("div",{},selected.command),
+      selected.packaged ? "Đổi trạng thái trong Cài đặt Windows → Ứng dụng → Khởi động." : null] :
+      "Chọn một dòng để xem lệnh chạy và bật hoặc tắt ứng dụng. Thay đổi có hiệu lực ở lần đăng nhập tiếp theo.");
   }
-
+  function busy(b) { running=b;draw(); }
   async function load() {
-    busy(true);
-    list = null;
-    info.replaceChildren();
-    jobs.replaceChildren();
-    tableBox.replaceChildren();
-    const done = await runRead("quet_khoi_dong", {}, jobs, "Đọc danh sách khởi động");
-    if (done && done.data) {
-      jobs.replaceChildren();
-      list = done.data;
-      info.replaceChildren(el("p", { class: "hint" }, list.rows.length + " mục, " + list.enabledCount +
-        " mục đang tự chạy khi bật máy. Tắt bớt app không cần giúp máy khởi động nhanh hơn."));
-    }
-    busy(false);
+    if (running) return;
+    const prior=selected;
+    list=null;selected=null;fill(jobs);busy(true);
+    try {
+      const done=await runRead("quet_khoi_dong",{},jobs,"Đọc danh sách khởi động");
+      if (done?.data) {
+        list=done.data;fill(jobs);
+        selected=prior && list.rows.find(r=>r.name===prior.name && r.place===prior.place && r.command===prior.command);
+      }
+    } finally {busy(false);}
   }
-
-  async function toggle(r) {
-    const done = await previewAndRun("xem_truoc_doi_khoi_dong", { maDs: list.token, dong: r.index, bat: !r.enabled },
-      jobs, busy);
-    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
-      jobs.append(el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để xem lại trạng thái mới."));
-    }
+  async function toggle() {
+    const r=selected;
+    if (running || !r || r.packaged) return;
+    const done=await previewAndRun("xem_truoc_doi_khoi_dong",{maDs:list.token,dong:r.index,bat:!r.enabled},jobs,busy);
+    if (done?.outcome==="succeeded") await load();
   }
-
-  loadBtn.addEventListener("click", load);
-  search.addEventListener("input", draw);
-
-  container.append(
-    el("div", { class: "card" },
-      el("h3", {}, "Khởi động cùng Windows"),
-      el("p", {}, "Danh sách app tự chạy khi bật máy: khóa Run trong Registry, thư mục Startup và tác vụ hẹn giờ " +
-        "chạy khi đăng nhập (không hiện tác vụ của chính Windows). \"Tắt\" chỉ đổi cờ bật/tắt giống Task Manager, " +
-        "không xóa gì; bấm \"Bật lại\" để hoàn tác. Có hiệu lực từ lần bật máy sau."),
-      el("div", { class: "row" }, loadBtn, search),
-      confirmHint()),
-    jobs, info, tableBox);
+  search.addEventListener("input",draw);
+  filter.addEventListener("change",draw);
+  container.append(el("section",{class:"win-start"},
+    el("div",{class:"win-tools"},search,filter),
+    el("div",{class:"win-tools"},el("strong",{},"Ứng dụng khởi động"),scan,action),
+    el("div",{class:"win-stats"},stats),
+    el("div",{class:"win-scroll"},el("table",{},el("thead",{},header),body)),detail),jobs,confirmHint());
+  load();
 }
 
 // ---------- Trang Quét bảo mật & Chạy ngầm ----------
-
 function renderSecurity(container) {
   tabbed(container, [
     { name: "Quét virus", render: renderSecVirus },
