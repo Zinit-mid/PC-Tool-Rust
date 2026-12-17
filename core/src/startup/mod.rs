@@ -14,6 +14,7 @@ use crate::system::{PowerShellRunner, ScriptRunner};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum StartupLocation {
+    Package,
     HkcuRun,
     HklmRun,
     HklmRun32,
@@ -25,6 +26,7 @@ pub enum StartupLocation {
 impl StartupLocation {
     pub fn code(self) -> &'static str {
         match self {
+            Self::Package => "Package",
             Self::HkcuRun => "HkcuRun",
             Self::HklmRun => "HklmRun",
             Self::HklmRun32 => "HklmRun32",
@@ -37,6 +39,7 @@ impl StartupLocation {
     /// Nơi đặt, tiếng Việt dễ hiểu.
     pub fn where_text(self) -> &'static str {
         match self {
+            Self::Package => "Ứng dụng đóng gói của Windows",
             Self::HkcuRun => "Tài khoản của bạn",
             Self::HklmRun => "Mọi tài khoản",
             Self::HklmRun32 => "Mọi tài khoản (32-bit)",
@@ -78,7 +81,7 @@ impl StartupLocation {
             Self::CommonFolder => Some(
                 r"HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
             ),
-            Self::Task => None,
+            Self::Task | Self::Package => None,
         }
     }
 
@@ -97,6 +100,8 @@ pub struct StartupItem {
     pub location: StartupLocation,
     /// Tên giá trị Run, tên file trong thư mục Startup, hoặc `\Thư mục\Tên` của tác vụ.
     pub name: String,
+    pub publisher: String,
+    pub icon: String,
     pub command: String,
     pub enabled: bool,
 }
@@ -177,6 +182,58 @@ foreach ($t in @(Get-ScheduledTask)) {{
   $cmd = (@($t.Actions | ForEach-Object {{ ([string]$_.Execute + ' ' + [string]$_.Arguments).Trim() }}) -join ' ; ')
   $out += [ordered]@{{ loc = 'Task'; name = [string]($t.TaskPath + $t.TaskName); cmd = $cmd; enabled = ([string]$t.State -ne 'Disabled') }}
 }}
+# Packaged startup tasks: read only states exposed for the current user.
+try {{
+  $packages = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData'
+  foreach ($pkg in @(Get-AppxPackage -PackageTypeFilter Main)) {{
+    $dir = Join-Path $packages $pkg.PackageFamilyName
+    if (!(Test-Path -LiteralPath $dir)) {{ continue }}
+    try {{
+      $manifest = Get-AppxPackageManifest -Package $pkg.PackageFullName -ErrorAction Stop
+      foreach ($node in $manifest.SelectNodes("//*[local-name()='StartupTask' and @TaskId]")) {{
+        $id = $node.GetAttribute('TaskId')
+        $value = Get-ItemProperty -LiteralPath (Join-Path $dir $id) -Name State -ErrorAction SilentlyContinue
+        if (!$value -or $value.State -notin @(0,1,2,3,4)) {{ continue }}
+        $name = $node.GetAttribute('DisplayName')
+        if (!$name -or $name -like 'ms-resource:*') {{ $name = $pkg.Name }}
+        $company = [string]$manifest.Package.Properties.PublisherDisplayName
+        if ($company -like 'ms-resource:*') {{ $company = '' }}
+        $out += [ordered]@{{loc='Package';name=$name;cmd=($pkg.PackageFamilyName+'!'+$id);enabled=($value.State -in @(2,4));publisher=$company}}
+      }}
+    }} catch {{}}
+  }}
+}} catch {{}}
+Add-Type -AssemblyName System.Drawing
+$cache = @{{}}
+foreach ($row in $out) {{
+  if ($row.loc -eq 'Package') {{ continue }}
+  try {{
+    $line = [Environment]::ExpandEnvironmentVariables($row.cmd.Trim())
+    if ($line -notmatch '^"?([a-z]:\\[^"]+?\.exe)(?:"|\s|$)') {{ continue }}
+    $path = $Matches[1]
+    if (!$cache.ContainsKey($path)) {{
+      $drive = [IO.DriveInfo]::new($path.Substring(0,1))
+      if ($drive.DriveType -ne 'Fixed' -or ![IO.File]::Exists($path)) {{ continue }}
+      $cache[$path] = @{{publisher=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).CompanyName;icon=''}}
+      $ico=$null; $bmp=$null; $stream=$null
+      try {{
+        $ico=[Drawing.Icon]::ExtractAssociatedIcon($path)
+        if ($ico) {{
+          $bmp=$ico.ToBitmap()
+          $stream=[IO.MemoryStream]::new()
+          $bmp.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
+          if ($stream.Length -le 16384) {{ $cache[$path].icon=[Convert]::ToBase64String($stream.ToArray()) }}
+        }}
+      }} finally {{
+        if ($stream) {{ $stream.Dispose() }}
+        if ($bmp) {{ $bmp.Dispose() }}
+        if ($ico) {{ $ico.Dispose() }}
+      }}
+    }}
+    $row['publisher']=$cache[$path].publisher
+    $row['icon']=$cache[$path].icon
+  }} catch {{}}
+}}
 ConvertTo-Json -InputObject @($out) -Compress -Depth 3
 "#,
         l(StartupLocation::HkcuRun),
@@ -203,6 +260,10 @@ struct RawItem {
     name: Option<String>,
     #[serde(default)]
     cmd: Option<String>,
+    #[serde(default)]
+    publisher: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
     #[serde(default)]
     enabled: Option<bool>,
 }
@@ -243,6 +304,8 @@ pub fn parse(json: &str) -> Result<Vec<StartupItem>, Error> {
         out.push(StartupItem {
             location,
             name,
+            publisher: clean(r.publisher.as_deref().unwrap_or("")),
+            icon: r.icon.filter(|v| v.starts_with("iVBORw0KGgo") && v.len() <= 22000).unwrap_or_default(),
             command: clean(r.cmd.as_deref().unwrap_or("")),
             enabled: r.enabled != Some(false),
         });
@@ -282,6 +345,9 @@ impl StartupToggleFix {
         enable: bool,
         run: Arc<dyn ScriptRunner>,
     ) -> Result<Self, String> {
+        if item.location == StartupLocation::Package {
+            return Err("Hãy thay đổi ứng dụng này trong Cài đặt Windows → Ứng dụng → Khởi động.".into());
+        }
         let n = &item.name;
         if n.trim().is_empty() || n.chars().count() > 200 || n.chars().any(char::is_control) {
             return Err("Tên mục khởi động không hợp lệ.".into());
@@ -446,6 +512,8 @@ mod tests {
         StartupItem {
             location: loc,
             name: name.into(),
+            icon: String::new(),
+            publisher: String::new(),
             command: String::new(),
             enabled: true,
         }
@@ -611,4 +679,14 @@ mod tests {
         let items = scan(&PowerShellRunner::default(), &CancelToken::new()).unwrap();
         assert!(items.iter().all(|i| !is_windows_task(&i.name)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn packaged_startup_is_read_only() {
+    let json = r#"[{"loc":"Package","name":"Demo","publisher":"Acme","enabled":false}]"#;
+    let item = parse(json).unwrap().pop().unwrap();
+    assert_eq!(item.publisher, "Acme");
+    assert!(!item.enabled);
+    assert!(StartupToggleFix::for_this_pc(item, true).is_err());
 }

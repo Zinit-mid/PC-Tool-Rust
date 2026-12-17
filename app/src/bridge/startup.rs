@@ -39,6 +39,9 @@ impl StartupServices for RealStartup {
 pub struct StartupRow {
     pub index: usize,
     pub name: String,
+    pub publisher: String,
+    pub icon: String,
+    pub packaged: bool,
     pub command: String,
     pub place: &'static str,
     pub enabled: bool,
@@ -60,6 +63,9 @@ fn view(token: u64, items: &[StartupItem]) -> StartupView {
         .map(|(index, i)| StartupRow {
             index,
             name: i.name.clone(),
+            publisher: i.publisher.clone(),
+            icon: i.icon.clone(),
+            packaged: i.location == core_startup::StartupLocation::Package,
             command: i.command.clone(),
             place: i.location.where_text(),
             enabled: i.enabled,
