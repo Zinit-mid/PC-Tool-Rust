@@ -1131,8 +1131,9 @@ fn xem_truoc_luu_chu_tai_lieu(
     state: State<'_, AppState>,
     ma_quet: u64,
     dinh_dang: String,
+    noi_dung: Option<String>,
 ) -> Result<FixPreview, String> {
-    ocr::preview_save_doc(&state, ma_quet, &dinh_dang, Arc::new(PowerShellWordRunner))
+    ocr::preview_edited_doc(&state, ma_quet, &dinh_dang, Arc::new(PowerShellWordRunner), noi_dung)
 }
 
 // ---------------------------------------------------------------- Word <-> PDF
@@ -1148,7 +1149,9 @@ async fn chon_file_word(app: AppHandle, huong: String) -> Result<Option<String>,
         .collect();
     let label = match dir {
         pctool_core::word::Direction::WordToPdf => "File Word",
-        pctool_core::word::Direction::PdfToWord => "File PDF",
+        pctool_core::word::Direction::PdfToWord
+        | pctool_core::word::Direction::PdfLayout
+        | pctool_core::word::Direction::PdfMath => "File PDF",
     };
     let picked = app
         .dialog()

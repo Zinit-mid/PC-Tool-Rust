@@ -103,7 +103,7 @@ try {
   # Open(FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument, PasswordTemplate,
   #      Revert, WritePasswordDocument, WritePasswordTemplate, Format, Encoding, Visible, OpenAndRepair,
   #      DocumentDirection, NoEncodingDialog)
-  $d = $w.Documents.Open($in, $false, $true, $false, $pw, $pw, $false, $pw, $pw, $m, $m, $false, $false, $m, $true)
+@@BODY@@
   $d.SaveAs([ref]$out, [ref]$fmt)
   try {
     $pages = $d.ComputeStatistics(2)
@@ -146,7 +146,14 @@ exit $code
 
 /// Đoạn lệnh chuyển một file bằng Word.
 pub fn convert_script(dir: Direction, paths: &ScriptPaths<'_>) -> String {
+    let open = "  $d = $w.Documents.Open($in, $false, $true, $false, $pw, $pw, $false, $pw, $pw, $m, $m, $false, $false, $m, $true)";
+    let body = match dir {
+        Direction::PdfLayout => include_str!("layout.ps1").to_owned(),
+        Direction::PdfMath => format!("{open}\n{}", include_str!("equations.ps1")),
+        _ => open.to_owned(),
+    };
     CONVERT_TEMPLATE
+        .replace("@@BODY@@", &body)
         .replace("@@FIND@@", FIND_OWN_WORD_FN)
         .replace("@@IN@@", &b64(paths.input))
         .replace("@@OUT@@", &b64(paths.output))
@@ -420,6 +427,24 @@ mod tests {
     }
 
     // Tương đương C#: đoạn lệnh không chứa đường dẫn thô và không có lệnh xóa.
+    #[test]
+    fn pdf_modes_are_isolated() {
+        let layout = script(Direction::PdfLayout);
+        assert!(layout.contains("RenderToStreamAsync"));
+        assert!(!layout.contains("Documents.Open("));
+        assert!(layout.contains("$fmt = 16"));
+        let math = script(Direction::PdfMath);
+        assert!(math.contains("OMaths.Add"));
+        assert!(math.contains("Documents.Open("));
+        assert!(!script(Direction::PdfToWord).contains("OMaths.Add"));
+        for s in [layout, math] {
+            assert!(!s.contains("@@"));
+            assert!(!s.contains("$(calc)"));
+            assert!(s.contains("AutomationSecurity = 3"));
+            assert!(s.encode_utf16().count() < 11500);
+        }
+    }
+
     #[test]
     fn paths_are_encoded_never_raw() {
         let s = script(Direction::WordToPdf);
