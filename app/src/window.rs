@@ -1131,8 +1131,9 @@ fn xem_truoc_luu_chu_tai_lieu(
     state: State<'_, AppState>,
     ma_quet: u64,
     dinh_dang: String,
+    noi_dung: Option<String>,
 ) -> Result<FixPreview, String> {
-    ocr::preview_save_doc(&state, ma_quet, &dinh_dang, Arc::new(PowerShellWordRunner))
+    ocr::preview_edited_doc(&state, ma_quet, &dinh_dang, Arc::new(PowerShellWordRunner), noi_dung)
 }
 
 // ---------------------------------------------------------------- Word <-> PDF

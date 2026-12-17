@@ -3319,6 +3319,7 @@ function renderPdf(container) {
   }
 
   tabbed(container, [
+    { name: "PDF sang Word", render: renderStudio },
     { name: "Đọc chữ (OCR)", render: (c) => renderOcr(c) },
     { name: "Word ↔ PDF", render: (c) => renderWord(c) },
     { name: "Tách / Ghép PDF", render: (c) => renderPdfTools(c) },
@@ -3514,6 +3515,245 @@ function renderPdf(container) {
         aiModel),
       el("p", { class: "hint" }, "Nếu bật AI cục bộ: cần mở Ollama trên máy và đã tải model Vision (ví dụ chạy: ollama pull qwen2.5vl:7b).")),
     local, resultBox);
+  }
+
+  function renderStudio(c) {
+    const box = (cls, ...kids) => el("div", { class: "pw-" + cls }, ...kids);
+    const row = (...kids) => box("row", ...kids);
+    const btn = (label, fn, cls = "") => el("button", { type: "button", class: cls, onClick: fn }, label);
+    const local = box("jobs"), note = box("note"), label = box("name", "Chưa chọn tài liệu");
+    const strip = box("strip"), tally = el("strong"), pageLabel = el("strong");
+    const source = el("img", { alt: "Trang gốc", hidden: true, draggable: "false" });
+    const blank = box("blank", "Mở PDF hoặc ảnh để xem trang gốc");
+    const stage = box("stage", source, blank);
+    const sheet = box("sheet"), proof = box("proof", sheet);
+    const editor = el("textarea", { "aria-label": "Nội dung trang hiện tại", spellcheck: "false" });
+    const summary = box("note"), files = box("jobs"), crops = box("strip");
+    const mode = el("select", { "aria-label": "Nội dung xuất Word" },
+      el("option", { value: "text" }, "Văn bản đã sửa"),
+      el("option", { value: "pdfLayout" }, "Giữ bố cục bằng ảnh"),
+      el("option", { value: "pdfMath" }, "Phương trình Word"),
+      el("option", { value: "pdfToWord" }, "Word tự chuyển"));
+    const hint = box("hint");
+    let path = "", doc = null, data = null, page = 1, zoom = 100, seq = 0, editing = false, busy = false;
+    let picked = new Set(), cards = [], observer, dirty = false, start = null;
+    const open = btn("Chọn tệp từ máy", choose, "pw-blue");
+    const read = btn("Nhận diện tài liệu", recognize, "pw-blue");
+    const preview = btn("Xem trước", () => { editing = false; update(); });
+    const edit = btn("Sửa nội dung", () => { editing = true; update(); editor.focus(); });
+    const save = btn("Xuất Word", exportDoc, "pw-green");
+    const copy = btn("Sao chép chữ", async () => {
+      try { await navigator.clipboard.writeText(content()); note.textContent = "Đã sao chép các trang đã chọn."; }
+      catch { note.textContent = "Không thể sao chép. Hãy chọn chữ trong ô sửa nội dung."; }
+    });
+    const zoomBtn = btn("100%", () => resize(100));
+    const range = el("input", { type: "text", placeholder: "1-3, 5", "aria-label": "Nhập số trang" });
+    const rail = box("rail");
+    const content = () => data ? data.pages.filter(p => picked.has(p.number)).map(p => p.text).join("\n\n") : "";
+    function update() {
+      const textMode = mode.value === "text", current = data?.pages[page - 1];
+      const total = doc?.pages || 0;
+      tally.textContent = "Đã chọn " + picked.size + "/" + total + " trang";
+      pageLabel.textContent = total ? "Trang " + page + " / " + total : "Trang —";
+      cards.forEach((card, i) => {
+        card.classList.toggle("current", i + 1 === page);
+        card.querySelector("input").checked = picked.has(i + 1);
+      });
+      open.disabled = mode.disabled = busy;
+      read.disabled = busy || !doc;
+      copy.disabled = busy || !content().trim();
+      save.disabled = busy || !doc || (textMode ? !content().trim() : !/\.pdf$/i.test(path));
+      edit.disabled = busy || !current || !textMode;
+      editor.readOnly = busy;
+      editor.hidden = !editing || !textMode;
+      proof.hidden = !editor.hidden;
+      preview.classList.toggle("active", editor.hidden);
+      edit.classList.toggle("active", !editor.hidden);
+      if (!editor.hidden && editor.value !== current?.text) editor.value = current?.text || "";
+      hint.textContent = textMode ? "Xuất chữ đã sửa của các trang được chọn theo thứ tự gốc. Ảnh cắt lưu riêng." :
+        "Chuyển toàn bộ PDF gốc, bỏ qua phần sửa chữ và lựa chọn trang. " +
+        (mode.value === "pdfLayout" ? "Mỗi trang là một ảnh." : mode.value === "pdfMath" ? "Thử nhận phương trình đơn giản thành OMML." : "Word tự dựng lại bố cục.");
+      const warnings = data?.pages.filter(p => p.low || p.error || !p.text.trim()) || [];
+      summary.textContent = !data ? "Chưa nhận diện chữ" : warnings.length ?
+        "Cần kiểm tra trang " + warnings.map(p => p.number).join(", ") : "Đã đọc " + data.pages.length + " trang. Hãy đối chiếu công thức và số liệu.";
+      if (current?.error) summary.textContent += " · " + current.error;
+      if (mode.value === "pdfLayout" && !source.hidden) fill(sheet, el("img", { src: source.src, alt: "Bố cục trang gốc" }));
+      else sheet.textContent = current ? current.text || "Trang này chưa có chữ." : "Nội dung nhận diện sẽ xuất hiện ở đây.";
+    }
+    function resize(n) {
+      zoom = Math.max(50, Math.min(250, n));
+      zoomBtn.textContent = zoom + "%";
+      wrap.className = "pw-wrap " + "pw-z" + zoom;
+    }
+    async function show(n) {
+      if (!doc || n < 1 || n > doc.pages) return;
+      const id = ++seq;
+      page = n;
+      start = null;
+      source.hidden = true; overlay.width = 0;
+      blank.hidden = false;
+      blank.textContent = "Đang dựng trang…";
+      update();
+      try {
+        const url = await invoke("xem_trang", { ma: doc.id, trang: n, rong: 1500 });
+        if (id !== seq) return;
+        source.src = url;
+        source.hidden = false;
+        blank.hidden = true;
+        stage.scrollTop = stage.scrollLeft = 0;
+        update();
+      } catch(e) { if (id === seq) blank.textContent = errorText(e); }
+    }
+    function select(test) {
+      if (busy) return;
+      picked = new Set(cards.map((_, i) => i + 1).filter(test));
+      update();
+    }
+    function applyRange() {
+      if (!doc || busy) return;
+      const set = new Set();
+      for (const part of range.value.split(",")) {
+        const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+        if (!m || +m[1] < 1 || +(m[2] || m[1]) > doc.pages || +(m[2] || m[1]) < +m[1]) {
+          note.textContent = "Kiểm tra số trang, ví dụ 1-3, 5."; return;
+        }
+        for (let i = +m[1]; i <= +(m[2] || m[1]); i++) set.add(i);
+      }
+      picked = set; update(); show([...set][0]);
+    }
+    range.addEventListener("keydown", e => { if (e.key === "Enter") applyRange(); });
+    function buildStrip() {
+      observer?.disconnect();
+      const opened = doc;
+      let queue = Promise.resolve();
+      observer = new IntersectionObserver(entries => {
+        for (const item of entries) if (item.isIntersecting) {
+          const img = item.target;
+          observer.unobserve(img);
+          queue = queue.then(async () => {
+            if (opened !== doc || !img.isConnected) return;
+            try { img.src = await invoke("xem_trang", { ma: opened.id, trang: +img.dataset.n, rong: 130 }); }
+            catch { img.alt = "—"; }
+          });
+        }
+      }, { root: strip });
+      cards = Array.from({ length: doc.pages }, (_, i) => {
+        const n = i + 1, img = el("img", { "data-n": n, alt: "Trang " + n });
+        const check = el("input", { type: "checkbox", "aria-label": "Chọn trang " + n, onChange: () => {
+          if (!busy) check.checked ? picked.add(n) : picked.delete(n);
+          update();
+        }});
+        observer.observe(img);
+        return box("thumb", check, btn([img, "Trang " + n], () => show(n)));
+      });
+      fill(strip, cards); selectAllAfterLoad();
+    }
+    function selectAllAfterLoad() { picked = new Set(cards.map((_, i) => i + 1)); }
+    async function choose() {
+      if (busy) return;
+      if (dirty && !await showModal("Mở tệp khác?", [el("p", {}, "Phần chữ đã sửa chưa lưu sẽ bị bỏ.")])) return;
+      busy = true; update();
+      try {
+        const p = await invoke("chon_file_doc_chu");
+        if (!p) return;
+        const done = await runRead("mo_file_xem", { duongDan: p }, local, "Mở tài liệu");
+        if (!done?.data) return;
+        doc = done.data; path = p; data = null; dirty = editing = false;
+        mode.value = "text"; range.value = ""; label.textContent = doc.name;
+        fill(crops); fill(files); fill(local); resize(100);
+        note.textContent = "Kéo trên bản gốc để cắt hình. Nhận diện đọc toàn bộ tệp, tối đa 100 trang.";
+        buildStrip(); await show(1);
+      } catch(e) { note.textContent = errorText(e); }
+      finally { busy = false; update(); }
+    }
+    async function recognize() {
+      if (busy || !doc || (dirty && !await showModal("Nhận diện lại?", [el("p", {}, "Phần chữ đã sửa sẽ bị thay thế.")]))) return;
+      busy = true; update();
+      try {
+        const done = await runRead("doc_chu", { duongDan: path, kieu: 0, modelAi: null }, local, "Nhận diện tài liệu");
+        if (done?.data) {
+          data = done.data; editing = dirty = false; mode.value = "text"; fill(local);
+          note.textContent = "Đã nhận diện. Chọn trang để xem và sửa chữ bên phải.";
+        }
+      } finally { busy = false; update(); }
+    }
+    async function exportDoc() {
+      if (busy || save.disabled) return;
+      const textMode = mode.value === "text";
+      busy = true; update(); fill(files);
+      try {
+        const done = await previewAndRun(textMode ? "xem_truoc_luu_chu_tai_lieu" : "xem_truoc_chuyen_word",
+          textMode ? { maQuet: data.token, dinhDang: "docx", noiDung: content() } :
+            { huong: mode.value, duongDan: path, thuMuc: "" }, local, () => {});
+        if (done?.outcome === "succeeded") {
+          const result = textMode ? null : await invoke("ket_qua_chuyen_word");
+          fill(files, box("note", "Đã xuất Word", result?.lines.map(l => el("div", {}, l.text)) || []),
+            btn("Mở thư mục", () => invoke("mo_thu_muc_ket_qua").catch(e => showMessage("Không mở được", errorText(e)))));
+        }
+      } catch(e) { note.textContent = errorText(e); }
+      finally { busy = false; update(); }
+    }
+    editor.addEventListener("input", () => {
+      data.pages[page - 1].text = editor.value; dirty = true; update();
+    });
+    mode.addEventListener("change", () => { editing = false; update(); });
+    const overlay = el("canvas", { class: "pw-overlay" });
+    const wrap = box("wrap", source, overlay);
+    fill(stage, wrap, blank);
+    const ctx = overlay.getContext("2d");
+    function point(e) {
+      const rect = overlay.getBoundingClientRect();
+      return [Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * overlay.width),
+        Math.round(Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)) * overlay.height)];
+    }
+    overlay.addEventListener("pointerdown", e => {
+      if (source.hidden || !source.naturalWidth || !source.complete || e.button !== 0) return;
+      overlay.width = source.naturalWidth; overlay.height = source.naturalHeight;
+      overlay.setPointerCapture(e.pointerId); start = point(e);
+    });
+    overlay.addEventListener("pointermove", e => {
+      if (!start) return;
+      const [x,y] = point(e);
+      ctx.clearRect(0,0,overlay.width,overlay.height);
+      ctx.fillStyle = "#10b39b30"; ctx.strokeStyle = "#008978"; ctx.lineWidth = 4;
+      ctx.fillRect(...start,x-start[0],y-start[1]); ctx.strokeRect(...start,x-start[0],y-start[1]);
+    });
+    overlay.addEventListener("pointercancel", () => { start = null; ctx.clearRect(0,0,overlay.width,overlay.height); });
+    overlay.addEventListener("pointerup", e => {
+      if (!start) return;
+      const [x,y] = point(e), [a,b] = start; start = null;
+      ctx.clearRect(0,0,overlay.width,overlay.height);
+      const w = Math.abs(x-a), h = Math.abs(y-b);
+      if (w < 12 || h < 12) return;
+      const cut = el("canvas", { width: w, height: h });
+      cut.getContext("2d").drawImage(source,Math.min(x,a),Math.min(y,b),w,h,0,0,w,h);
+      const tile = box("cut", cut, row("Tr. " + page, btn("Sao chép ảnh", async () => {
+        try {
+          const blob = await new Promise(resolve => cut.toBlob(resolve));
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          note.textContent = "Đã sao chép ảnh. Dán vào Word bằng Ctrl + V.";
+        } catch { note.textContent = "Không sao chép được ảnh. Hãy kiểm tra quyền bảng tạm."; }
+      }), btn("×", () => tile.remove())));
+      crops.prepend(tile);
+    });
+    rail.append(btn("＋ Mở tệp", choose), btn("Đọc chữ", recognize),
+      btn("Cắt hình", () => { stage.scrollIntoView({block:"center"}); note.textContent = "Kéo chuột tạo khung trên trang gốc để cắt hình."; }),
+      btn("Soát lỗi", () => {
+        const bad = data?.pages.filter(p => p.low || p.error || !p.text.trim()) || [];
+        if (bad.length) show((bad.find(p => p.number > page) || bad[0]).number);
+        summary.scrollIntoView({block:"center"});
+      }), btn("Xuất Word", () => { save.scrollIntoView({block:"center"}); save.focus(); }));
+    c.append(box("studio", rail, box("grid",
+      box("panel", box("head", el("strong", {}, "Tệp gốc · PDF / Ảnh"), pageLabel),
+        box("pick", label, open), note, row(tally, btn("Chọn hết", () => select(() => true)),
+          btn("Bỏ hết", () => select(() => false)), btn("Đảo chọn", () => select(n => !picked.has(n))),
+          range, btn("Áp dụng", applyRange)), strip, row(read, btn("‹", () => show(page-1)), btn("›", () => show(page+1)),
+          btn("−", () => resize(zoom-25)), zoomBtn, btn("+", () => resize(zoom+25))), stage,
+        box("hint", "Hình đã cắt · Kéo trên trang gốc để chọn vùng"), crops),
+      box("panel", box("head", el("strong", {}, "Kết quả & Xuất Word"), row(preview,edit)), summary,
+        box("hint", "Bản xem trước tham khảo · Bố cục trong Word có thể khác."), proof, editor,
+        row(mode,save,copy), hint, local, files))));
+    resize(100); update();
   }
 
   function renderWord(c) {

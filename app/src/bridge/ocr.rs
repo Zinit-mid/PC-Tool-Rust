@@ -508,13 +508,26 @@ pub fn preview_save_doc(
     format: &str,
     runner: Arc<dyn WordRunner>,
 ) -> Result<FixPreview, String> {
+    preview_edited_doc(state, token, format, runner, None)
+}
+
+pub fn preview_edited_doc(
+    state: &AppState,
+    token: u64,
+    format: &str,
+    runner: Arc<dyn WordRunner>,
+    edited: Option<String>,
+) -> Result<FixPreview, String> {
     let kind = match format {
         "docx" => TextDoc::Docx,
         "pdf" => TextDoc::Pdf,
         _ => return Err("Định dạng không hợp lệ.".into()),
     };
     let (input, report) = stored(state, token)?;
-    let text = report.text();
+    let text = edited.unwrap_or_else(|| report.text());
+    if text.len() > 16 * 1024 * 1024 || text.contains('\0') {
+        return Err("Nội dung quá 16 MB hoặc có ký tự không hợp lệ.".into());
+    }
     if text.trim().is_empty() {
         return Err("Không có chữ nào để lưu.".into());
     }
