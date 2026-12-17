@@ -57,6 +57,8 @@ pub fn direction(code: &str) -> Result<Direction, String> {
     match code {
         "wordToPdf" => Ok(Direction::WordToPdf),
         "pdfToWord" => Ok(Direction::PdfToWord),
+        "pdfLayout" => Ok(Direction::PdfLayout),
+        "pdfMath" => Ok(Direction::PdfMath),
         _ => Err("Chiều chuyển không hợp lệ.".into()),
     }
 }

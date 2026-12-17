@@ -1148,7 +1148,9 @@ async fn chon_file_word(app: AppHandle, huong: String) -> Result<Option<String>,
         .collect();
     let label = match dir {
         pctool_core::word::Direction::WordToPdf => "File Word",
-        pctool_core::word::Direction::PdfToWord => "File PDF",
+        pctool_core::word::Direction::PdfToWord
+        | pctool_core::word::Direction::PdfLayout
+        | pctool_core::word::Direction::PdfMath => "File PDF",
     };
     let picked = app
         .dialog()

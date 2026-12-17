@@ -335,6 +335,17 @@ fn pdf_markers(pages: &[PageInfo]) -> Vec<String> {
 /// So bản Word và bản PDF. `pdf`: các trang PDF (đầu vào khi PDF → Word, kết quả khi Word → PDF);
 /// `None` khi không đọc được PDF (chưa có thư viện đọc PDF).
 pub fn verify(dir: Direction, word: &WordInfo, pdf: Option<&[PageInfo]>) -> VerifyReport {
+    if dir == Direction::PdfLayout {
+        return VerifyReport {
+            verdict: Verdict::NoIssueFound,
+            word_pages: word.pages,
+            pdf_pages: pdf.map(|pages| pages.len()),
+            checked_words: 0,
+            found_words: 0,
+            issues: vec![],
+            not_checked: vec!["Mỗi trang là một ảnh màu. Đã kiểm tra số trang khi dựng, chưa đối chiếu hình ảnh và nội dung.".into()],
+        };
+    }
     let mut issues = Vec::new();
     let mut not_checked = Vec::new();
     let (mut checked, mut found) = (0, 0);
@@ -372,7 +383,7 @@ pub fn verify(dir: Direction, word: &WordInfo, pdf: Option<&[PageInfo]>) -> Veri
                     ),
                     important: true,
                 },
-                Direction::PdfToWord => Issue {
+                Direction::PdfToWord | Direction::PdfLayout | Direction::PdfMath => Issue {
                     page: None,
                     text: format!(
                         "Word dàn lại trang: PDF có {p} trang, bản Word có {w} trang (chênh {}).",
@@ -394,7 +405,7 @@ pub fn verify(dir: Direction, word: &WordInfo, pdf: Option<&[PageInfo]>) -> Veri
     let has_word_text = word.error.is_none();
     if has_word_text {
         match dir {
-            Direction::PdfToWord => {
+            Direction::PdfToWord | Direction::PdfLayout | Direction::PdfMath => {
                 let groups: Vec<Group> = pages
                     .iter()
                     .filter(|p| p.text_checkable())

@@ -3517,6 +3517,22 @@ function renderPdf(container) {
   }
 
   function renderWord(c) {
+    const mode = el("select", { "aria-label": "Cách chuyển PDF sang Word" },
+      el("option", { value: "pdfToWord" }, "Chỉnh sửa văn bản"),
+      el("option", { value: "pdfLayout" }, "Giữ bố cục và hình vẽ (ảnh)"),
+      el("option", { value: "pdfMath" }, "Phương trình Word (thử nghiệm)"));
+    const help = el("p", { class: "hint" });
+    const choices = el("div", {}, el("div", { class: "row" }, el("strong", {}, "PDF sang Word"), mode), help);
+    function describeMode() {
+      help.textContent = {
+        pdfToWord: "Word dựng lại văn bản. Bảng, công thức và hình vẽ có thể lệch.",
+        pdfLayout: "Mỗi trang là một ảnh màu trong Word. Giữ hình vẽ và công thức để in, không sửa được từng chữ. File có thể lớn.",
+        pdfMath: "Chỉ thử nhận phương trình đơn giản trên dòng riêng như x^2 + 1 = 5 từ chữ Word đọc được. Không nhận công thức trong ảnh. Để chuyển OMML sang MathType, mở file trong Word và chọn MathType 7 → Convert Equations."
+      }[mode.value];
+    }
+    mode.addEventListener("change", describeMode);
+    describeMode();
+    choices.hidden = true;
     const local = el("div", {});
     const pathText = el("span", { class: "mono" }, "Chưa chọn file.");
     const outText = el("span", { class: "mono" }, "Cạnh file gốc.");
@@ -3534,7 +3550,7 @@ function renderPdf(container) {
     let blocked = false;
     const busy = (b) => {
       running = b;
-      toPdf.disabled = toWord.disabled = outBtn.disabled = sameBtn.disabled = b;
+      mode.disabled = toPdf.disabled = toWord.disabled = outBtn.disabled = sameBtn.disabled = b;
       convertBtn.disabled = b || !path || blocked;
     };
 
@@ -3549,6 +3565,7 @@ function renderPdf(container) {
       if (!p) return;
       path = p;
       dir = direction;
+      choices.hidden = dir !== "pdfToWord";
       blocked = false;
       pathText.textContent = (direction === "wordToPdf" ? "Word sang PDF: " : "PDF sang Word: ") + p;
       convertBtn.textContent = "Chuyển";
@@ -3595,7 +3612,7 @@ function renderPdf(container) {
 
     convertBtn.addEventListener("click", async () => {
       fill(resultBox);
-      const done = await previewAndRun("xem_truoc_chuyen_word", { huong: dir, duongDan: path, thuMuc: outDir }, local, busy);
+      const done = await previewAndRun("xem_truoc_chuyen_word", { huong: dir === "pdfToWord" ? mode.value : dir, duongDan: path, thuMuc: outDir }, local, busy);
       if (!done || done.outcome !== "succeeded") return;
       let r = null;
       try { r = await invoke("ket_qua_chuyen_word"); } catch (e) { /* đã có câu báo trong khung việc */ }
@@ -3617,7 +3634,7 @@ function renderPdf(container) {
       el("h3", {}, "Chuyển Word ↔ PDF"),
       el("div", { class: "note warn" }, "Cần cài Microsoft Word trên máy. Tool PC mở Word chạy ẩn để chuyển."),
       el("p", {}, "Luôn tạo file MỚI, không sửa file gốc. Mỗi lần một file."),
-      el("div", { class: "row" }, toPdf, toWord),
+      el("div", { class: "row" }, toPdf, toWord), choices,
       el("div", { class: "row" }, pathText),
       el("div", { class: "row" }, el("span", {}, "Lưu vào:"), outText, outBtn, sameBtn),
       el("p", { class: "hint" }, "Không lưu được vào thư mục Windows, Program Files hay đường dẫn mạng."),

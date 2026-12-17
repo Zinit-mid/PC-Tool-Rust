@@ -483,7 +483,7 @@ pub fn convert(
 
     let mut source_pages = None;
     let mut precheck = None;
-    if dir == Direction::PdfToWord {
+    if dir != Direction::WordToPdf {
         progress("Đang xem trước file PDF...");
         source_pages = open_pdf(pdf, &input, cancel)?;
         precheck = source_pages.as_deref().map(PreCheck::from_pages);
@@ -579,7 +579,7 @@ pub fn convert(
     progress("Đang kiểm tra kết quả...");
     let info = read_info(&info_path);
     let pdf_pages = match dir {
-        Direction::PdfToWord => source_pages,
+        Direction::PdfToWord | Direction::PdfLayout | Direction::PdfMath => source_pages,
         Direction::WordToPdf => match open_pdf(pdf, &output, cancel) {
             Ok(p) => p,
             Err(Error::Cancelled) => {
@@ -594,7 +594,20 @@ pub fn convert(
             }
         },
     };
-    let report = verify(dir, &info, pdf_pages.as_deref());
+    let mut report = verify(dir, &info, pdf_pages.as_deref());
+    if dir == Direction::PdfMath {
+        let count = o.output.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("PCTOOL_EQUATIONS=")?
+                .parse::<u32>()
+                .ok()
+        });
+        report.not_checked.push(match count {
+            Some(0) => "Không tìm thấy phương trình Word. Hãy kiểm tra lại tài liệu.".into(),
+            Some(n) => format!("Có {n} phương trình Word (OMML). Hãy kiểm tra dấu, số mũ và phân số trước khi chuyển bằng MathType 7 → Convert Equations."),
+            None => "Chưa xác định được số phương trình Word.".into(),
+        });
+    }
     own.keep = true;
     logger::info(&format!(
         "Word/PDF: xong {} ({:?}, {} chỗ nghi lệch)",

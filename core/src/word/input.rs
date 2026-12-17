@@ -12,6 +12,8 @@ use crate::video::info::{full_path, unique_path};
 pub enum Direction {
     WordToPdf,
     PdfToWord,
+    PdfLayout,
+    PdfMath,
 }
 
 impl Direction {
@@ -19,7 +21,7 @@ impl Direction {
     pub fn input_extensions(self) -> &'static [&'static str] {
         match self {
             Direction::WordToPdf => &[".doc", ".docx"],
-            Direction::PdfToWord => &[".pdf"],
+            Direction::PdfToWord | Direction::PdfLayout | Direction::PdfMath => &[".pdf"],
         }
     }
 
@@ -27,7 +29,7 @@ impl Direction {
     pub fn output_extension(self) -> &'static str {
         match self {
             Direction::WordToPdf => ".pdf",
-            Direction::PdfToWord => ".docx",
+            Direction::PdfToWord | Direction::PdfLayout | Direction::PdfMath => ".docx",
         }
     }
 
@@ -35,7 +37,7 @@ impl Direction {
     pub fn word_format(self) -> u32 {
         match self {
             Direction::WordToPdf => 17,
-            Direction::PdfToWord => 16,
+            Direction::PdfToWord | Direction::PdfLayout | Direction::PdfMath => 16,
         }
     }
 
@@ -43,6 +45,8 @@ impl Direction {
         match self {
             Direction::WordToPdf => "Word sang PDF",
             Direction::PdfToWord => "PDF sang Word",
+            Direction::PdfLayout => "PDF sang Word giữ bố cục (ảnh)",
+            Direction::PdfMath => "PDF sang Word với phương trình đơn giản",
         }
     }
 }
