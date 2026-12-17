@@ -451,6 +451,7 @@ impl Fix for SaveDocFix {
     fn title(&self) -> &str {
         match self.kind {
             TextDoc::Docx => "Lưu chữ thành file Word",
+            TextDoc::MathType => "Xuất Word với công thức MathType 7 OLE",
             TextDoc::Pdf => "Lưu chữ thành file PDF",
         }
     }
@@ -465,7 +466,11 @@ impl Fix for SaveDocFix {
             "Mở Microsoft Word chạy ẩn để tạo file (cần có Word trên máy); xong thì đóng Word đó"
                 .into(),
             "File gốc giữ nguyên; không ghi đè file nào (trùng tên thì thêm số (2), (3)...)".into(),
-            "Chỉ có chữ đã đọc, không giữ ảnh / bố cục gốc".into(),
+            if self.kind == TextDoc::MathType {
+                "Mở MathType 7 để nhúng công thức riêng dòng. Không kèm hình cắt. Hãy kiểm tra lại từng công thức.".into()
+            } else {
+                "Chỉ có chữ đã đọc, không giữ ảnh / bố cục gốc".into()
+            },
         ]
     }
     fn requires_restore_point(&self) -> bool {
@@ -520,6 +525,7 @@ pub fn preview_edited_doc(
 ) -> Result<FixPreview, String> {
     let kind = match format {
         "docx" => TextDoc::Docx,
+        "mathtype" => TextDoc::MathType,
         "pdf" => TextDoc::Pdf,
         _ => return Err("Định dạng không hợp lệ.".into()),
     };

@@ -227,6 +227,30 @@ pub fn text_script(text: &Path, output: &Path, marker: &Path, format: u32) -> St
         .replace("@@FMT@@", &format.to_string())
 }
 
+/// Chỉ dùng mẫu cục bộ của MathType. Văn bản được đọc từ file UTF-8, không ghép vào mã.
+pub fn mathtype_script(text: &Path, output: &Path, marker: &Path) -> String {
+    let script = text_script(text, output, marker, 16);
+    let save = "  $d.SaveAs([ref]$out, [ref]$fmt)";
+    assert_eq!(script.matches(save).count(), 1);
+    let convert = include_str!("mathtype.ps1");
+    let check = include_str!("verify-ole.ps1");
+    script.replace(save, &format!("{convert}\n{save}\n{check}"))
+}
+
+#[cfg(test)]
+#[test]
+fn mathtype_is_opt_in_and_checked_after_saving() {
+    let p = Path::new("private-input.txt");
+    let normal = text_script(p, p, p, 16);
+    assert!(!normal.contains("MTInitAPI"));
+    let s = mathtype_script(p, p, p);
+    assert!(!s.contains("private-input.txt"));
+    assert!(s.contains("Equation.DSMT4"));
+    assert!(s.find("MTSetEqnFromLangStr").unwrap() < s.find("$d.SaveAs").unwrap());
+    assert!(s.find("$d.SaveAs").unwrap() < s.find("OpenRead($out)").unwrap());
+    assert!(s.encode_utf16().count() < 11500);
+}
+
 /// Word nào là của PC Tool, đọc từ file đánh dấu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WordOwner {

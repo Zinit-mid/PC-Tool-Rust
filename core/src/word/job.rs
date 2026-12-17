@@ -308,13 +308,14 @@ fn read_info(path: &Path) -> WordInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextDoc {
     Docx,
+    MathType,
     Pdf,
 }
 
 impl TextDoc {
     pub fn extension(self) -> &'static str {
         match self {
-            TextDoc::Docx => ".docx",
+            TextDoc::Docx | TextDoc::MathType => ".docx",
             TextDoc::Pdf => ".pdf",
         }
     }
@@ -322,7 +323,7 @@ impl TextDoc {
     /// Mã định dạng của Word khi lưu (wdFormatXMLDocument = 16, wdFormatPDF = 17).
     fn word_format(self) -> u32 {
         match self {
-            TextDoc::Docx => 16,
+            TextDoc::Docx | TextDoc::MathType => 16,
             TextDoc::Pdf => 17,
         }
     }
@@ -330,6 +331,7 @@ impl TextDoc {
     pub fn label(self) -> &'static str {
         match self {
             TextDoc::Docx => "Word (.docx)",
+            TextDoc::MathType => "Word với công thức MathType OLE (.docx)",
             TextDoc::Pdf => "PDF",
         }
     }
@@ -337,7 +339,7 @@ impl TextDoc {
     /// Mấy byte đầu của file đúng loại: .docx là file zip (`PK`), PDF bắt đầu bằng `%PDF`.
     fn magic(self) -> &'static [u8] {
         match self {
-            TextDoc::Docx => b"PK",
+            TextDoc::Docx | TextDoc::MathType => b"PK",
             TextDoc::Pdf => b"%PDF",
         }
     }
@@ -413,7 +415,11 @@ pub fn save_text_as(
         kind.label(),
         output.display()
     ));
-    let script = text_script(&txt, &output, &marker, kind.word_format());
+    let script = if kind == TextDoc::MathType {
+        super::script::mathtype_script(&txt, &output, &marker)
+    } else {
+        text_script(&txt, &output, &marker, kind.word_format())
+    };
     let o = match runner.run(&script, timeout, cancel) {
         Ok(o) => o,
         Err(e) => {

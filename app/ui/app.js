@@ -1905,73 +1905,76 @@ function renderUninstall(container) {
 // ---------- Trang Khởi động cùng Windows ----------
 
 function renderStartup(container) {
-  const jobs = el("div", {});
-  const info = el("div", {});
-  const tableBox = el("div", {}, el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để bắt đầu (chỉ đọc, mất vài giây)."));
-  let list = null;
-  let running = false;
-
-  const loadBtn = el("button", { type: "button", class: "primary" }, "Đọc danh sách");
-  const search = el("input", { type: "text", id: "st-search", placeholder: "Gõ tên để lọc", autocomplete: "off" });
-  const busy = (b) => { running = b; loadBtn.disabled = b; draw(); };
-
+  const jobs = el("div", {}), stats = el("span"), detail = el("div", { class: "win-detail" });
+  const button = (label, onClick) => el("button", { type:"button", onClick }, label);
+  const scan = button("↻  Quét lại", load);
+  const action = button("Bật / Tắt", toggle);
+  const search = el("input", { type:"search", placeholder:"Tìm tên, nhà phát hành hoặc lệnh chạy", "aria-label":"Tìm ứng dụng khởi động" });
+  const filter = el("select", { "aria-label":"Lọc danh sách" },
+    ["Ứng dụng", "Đang bật", "Đã tắt", "Tác vụ hẹn giờ", "Tất cả"].map((v,i)=>el("option",{value:i},v)));
+  const header = el("tr"), body = el("tbody");
+  let list=null, selected=null, running=false, key="name", order=1;
+  const norm = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d");
+  const cols=[["name","Tên"],["publisher","Nhà phát hành"],["enabled","Trạng thái"],["impact","Ảnh hưởng khởi động"]];
   function draw() {
-    if (!list) return;
-    const q = search.value.trim().toLocaleLowerCase();
-    const rows = list.rows.filter((r) => q === "" || r.name.toLocaleLowerCase().includes(q) ||
-      r.command.toLocaleLowerCase().includes(q));
-    tableBox.replaceChildren(el("table", { class: "findings" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Tên"), el("th", {}, "Nơi đặt"), el("th", {}, "Trạng thái"),
-        el("th", {}, "Lệnh chạy"), el("th", {}, ""))),
-      el("tbody", {}, rows.map((r) => el("tr", { class: r.enabled ? null : "blocked" },
-        el("td", {}, r.name),
-        el("td", {}, r.place),
-        el("td", {}, r.enabled ? "Đang bật" : "Đã tắt"),
-        el("td", { class: "mono" }, r.command),
-        el("td", {}, el("button", { type: "button", disabled: running,
-          onClick: () => toggle(r) }, r.enabled ? "Tắt" : "Bật lại")))))));
+    const q=norm(search.value.trim()), f=Number(filter.value);
+    const rows=(list?.rows || []).filter(r =>
+      [!r.isTask,!r.isTask && r.enabled,!r.isTask && !r.enabled,r.isTask,true][f] &&
+      norm([r.name,r.publisher,r.command,r.place].join(" ")).includes(q));
+    const val = r => key==="impact" ? Number(r.enabled) : String(r[key] || "");
+    rows.sort((a,b)=>order*String(val(a)).localeCompare(String(val(b)),"vi",{numeric:true,sensitivity:"base"}) || a.index-b.index);
+    if (!rows.includes(selected)) selected=null;
+    stats.textContent = list ? rows.length+" mục  ·  "+rows.filter(r=>r.enabled).length+" đang bật" : running ? "Đang quét…" : "Chưa có dữ liệu";
+    scan.disabled=running;
+    action.disabled=running || !selected || selected.packaged;
+    action.textContent=selected ? (selected.enabled ? "⊘  Tắt" : "✓  Bật") : "Bật / Tắt";
+    fill(header,cols.map(([k,title])=>el("th",{"aria-sort":k!==key?"none":order===1?"ascending":"descending"},
+      button(title+(key===k?(order===1?"  ↑":"  ↓"):""),()=>{order=k===key?-order:1;key=k;draw();}))));
+    const lines=rows.map(r=>{
+      const icon=r.icon ? el("img",{src:"data:image/png;base64,"+r.icon,alt:""}) : el("span",{class:"win-icon"},r.name.slice(0,1).toUpperCase());
+      const row=el("tr",{tabindex:"0","aria-selected":r===selected?"true":"false",onClick:()=>{selected=r;draw();},
+        onKeydown:e=>{if(e.key==="Enter" || e.key===" "){e.preventDefault();selected=r;draw();body.children[rows.indexOf(r)]?.focus();}}},
+        el("td",{title:r.name},el("div",{class:"win-name"},icon,el("span",{},r.name))),
+        el("td",{title:r.publisher},r.publisher || "—"),
+        el("td",{},r.enabled?"Đang bật":"Đã tắt"),
+        el("td",{},r.enabled?"Chưa đo":"Không có"));
+      return row;
+    });
+    fill(body,lines.length ? lines : el("tr",{},el("td",{colspan:4},running?"Đang đọc danh sách…":list?"Không có mục phù hợp.":"Bấm Quét lại để đọc danh sách.")));
+    fill(detail,selected ? [el("strong",{},selected.name+" · "+selected.place),el("div",{},selected.command),
+      selected.packaged ? "Đổi trạng thái trong Cài đặt Windows → Ứng dụng → Khởi động." : null] :
+      "Chọn một dòng để xem lệnh chạy và bật hoặc tắt ứng dụng. Thay đổi có hiệu lực ở lần đăng nhập tiếp theo.");
   }
-
+  function busy(b) { running=b;draw(); }
   async function load() {
-    busy(true);
-    list = null;
-    info.replaceChildren();
-    jobs.replaceChildren();
-    tableBox.replaceChildren();
-    const done = await runRead("quet_khoi_dong", {}, jobs, "Đọc danh sách khởi động");
-    if (done && done.data) {
-      jobs.replaceChildren();
-      list = done.data;
-      info.replaceChildren(el("p", { class: "hint" }, list.rows.length + " mục, " + list.enabledCount +
-        " mục đang tự chạy khi bật máy. Tắt bớt app không cần giúp máy khởi động nhanh hơn."));
-    }
-    busy(false);
+    if (running) return;
+    const prior=selected;
+    list=null;selected=null;fill(jobs);busy(true);
+    try {
+      const done=await runRead("quet_khoi_dong",{},jobs,"Đọc danh sách khởi động");
+      if (done?.data) {
+        list=done.data;fill(jobs);
+        selected=prior && list.rows.find(r=>r.name===prior.name && r.place===prior.place && r.command===prior.command);
+      }
+    } finally {busy(false);}
   }
-
-  async function toggle(r) {
-    const done = await previewAndRun("xem_truoc_doi_khoi_dong", { maDs: list.token, dong: r.index, bat: !r.enabled },
-      jobs, busy);
-    if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
-      jobs.append(el("p", { class: "hint" }, "Bấm \"Đọc danh sách\" để xem lại trạng thái mới."));
-    }
+  async function toggle() {
+    const r=selected;
+    if (running || !r || r.packaged) return;
+    const done=await previewAndRun("xem_truoc_doi_khoi_dong",{maDs:list.token,dong:r.index,bat:!r.enabled},jobs,busy);
+    if (done?.outcome==="succeeded") await load();
   }
-
-  loadBtn.addEventListener("click", load);
-  search.addEventListener("input", draw);
-
-  container.append(
-    el("div", { class: "card" },
-      el("h3", {}, "Khởi động cùng Windows"),
-      el("p", {}, "Danh sách app tự chạy khi bật máy: khóa Run trong Registry, thư mục Startup và tác vụ hẹn giờ " +
-        "chạy khi đăng nhập (không hiện tác vụ của chính Windows). \"Tắt\" chỉ đổi cờ bật/tắt giống Task Manager, " +
-        "không xóa gì; bấm \"Bật lại\" để hoàn tác. Có hiệu lực từ lần bật máy sau."),
-      el("div", { class: "row" }, loadBtn, search),
-      confirmHint()),
-    jobs, info, tableBox);
+  search.addEventListener("input",draw);
+  filter.addEventListener("change",draw);
+  container.append(el("section",{class:"win-start"},
+    el("div",{class:"win-tools"},search,filter),
+    el("div",{class:"win-tools"},el("strong",{},"Ứng dụng khởi động"),scan,action),
+    el("div",{class:"win-stats"},stats),
+    el("div",{class:"win-scroll"},el("table",{},el("thead",{},header),body)),detail),jobs,confirmHint());
+  load();
 }
 
 // ---------- Trang Quét bảo mật & Chạy ngầm ----------
-
 function renderSecurity(container) {
   tabbed(container, [
     { name: "Quét virus", render: renderSecVirus },
@@ -3531,6 +3534,7 @@ function renderPdf(container) {
     const summary = box("note"), files = box("jobs"), crops = box("strip");
     const mode = el("select", { "aria-label": "Nội dung xuất Word" },
       el("option", { value: "text" }, "Văn bản đã sửa"),
+      el("option", { value: "mathtype" }, "MathType OLE · thử nghiệm"),
       el("option", { value: "pdfLayout" }, "Giữ bố cục bằng ảnh"),
       el("option", { value: "pdfMath" }, "Phương trình Word"),
       el("option", { value: "pdfToWord" }, "Word tự chuyển"));
@@ -3551,7 +3555,7 @@ function renderPdf(container) {
     const rail = box("rail");
     const content = () => data ? data.pages.filter(p => picked.has(p.number)).map(p => p.text).join("\n\n") : "";
     function update() {
-      const textMode = mode.value === "text", current = data?.pages[page - 1];
+      const textMode = mode.value === "text" || mode.value === "mathtype", current = data?.pages[page - 1];
       const total = doc?.pages || 0;
       tally.textContent = "Đã chọn " + picked.size + "/" + total + " trang";
       pageLabel.textContent = total ? "Trang " + page + " / " + total : "Trang —";
@@ -3570,7 +3574,7 @@ function renderPdf(container) {
       preview.classList.toggle("active", editor.hidden);
       edit.classList.toggle("active", !editor.hidden);
       if (!editor.hidden && editor.value !== current?.text) editor.value = current?.text || "";
-      hint.textContent = textMode ? "Xuất chữ đã sửa của các trang được chọn theo thứ tự gốc. Ảnh cắt lưu riêng." :
+      hint.textContent = mode.value === "mathtype" ? "Xuất chữ đã sửa của trang đã chọn. Mỗi công thức một dòng, ví dụ x^2 + 1 = 5 hoặc $$\\frac{1}{2}$$. Cần Word và MathType 7 với MathPage 64-bit. Hình cắt sao chép riêng." : textMode ? "Xuất chữ đã sửa của các trang được chọn theo thứ tự gốc. Ảnh cắt lưu riêng." :
         "Chuyển toàn bộ PDF gốc, bỏ qua phần sửa chữ và lựa chọn trang. " +
         (mode.value === "pdfLayout" ? "Mỗi trang là một ảnh." : mode.value === "pdfMath" ? "Thử nhận phương trình đơn giản thành OMML." : "Word tự dựng lại bố cục.");
       const warnings = data?.pages.filter(p => p.low || p.error || !p.text.trim()) || [];
@@ -3598,6 +3602,9 @@ function renderPdf(container) {
         const url = await invoke("xem_trang", { ma: doc.id, trang: n, rong: 1500 });
         if (id !== seq) return;
         source.src = url;
+        originalUrl = source.src;
+        shadow.textContent = "Khử bóng";
+        overlay.width = 0;
         source.hidden = false;
         blank.hidden = true;
         stage.scrollTop = stage.scrollLeft = 0;
@@ -3672,18 +3679,18 @@ function renderPdf(container) {
       try {
         const done = await runRead("doc_chu", { duongDan: path, kieu: 0, modelAi: null }, local, "Nhận diện tài liệu");
         if (done?.data) {
-          data = done.data; editing = dirty = false; mode.value = "text"; fill(local);
+          data = done.data; editing = dirty = false; if (mode.value !== "mathtype") mode.value = "text"; fill(local);
           note.textContent = "Đã nhận diện. Chọn trang để xem và sửa chữ bên phải.";
         }
       } finally { busy = false; update(); }
     }
     async function exportDoc() {
       if (busy || save.disabled) return;
-      const textMode = mode.value === "text";
+      const textMode = mode.value === "text" || mode.value === "mathtype";
       busy = true; update(); fill(files);
       try {
         const done = await previewAndRun(textMode ? "xem_truoc_luu_chu_tai_lieu" : "xem_truoc_chuyen_word",
-          textMode ? { maQuet: data.token, dinhDang: "docx", noiDung: content() } :
+          textMode ? { maQuet: data.token, dinhDang: mode.value === "mathtype" ? "mathtype" : "docx", noiDung: content() } :
             { huong: mode.value, duongDan: path, thuMuc: "" }, local, () => {});
         if (done?.outcome === "succeeded") {
           const result = textMode ? null : await invoke("ket_qua_chuyen_word");
@@ -3725,8 +3732,11 @@ function renderPdf(container) {
       ctx.clearRect(0,0,overlay.width,overlay.height);
       const w = Math.abs(x-a), h = Math.abs(y-b);
       if (w < 12 || h < 12) return;
+      addCut(Math.min(x,a),Math.min(y,b),w,h,false);
+    });
+    function addCut(x,y,w,h,auto) {
       const cut = el("canvas", { width: w, height: h });
-      cut.getContext("2d").drawImage(source,Math.min(x,a),Math.min(y,b),w,h,0,0,w,h);
+      cut.getContext("2d").drawImage(source,x,y,w,h,0,0,w,h);
       const tile = box("cut", cut, row("Tr. " + page, btn("Sao chép ảnh", async () => {
         try {
           const blob = await new Promise(resolve => cut.toBlob(resolve));
@@ -3734,8 +3744,97 @@ function renderPdf(container) {
           note.textContent = "Đã sao chép ảnh. Dán vào Word bằng Ctrl + V.";
         } catch { note.textContent = "Không sao chép được ảnh. Hãy kiểm tra quyền bảng tạm."; }
       }), btn("×", () => tile.remove())));
+      if (auto) tile.dataset.auto = String(page);
       crops.prepend(tile);
-    });
+    }
+    // Estimate paper brightness from the upper decile of small tiles, interpolate across seams.
+    function flattenPaper(pixels, w, h) {
+      const step = Math.max(24, Math.round(w/24)), cols = Math.ceil(w/step), rows = Math.ceil(h/step);
+      const light = new Float32Array(cols*rows), hist = new Uint32Array(256);
+      for (let y=0; y<rows; y++) for (let x=0; x<cols; x++) {
+        hist.fill(0);
+        let n=0;
+        for (let j=y*step; j<Math.min(h,(y+1)*step); j+=2)
+          for (let i=x*step; i<Math.min(w,(x+1)*step); i+=2) {
+            const k=4*(j*w+i);
+            hist[(pixels[k]+2*pixels[k+1]+pixels[k+2])>>2]++; n++;
+          }
+        let v=255, sum=0;
+        while (v>0 && (sum+=hist[v])<n*0.10) v--;
+        light[y*cols+x]=Math.max(128,v);
+      }
+      for (let y=0; y<h; y++) {
+        const gy=Math.max(0,y/step-.5), a=Math.floor(gy)*cols, b=Math.min(a+cols,(rows-1)*cols), ty=gy%1;
+        for (let x=0; x<w; x++) {
+          const gx=Math.max(0,x/step-.5), i=Math.floor(gx), j=Math.min(i+1,cols-1), tx=gx%1;
+          const bg=(1-ty)*((1-tx)*light[a+i]+tx*light[a+j])+ty*((1-tx)*light[b+i]+tx*light[b+j]);
+          for (let k=4*(y*w+x), end=k+3; k<end; k++) pixels[k]=Math.min(255,pixels[k]*258/bg);
+        }
+      }
+    }
+    // Group nearby ink cells. Reject text lines, page borders and nested regions.
+    function findFigures(pixels,w,h) {
+      const cell=Math.max(3,Math.round(w/300)), cols=Math.ceil(w/cell), rows=Math.ceil(h/cell);
+      const mask=new Uint8Array(cols*rows), queue=new Int32Array(mask.length), regions=[];
+      for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+        const k=4*(y*w+x);
+        if (Math.min(pixels[k],pixels[k+1],pixels[k+2])<162)
+          mask[Math.floor(y/cell)*cols+Math.floor(x/cell)]=1;
+      }
+      for (let p=0; p<mask.length; p++) {
+        if (!mask[p]) continue;
+        let left=cols,right=0,top=rows,bottom=0,tail=1;
+        queue[0]=p; mask[p]=0;
+        for (let q=0;q<tail;q++) {
+          const x=queue[q]%cols,y=Math.floor(queue[q]/cols);
+          left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+          for (let j=Math.max(0,y-1); j<=Math.min(rows-1,y+1); j++)
+            for (let i=Math.max(0,x-1);i<=Math.min(cols-1,x+1);i++) {
+              const idx=j*cols+i;
+              if (mask[idx]) { mask[idx]=0; queue[tail++]=idx; }
+            }
+        }
+        const rw=right-left+1,rh=bottom-top+1;
+        if (rw<cols*.048 || rh<cols*.045 || rw*rh>mask.length*.84 || tail<rw*rh*.055 || rw>rh*10) continue;
+        regions.push([Math.max(0,(left-1)*cell),Math.max(0,(top-1)*cell),Math.min(w,(right+2)*cell),Math.min(h,(bottom+2)*cell)]);
+      }
+      return regions.filter(([x,y,r,b],idx)=>!regions.some(([u,v,s,t],i)=>i!==idx && u<=x && v<=y && s>=r && t>=b && (u<x || v<y || s>r || t>b)))
+        .sort((a,b)=>a[1]-b[1]).slice(0,24);
+    }
+    let originalUrl = "";
+    function restorePage() {
+      if (originalUrl) source.src = originalUrl;
+      shadow.textContent = "Khử bóng";
+      ctx.clearRect(0,0,overlay.width,overlay.height);
+    }
+    function processPage(split) {
+      if (source.hidden || !source.complete || !source.naturalWidth) {
+        note.textContent = "Hãy mở và chờ trang hiển thị."; return;
+      }
+      if (!split && originalUrl !== source.src) { restorePage(); note.textContent = "Đã hiện lại bản gốc."; return; }
+      const w=source.naturalWidth,h=source.naturalHeight;
+      if (w*h>16000000) { note.textContent="Trang quá lớn để xử lý ảnh."; return; }
+      const canvas=el("canvas",{width:w,height:h}), paint=canvas.getContext("2d");
+      paint.fillStyle="white";paint.fillRect(0,0,w,h);paint.drawImage(source,0,0);
+      const frame=paint.getImageData(0,0,w,h);
+      if (!split || originalUrl===source.src) flattenPaper(frame.data,w,h);
+      if (!split) {
+        paint.putImageData(frame,0,0);
+        source.src=canvas.toDataURL("image/png"); shadow.textContent="Hoàn tác khử bóng";
+        note.textContent="Đã làm sáng nền trang xem và các hình cắt tiếp theo. OCR và Word vẫn dùng tệp gốc.";
+        return;
+      }
+      const boxes=findFigures(frame.data,w,h);
+      for (const tile of crops.querySelectorAll("[data-auto]")) if (+tile.dataset.auto===page) tile.remove();
+      overlay.width=w;overlay.height=h;ctx.strokeStyle="#008978";ctx.lineWidth=4;
+      for (const [x,y,r,b] of boxes) {
+        addCut(x,y,r-x,b-y,true);ctx.strokeRect(x,y,r-x,b-y);
+      }
+      note.textContent=boxes.length ? "Đã tách "+boxes.length+" vùng ở trang "+page+". Kiểm tra hình bên dưới, bấm × để bỏ vùng thừa." : "Chưa tìm thấy hình rõ ràng. Kéo chuột trên trang để cắt thủ công.";
+    }
+    const shadow=btn("Khử bóng",()=>processPage(false));
+    const split=btn("Tự tách hình",()=>processPage(true),"pw-blue");
+
     rail.append(btn("＋ Mở tệp", choose), btn("Đọc chữ", recognize),
       btn("Cắt hình", () => { stage.scrollIntoView({block:"center"}); note.textContent = "Kéo chuột tạo khung trên trang gốc để cắt hình."; }),
       btn("Soát lỗi", () => {
@@ -3748,8 +3847,8 @@ function renderPdf(container) {
         box("pick", label, open), note, row(tally, btn("Chọn hết", () => select(() => true)),
           btn("Bỏ hết", () => select(() => false)), btn("Đảo chọn", () => select(n => !picked.has(n))),
           range, btn("Áp dụng", applyRange)), strip, row(read, btn("‹", () => show(page-1)), btn("›", () => show(page+1)),
-          btn("−", () => resize(zoom-25)), zoomBtn, btn("+", () => resize(zoom+25))), stage,
-        box("hint", "Hình đã cắt · Kéo trên trang gốc để chọn vùng"), crops),
+          btn("−", () => resize(zoom-25)), zoomBtn, btn("+", () => resize(zoom+25))), row(split,shadow), stage,
+        box("hint", "Hình đã cắt · Kéo để chọn thêm. Khử bóng chỉ áp dụng cho bản xem và hình cắt."), crops),
       box("panel", box("head", el("strong", {}, "Kết quả & Xuất Word"), row(preview,edit)), summary,
         box("hint", "Bản xem trước tham khảo · Bố cục trong Word có thể khác."), proof, editor,
         row(mode,save,copy), hint, local, files))));
