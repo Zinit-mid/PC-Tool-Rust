@@ -44,6 +44,15 @@ function fill(node, ...children) {
   node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
 }
 
+// Chỉ gói thông tin đã sẵn sàng. Để cảnh báo và nút khắc phục bên ngoài.
+function readyDetails(label, lines) {
+  if (!lines.length) return null;
+  return el("details", { class: "ready-details" },
+    el("summary", { title: "Mở hoặc thu gọn chi tiết" },
+      el("span", { "aria-hidden": "true", class: "ready-check" }, "✓"), label),
+    el("ul", {}, lines.map(line => el("li", {}, line))));
+}
+
 function errorText(e) {
   if (typeof e === "string") return e;
   if (e && e.message) return e.message;
@@ -368,7 +377,8 @@ function renderTasks(container) {
   const running = el("div", {});
   const history = el("div", {});
   const jobs = el("div", {});
-  const health = el("div", { class: "hint" });
+  const health = el("div", { "aria-live": "polite" });
+  let healthReport = "";
   const lock = (b) => { recovery.disabled = old.disabled = registry.disabled = b; };
   const recovery = recoveryButton(jobs, lock);
   const old = pickButton("Khôi phục từ thư mục cũ", "chon_thu_muc", (duongDan) =>
@@ -412,14 +422,26 @@ function renderTasks(container) {
       if (pong !== "pong" || !view.version || !Array.isArray(lines)) throw new Error("Dữ liệu trả về không hợp lệ.");
       const [video,ocr] = await Promise.allSettled([invoke("trang_thai_video"),invoke("trang_thai_doc_chu")]);
       const deps = [["FFmpeg",video.value?.installed],["PDFium",ocr.value ? ocr.value.pdfium === "ready" : undefined],["Tesseract",ocr.value?.tesseract],["OCR Việt",ocr.value?.vie],["OCR Anh",ocr.value?.eng]];
-      health.textContent = "Tool PC " + view.version + " · Giao diện, kết nối Rust và nhật ký hoạt động. " +
+      healthReport = "Tool PC " + view.version + " · Giao diện, kết nối Rust và nhật ký hoạt động. " +
         (view.readOnly ? "Cài đặt đang ở chế độ chỉ đọc." : "Đã đọc cài đặt.") + " " + deps.map(([name,ok]) => name + " " + (ok === undefined ? "chưa xác minh" : ok ? "sẵn sàng" : "chưa sẵn sàng")).join(" · ");
-    } catch (e) { health.textContent = errorText(e); }
+      const ready = deps.filter(([, ok]) => ok === true).map(([name]) => name);
+      const issues = deps.filter(([, ok]) => !ok).map(([name, ok]) =>
+        name + (ok === undefined ? " chưa xác minh" : " chưa sẵn sàng"));
+      if (view.readOnly) issues.unshift("Cài đặt đang ở chế độ chỉ đọc");
+      fill(health, readyDetails("Kiểm tra ứng dụng · " + ready.length + "/" + deps.length, [
+        "Tool PC " + view.version + " · Giao diện, kết nối Rust và nhật ký hoạt động.",
+        ...(view.readOnly ? [] : ["Đã đọc cài đặt."]),
+        ...ready.map(name => name + " sẵn sàng"),
+      ]), issues.length ? el("div", { class: "note warn" }, issues.join(" · ")) : null);
+    } catch (e) {
+      healthReport = errorText(e);
+      fill(health, el("div", { class: "note bad" }, healthReport));
+    }
     finally { check.disabled = false; }
   } }, "Kiểm tra ứng dụng");
   const save = el("button", { type: "button", onClick: () => {
     const rows = app.recent.map((v) => summary(v) + " · " + (labels[v.outcome] || v.outcome) + "\n" + v.text);
-    const data = ["Tool PC " + app.settings.version, health.textContent, ...rows].join("\n\n");
+    const data = ["Tool PC " + app.settings.version, healthReport, ...rows].join("\n\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF", data], { type: "text/plain;charset=utf-8" }));
     const a = el("a", { href: url, download: "Tool-PC-bao-cao.txt" });
     container.append(a); a.click(); a.remove();
@@ -1056,7 +1078,7 @@ function renderPrinter(container) {
 // ---------- Trang Dọn dẹp ----------
 
 /** Các thẻ con trong một trang. `tabs`: [{ name, render(container) }]. */
-function tabbed(container, tabs) {
+function tabbed(container, tabs, statusBox = null) {
   const body = el("div", {});
   const buttons = tabs.map((t, i) => el("button", {
     type: "button", class: "tab", role: "tab",
@@ -1077,7 +1099,8 @@ function tabbed(container, tabs) {
     if (!drawn.has(i)) { drawn.add(i); tabs[i].render(panes[i]); }
   }
   body.append(...panes);
-  container.append(el("div", { class: "tabs", role: "tablist", onKeydown: e => pinUI.keys(e, buttons) }, buttons), body);
+  const bar = el("div", { class: "tabs", role: "tablist", onKeydown: e => pinUI.keys(e, buttons) }, buttons);
+  container.append(statusBox ? el("div", { class: "tool-strip" }, bar, statusBox) : bar, body);
   select(0);
 }
 
@@ -2329,7 +2352,7 @@ function renderDeviceTest(container) {
 // ---------- Trang Cắt / ghép video ----------
 
 function renderVideo(container) {
-  const statusBox = el("div", {});
+  const statusBox = el("div", { class: "tool-status" });
   const jobs = el("div", {});
   let installed = false;
   let formats = [];
@@ -2358,7 +2381,7 @@ function renderVideo(container) {
       }
     });
     fill(statusBox, installed
-      ? el("div", { class: "note ok" }, "FFmpeg: đã cài (" + s.ffmpeg + ").")
+      ? readyDetails("FFmpeg đã cài", ["FFmpeg: đã cài (" + s.ffmpeg + ")."])
       : el("div", { class: "note warn" }, "FFmpeg: CHƯA cài. Cần FFmpeg để cắt, ghép và đổi định dạng video. ", installBtn));
     onStatus.forEach((fn) => fn());
     return s;
@@ -2369,8 +2392,7 @@ function renderVideo(container) {
     { name: "Ghép video", render: (c) => renderMerge(c) },
     { name: "Đổi định dạng", render: renderConvert },
     { name: "Trang web công cụ", render: (c) => renderVideoPages(c) },
-  ]);
-  container.prepend(statusBox);
+  ], statusBox);
   container.append(jobs);
 
   // Nút "Chọn nơi lưu..." dùng chung cho các thẻ video. Không chọn = lưu cạnh file gốc như cũ.
@@ -2959,11 +2981,11 @@ function renderDoctor(container) {
     const done = await runRead("kiem_tra_ollama", { model: model.value }, aiStatus, "Đang kiểm tra kết nối Ollama...");
     if (done && done.outcome === "succeeded" && done.data) {
       const d = done.data;
-      fill(aiStatus, el("div", { class: "note " + (d.hasModel ? "ok" : "warn") },
-        el("strong", {}, "Kết nối Ollama thành công"), " (phiên bản " + d.version + "). ",
-        d.hasModel
-          ? "Đã có model " + d.model + ", bấm Nhờ AI giải thích được."
-          : "Nhưng CHƯA có model " + d.model + ": hãy tải bằng lệnh \"ollama pull " + d.model + "\" rồi kiểm tra lại."));
+      const version = "Kết nối Ollama thành công (phiên bản " + d.version + "). ";
+      fill(aiStatus, d.hasModel
+        ? readyDetails("Ollama sẵn sàng", [version, "Đã có model " + d.model + ", bấm Nhờ AI giải thích được."])
+        : el("div", { class: "note warn" }, version,
+          "Nhưng CHƯA có model " + d.model + ": hãy tải bằng lệnh \"ollama pull " + d.model + "\" rồi kiểm tra lại."));
     } else if (done && done.outcome === "failed") {
       fill(aiStatus, el("div", { class: "note bad" },
         el("strong", {}, "Lỗi: chưa kết nối được Ollama. "), done.message,
@@ -3273,7 +3295,7 @@ function renderNotebook(container) {
 // ---------- Trang PDF: Đọc chữ + Word <-> PDF ----------
 
 function renderPdf(container) {
-  const statusBox = el("div", {});
+  const statusBox = el("div", { class: "tool-status" });
   const jobs = el("div", {});
   let status = null;
   /** Các thẻ đăng ký để vẽ lại khi trạng thái đổi. */
@@ -3296,28 +3318,29 @@ function renderPdf(container) {
       return;
     }
     const s = status;
-    const lines = [];
-    lines.push(s.tesseract
-      ? el("div", { class: "note ok" }, "Tesseract (đọc chữ từ ảnh): đã cài (" + s.tesseractPath + ").")
-      : el("div", { class: "note warn" }, "Tesseract (đọc chữ từ ảnh): CHƯA cài. Trang PDF có sẵn chữ vẫn đọc được. ",
-        setupButton("Cài Tesseract", "xem_truoc_cai_tesseract")));
+    const ready = [];
+    const warnings = [];
     if (s.tesseract) {
+      ready.push("Tesseract (đọc chữ từ ảnh): đã cài (" + s.tesseractPath + ").");
       const missing = [s.vie ? null : "tiếng Việt", s.eng ? null : "tiếng Anh"].filter(Boolean);
-      lines.push(missing.length === 0
-        ? el("div", { class: "note ok" }, "Dữ liệu tiếng Việt + tiếng Anh: đã có.")
-        : el("div", { class: "note warn" }, "Thiếu dữ liệu " + missing.join(", ") + ". ",
-          setupButton("Tải dữ liệu Việt + Anh", "xem_truoc_tai_du_lieu_ocr")));
+      if (!missing.length) ready.push("Dữ liệu tiếng Việt + tiếng Anh: đã có.");
+      else warnings.push(el("div", { class: "note warn" }, "Thiếu dữ liệu " + missing.join(", ") + ". ",
+        setupButton("Tải dữ liệu Việt + Anh", "xem_truoc_tai_du_lieu_ocr")));
+    } else {
+      warnings.push(el("div", { class: "note warn" },
+        "Tesseract (đọc chữ từ ảnh): CHƯA cài. Trang PDF có sẵn chữ vẫn đọc được. ",
+        setupButton("Cài Tesseract", "xem_truoc_cai_tesseract")));
     }
     if (s.pdfium === "ready") {
-      lines.push(el("div", { class: "note ok" }, "Thư viện đọc PDF: đã có."));
+      ready.push("Thư viện đọc PDF: đã có.");
     } else {
-      lines.push(el("div", { class: "note warn" },
+      warnings.push(el("div", { class: "note warn" },
         s.pdfium === "wrongHash"
           ? "Thư viện đọc PDF có trên máy nhưng SAI MÃ kiểm tra nên không dùng. Hãy tải lại. "
           : "Thư viện đọc PDF: CHƯA có. Cần để đọc chữ PDF và kiểm tra kết quả chuyển Word. ",
         setupButton("Tải thư viện đọc PDF", "xem_truoc_tai_pdfium")));
     }
-    fill(statusBox, lines);
+    fill(statusBox, readyDetails("PDF & OCR · " + ready.length + "/3", ready), warnings);
     onStatus.forEach((fn) => fn());
   }
 
@@ -3327,8 +3350,7 @@ function renderPdf(container) {
     { name: "Word ↔ PDF", render: (c) => renderWord(c) },
     { name: "Tách / Ghép PDF", render: (c) => renderPdfTools(c) },
     { name: "Xem file", render: (c) => renderViewer(c) },
-  ]);
-  container.prepend(statusBox);
+  ], statusBox);
   container.append(jobs);
 
   function renderOcr(c) {
@@ -5150,7 +5172,7 @@ function renderGDrive(container) {
                 try {
                   const preview = await invoke("xem_truoc_cai_rclone");
                   const done = await runFix(preview, jobBox);
-                  if (done && done.success) await loadStatus();
+                  if (done?.outcome === "succeeded") await loadStatus();
                 } catch (e) {
                   await showMessage("Chưa cài được rclone", errorText(e));
                 }
@@ -5160,9 +5182,10 @@ function renderGDrive(container) {
         return;
       }
 
+      const rcloneInfo = readyDetails("rclone đã cài", ["rclone đã sẵn sàng (" + (st.version || "rclone") + ")"]);
       if (!st.remotes || st.remotes.length === 0) {
         fill(statusBox, el("div", { class: "card" },
-          el("h3", {}, "rclone đã sẵn sàng (" + (st.version || "rclone") + ")"),
+          rcloneInfo,
           el("div", { class: "note warn" },
             "Chưa có cấu hình Google Drive (remote) nào trong rclone. Hãy mở Terminal/PowerShell và chạy lệnh: rclone config → chọn 'n' (New remote) → đặt tên (ví dụ: gdrive) → chọn Google Drive rồi đăng nhập."),
           el("div", { class: "row" },
@@ -5373,7 +5396,7 @@ function renderGDrive(container) {
 
       fill(statusBox,
         el("div", { class: "card" },
-          el("h3", {}, "Google Drive (" + (st.version || "rclone") + ")"),
+          el("div", { class: "drive-title" }, el("h3", {}, "Google Drive"), rcloneInfo),
           el("div", { class: "row" },
             el("label", {}, "Remote: ", remoteSelect),
             pathIn,

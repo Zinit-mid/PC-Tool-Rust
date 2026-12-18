@@ -463,3 +463,61 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .win-icon { display:grid; place-items:center; border-radius:5px; background:#355578; font-size:13px }
 .win-detail { border-top:1px solid #414141; padding:14px 20px; line-height:1.6; font-size:14px; overflow-wrap:anywhere; color:#ccc }
 .win-detail strong { color:white }
+
+/* Trạng thái công cụ nằm cạnh các thẻ khi đủ chỗ. Chi tiết mở trong luồng trang. */
+.tool-strip, .drive-title {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 14px;
+}
+.tool-strip .tabs, .drive-title h3 { margin: 0; max-width: 100%; }
+.tool-status { max-width: 100%; min-width: 0; margin-left: auto; }
+.tool-status:empty { display: none; }
+.tool-status:has(.note, details[open]) { flex: 1 0 100%; }
+.tool-status .note { margin: 6px 0 0; overflow-wrap: anywhere; }
+.ready-details {
+  width: fit-content; max-width: 100%; background: #edf9f3; color: #166344;
+  border: 1px solid #badecd; border-radius: 12px; font-size: 14px;
+}
+.ready-details summary {
+  display: flex; align-items: center; gap: 8px; min-height: 32px;
+  padding: 5px 12px 5px 8px; font-weight: 600; list-style: none; cursor: pointer;
+  border-radius: inherit; user-select: none;
+}
+.ready-details summary::-webkit-details-marker { display: none; }
+.ready-details summary:hover { background: #dbf3e7; }
+.ready-check {
+  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  background: #148057; color: white; font: bold 13px/1 "Segoe UI", sans-serif;
+}
+.ready-details summary::after {
+  content: ""; width: 6px; height: 6px; margin: -3px 2px 0 5px;
+  border: solid currentColor; border-width: 0 1.7px 1.7px 0; transform: rotate(45deg);
+}
+.ready-details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+.ready-details[open] { width: 100%; background: white; }
+.ready-details ul {
+  border-top: 1px solid #daeee3; margin: 0; padding: 6px 15px 8px 32px;
+  line-height: 1.55; color: var(--text); overflow-wrap: anywhere; font-size: 15px;
+}
+.ready-details li::marker { color: #148057; }
+.drive-title .ready-details { margin-left: auto; }
+
+/* Giữ nút tại chỗ khi mở, kể cả khi nội dung có đường dẫn dài. */
+@media (max-width: 1000px) {
+  .tool-strip .tab { padding-inline: 8px; }
+}
+@media (min-width: 840px) {
+  .tool-strip { display: grid; grid-template-columns: auto 1fr; align-items: start; }
+  .tool-strip .tabs { grid-area: 1 / 1; z-index: 1; }
+  .tool-status { grid-area: 1 / 2; padding-top: 6px; }
+  .tool-status:has(.note, details[open]) { grid-column: 1 / -1; width: 100%; }
+  .tool-status .ready-details { margin-left: auto; background: transparent; border: 0; }
+  .tool-status .ready-details summary {
+    margin-left: auto; width: fit-content; background: #edf9f3; border: 1px solid #badecd;
+  }
+  .tool-status .ready-details summary:hover { background: #dbf3e7; }
+  .tool-status .ready-details ul {
+    margin-top: 14px; border-radius: 12px; background: white; border: 1px solid #daeee3;
+  }
+  .tool-status .note { margin-top: 14px; }
+  .tool-status > .note:first-child { margin-top: 48px; }
+}
