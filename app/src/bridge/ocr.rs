@@ -523,12 +523,9 @@ pub fn preview_edited_doc(
     runner: Arc<dyn WordRunner>,
     edited: Option<String>,
 ) -> Result<FixPreview, String> {
-    let kind = match format {
-        "docx" => TextDoc::Docx,
-        "mathtype" => TextDoc::MathType,
-        "pdf" => TextDoc::Pdf,
-        _ => return Err("Định dạng không hợp lệ.".into()),
-    };
+    if format == "txt" && edited.is_none() {
+        return preview_save(state, token);
+    }
     let (input, report) = stored(state, token)?;
     let text = edited.unwrap_or_else(|| report.text());
     if text.len() > 16 * 1024 * 1024 || text.contains('\0') {
@@ -537,6 +534,25 @@ pub fn preview_edited_doc(
     if text.trim().is_empty() {
         return Err("Không có chữ nào để lưu.".into());
     }
+    if format == "txt" {
+        return Ok(fixes::preview(
+            state,
+            recorded(
+                state,
+                SaveTextFix {
+                    input,
+                    text,
+                    created: Mutex::new(None),
+                },
+            ),
+        ));
+    }
+    let kind = match format {
+        "docx" => TextDoc::Docx,
+        "mathtype" => TextDoc::MathType,
+        "pdf" => TextDoc::Pdf,
+        _ => return Err("Định dạng không hợp lệ.".into()),
+    };
     let fix = SaveDocFix {
         input,
         text,
@@ -792,13 +808,19 @@ mod tests {
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         let (o, m, _) = last(&sink, id);
         assert_eq!(o, "succeeded", "{m}");
-        let p = preview_save_doc(&st, token, "pdf", runner).unwrap();
+        let p = preview_save_doc(&st, token, "pdf", runner.clone()).unwrap();
         let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
         assert_eq!(last(&sink, id).0, "succeeded");
         assert_eq!(
             files_in(&dir),
             ["hop-dong-chu.docx", "hop-dong-chu.pdf", "hop-dong.pdf"]
         );
+        let edited = "Chỉ trang đã chọn";
+        let p = preview_edited_doc(&st, token, "txt", runner, Some(edited.into())).unwrap();
+        let id = fixes::confirm(&st, sink.clone(), p.token, false).unwrap();
+        assert_eq!(last(&sink, id).0, "succeeded");
+        let saved = std::fs::read_to_string(dir.0.join("hop-dong-chu.txt")).unwrap();
+        assert_eq!(saved.trim_start_matches('\u{feff}').trim(), edited);
     }
 
     #[test]

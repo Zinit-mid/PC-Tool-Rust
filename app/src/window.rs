@@ -1133,7 +1133,13 @@ fn xem_truoc_luu_chu_tai_lieu(
     dinh_dang: String,
     noi_dung: Option<String>,
 ) -> Result<FixPreview, String> {
-    ocr::preview_edited_doc(&state, ma_quet, &dinh_dang, Arc::new(PowerShellWordRunner), noi_dung)
+    ocr::preview_edited_doc(
+        &state,
+        ma_quet,
+        &dinh_dang,
+        Arc::new(PowerShellWordRunner),
+        noi_dung,
+    )
 }
 
 // ---------------------------------------------------------------- Word <-> PDF
@@ -1255,20 +1261,26 @@ fn xem_truoc_tach_ghep(
 
 // ---------------------------------------------------------------- Xem file
 
-/// Hộp chọn file để xem: PDF, Word, Excel, PowerPoint.
+/// Một hộp chọn dùng chung cho xem, OCR và chuyển đổi tài liệu.
 #[tauri::command]
-async fn chon_file_xem(app: AppHandle) -> Result<Option<String>, String> {
-    let exts: Vec<&str> = viewer::view_extensions()
+async fn chon_file_xem(app: AppHandle) -> Result<Option<(String, Option<String>)>, String> {
+    let mut allowed = viewer::view_extensions();
+    allowed.extend_from_slice(pctool_core::ocr::input::IMAGE_EXTENSIONS);
+    let exts: Vec<&str> = allowed
         .into_iter()
         .map(|e| e.trim_start_matches('.'))
         .collect();
     let picked = app
         .dialog()
         .file()
-        .set_title("Mở file để xem")
-        .add_filter("PDF, Word, Excel, PowerPoint", &exts)
+        .set_title("Mở tài liệu hoặc ảnh")
+        .add_filter("PDF, ảnh, Word, Excel, PowerPoint", &exts)
+        .add_filter("PDF", &["pdf"])
         .blocking_pick_file();
-    path_text(picked)
+    Ok(path_text(picked)?.map(|path| {
+        let image = pctool_core::ocr::input::image_preview(std::path::Path::new(&path));
+        (path, image)
+    }))
 }
 
 #[tauri::command]

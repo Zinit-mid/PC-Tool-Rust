@@ -65,6 +65,34 @@ pub fn check_input_with(path: Option<&Path>, allowed: &[&str]) -> Option<String>
     }
 }
 
+/// Chỉ xem trước ảnh cục bộ do người dùng vừa chọn. Ảnh lớn và TIFF vẫn có thể OCR.
+pub fn image_preview(path: &Path) -> Option<String> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    check_input_with(Some(path), IMAGE_EXTENSIONS)
+        .is_none()
+        .then_some(())?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > LIMIT {
+        return None;
+    }
+    let mime = match bytes.as_slice() {
+        [137, 80, 78, 71, 13, 10, 26, 10, ..] => "png",
+        [255, 216, 255, ..] => "jpeg",
+        [66, 77, ..] => "bmp",
+        _ => return None,
+    };
+    Some(format!(
+        "data:image/{mime};base64,{}",
+        crate::system::powershell::base64(&bytes)
+    ))
+}
+
 /// File chữ nằm cạnh file gốc, không ghi đè file nào: `ten-chu.txt`, `ten-chu (2).txt`...
 pub fn output_path(input: &Path) -> PathBuf {
     let full = full_path(input).unwrap_or_else(|| input.to_path_buf());
@@ -155,6 +183,23 @@ mod tests {
         std::fs::write(&bad, "x").unwrap();
         assert!(check_input(Some(&bad)).is_some());
         assert!(check_input(Some(Path::new(r"\\server\share\a.png"))).is_some());
+    }
+
+    #[test]
+    fn preview_only_local_supported_image_bytes() {
+        let dir = TestDir::new("ocr-preview");
+        let png = dir.join("file.png");
+        let pdf = dir.join("file.pdf");
+        let header = [137u8, 80, 78, 71, 13, 10, 26, 10];
+        std::fs::write(&png, header).unwrap();
+        std::fs::write(&pdf, header).unwrap();
+        assert_eq!(
+            image_preview(&png).as_deref(),
+            Some("data:image/png;base64,iVBORw0KGgo=")
+        );
+        assert!(image_preview(&pdf).is_none());
+        std::fs::write(&png, "invalid").unwrap();
+        assert!(image_preview(&png).is_none());
     }
 
     #[test]

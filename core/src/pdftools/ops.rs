@@ -60,7 +60,11 @@ pub enum PdfJob {
         out_dir: PathBuf,
     },
     /// Mỗi trang một file, trong thư mục mới `tên-tach`.
-    SplitEach { input: PathBuf, out_dir: PathBuf },
+    SplitEach {
+        input: PathBuf,
+        out_dir: PathBuf,
+        pages: String,
+    },
     /// Xoay các trang chọn thêm 90 / 180 / 270 độ, ra file mới `tên-xoay.pdf` (đủ mọi trang).
     Rotate {
         input: PathBuf,
@@ -444,24 +448,24 @@ fn run_inner(
                 total_pages: idx.len(),
             })
         }
-        PdfJob::SplitEach { input, .. } => {
+        PdfJob::SplitEach {
+            input, pages: spec, ..
+        } => {
             let src = open(pdfium, &full(input))?;
-            let n = count(&src);
-            if n == 0 {
-                return Err(Error::other("File PDF không có trang nào."));
-            }
+            let selected = pages::parse(spec, count(&src)).map_err(Error::other)?;
+            let n = selected.len();
             if n > MAX_SPLIT_PAGES {
                 return Err(Error::other(format!(
-                    "File có {n} trang, quá {MAX_SPLIT_PAGES} trang. Hãy dùng \"Lấy các trang thành 1 file\" theo từng khoảng."
+                    "Đã chọn {n} trang. Mỗi lần chỉ tách tối đa {MAX_SPLIT_PAGES} trang."
                 )));
             }
             let dir = reserve_dir(&out_dir, &format!("{}-tach", stem(input)))?;
             *folder = Some(dir.clone());
-            let width = n.to_string().len().max(3);
+            let width = count(&src).to_string().len().max(3);
             let mut outputs = Vec::with_capacity(n);
-            for i in 0..n {
+            for (step, i) in selected.into_iter().enumerate() {
                 check_cancel(cancel)?;
-                progress(&format!("Đang tách trang {}/{n}...", i + 1));
+                progress(&format!("Đang tách trang {}/{n}...", step + 1));
                 let mut one = new_doc(pdfium)?;
                 copy_pages(&mut one, &src, &[i])?;
                 let base = format!("{}-trang-{:0width$}", stem(input), i + 1);
@@ -647,6 +651,7 @@ mod tests {
 
         // Thư mục hệ thống và đường mạng bị cấm.
         let split = |out: &Path| PdfJob::SplitEach {
+            pages: String::new(),
             input: a.clone(),
             out_dir: out.to_path_buf(),
         };
@@ -756,6 +761,7 @@ mod tests {
         let s = go(
             p,
             &PdfJob::SplitEach {
+                pages: String::new(),
                 input: a.clone(),
                 out_dir: dir.path.clone(),
             },
@@ -778,12 +784,27 @@ mod tests {
         let s2 = go(
             p,
             &PdfJob::SplitEach {
+                pages: String::new(),
                 input: a.clone(),
                 out_dir: dir.path.clone(),
             },
         )
         .unwrap();
         assert_eq!(s2.folder.unwrap(), dir.path.join("a-tach (2)"));
+        let selected = |spec: &str| PdfJob::SplitEach {
+            input: a.clone(),
+            out_dir: dir.path.clone(),
+            pages: spec.into(),
+        };
+        let r = go(p, &selected("2,5")).unwrap();
+        assert_eq!(r.total_pages, 2);
+        assert_eq!(
+            pdf_files(&r.folder.unwrap()),
+            ["a-trang-002.pdf", "a-trang-005.pdf"]
+        );
+        assert_eq!(widths(p, &r.outputs[0]), [201]);
+        assert_eq!(widths(p, &r.outputs[1]), [204]);
+        assert!(go(p, &selected("6")).is_err());
     }
 
     #[test]
@@ -794,6 +815,7 @@ mod tests {
         let cancel = CancelToken::new();
         let mut steps = 0;
         let job = PdfJob::SplitEach {
+            pages: String::new(),
             input: a.clone(),
             out_dir: dir.path.clone(),
         };

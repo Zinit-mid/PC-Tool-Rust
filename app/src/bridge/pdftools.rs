@@ -202,6 +202,7 @@ pub fn job_from(form: &PdfToolForm) -> Result<PdfJob, String> {
             pages: form.trang.clone(),
         },
         "tach" => PdfJob::SplitEach {
+            pages: form.trang.clone(),
             out_dir: out_dir(&input, &form.thu_muc)?,
             input,
         },
@@ -270,8 +271,9 @@ impl Fix for PdfToolFix {
                 pages_text(pages),
                 file_name(input)
             )],
-            PdfJob::SplitEach { input, .. } => vec![format!(
-                "Tách {} thành từng trang, mỗi trang một file PDF, trong thư mục MỚI (tên-tach) đặt ở: {dir}",
+            PdfJob::SplitEach { input, pages, .. } => vec![format!(
+                "Tách {} của {} thành từng trang, mỗi trang một file PDF, trong thư mục MỚI (tên-tach) đặt ở: {dir}",
+                pages_text(pages),
                 file_name(input)
             )],
             PdfJob::Rotate {

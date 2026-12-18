@@ -387,13 +387,22 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 }
 
 /* PDF sang Word */
-.pw-studio { display:flex; gap:10px; font-size:14px; align-items:flex-start; container-type:inline-size }
+.pw-studio { font-size:14px; container-type:inline-size }
+.pw-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+.pw-studio .pw-tools { flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; padding:8px }
+.pw-tools .tool-status { padding:0 }
+.pw-tools .tool-status .note { margin-top:4px }
+.pw-more summary { cursor:pointer; color:#365197; font-weight:600 }
+.pw-more[open]>*+*,.pw-merge-list .pw-row+.pw-row { margin-top:7px }
+.pw-merge-list,.pw-stats { max-height:26vh; overflow:auto }
+.pw-merge-list:empty,.pw-hint:empty,.pw-stats:empty { display:none }
+.pw-studio .pw-more input[type=text],.pw-studio .pw-merge input[type=text] { width:170px }
+.pw-row input[type=number] { width:62px; padding:5px }
+.pw-all { width:100%; height:50vh }
 .pw-grid { flex:1; min-width:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start }
-.pw-rail,.pw-panel { display:flex; flex-direction:column; gap:10px; background:white; padding:12px; border:1px solid #dce3ed; border-radius:14px; box-shadow:0 3px 12px #22365908; min-width:0 }
-.pw-rail { position:sticky; top:8px; padding:5px; gap:6px }
+.pw-tools,.pw-merge,.pw-panel { display:flex; flex-direction:column; gap:10px; background:white; padding:12px; border:1px solid #dce3ed; border-radius:14px; box-shadow:0 3px 12px #22365908; min-width:0 }
 .pw-studio button,.pw-studio select,.pw-studio input[type=text] { font:600 13px "Segoe UI",sans-serif; padding:7px 10px; border-radius:8px; min-height:30px; max-width:100% }
 .pw-studio input[type=text] { width:90px }
-.pw-rail button { color:#334cb3; background:#f3f6fe; border:0; padding:12px 6px }
 .pw-studio button:hover:not(:disabled),.pw-studio button.active { background:#eef2ff; color:#354ac8; border-color:#8397f8 }
 .pw-studio button.pw-blue,.pw-studio button.pw-green { background:linear-gradient(112deg,#5144dc,#2879ec); border:0; color:white; box-shadow:0 3px 8px #435bd327 }
 .pw-studio button.pw-green { background:linear-gradient(110deg,#007d72,#009774) }
@@ -403,17 +412,17 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .pw-head>strong:first-child::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; background:#009884; margin-right:8px }
 .pw-panel:last-child .pw-head>strong:first-child::before { background:#624ee6 }
 .pw-pick { background:#f8faff; padding:10px; border:1px dashed #9aadd2; border-radius:10px }
-.pw-name { overflow-wrap:anywhere; flex:1; min-width:100px }
+.pw-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:100px }
 .pw-note { background:#ecfcf8; color:#12675b; border:1px solid #b8ebe0; padding:10px; border-radius:9px; line-height:1.45 }
 .pw-hint { font-size:13px; color:#536078; line-height:1.45 }
-.pw-strip { display:flex; gap:8px; overflow:auto; padding:3px }
+.pw-strip { position:relative; display:flex; gap:8px; overflow:auto; padding:3px }
 .pw-strip:empty,.pw-jobs:empty,.pw-note:empty { display:none }
 .pw-thumb { position:relative; flex:none }
 .pw-thumb input { position:absolute; left:2px; top:2px; accent-color:#5144dc }
-.pw-thumb img { display:block; width:58px; height:70px; object-fit:contain; margin-bottom:4px }
+.pw-thumb img { display:block; width:50px; height:60px; object-fit:contain; margin-bottom:4px }
 .pw-thumb.current button { outline:2px solid #5448ef; background:#eff2ff }
 .pw-stage,.pw-proof { overflow:auto; background:#e5ebf3; padding:12px; border-radius:9px; height:clamp(330px,50vh,760px) }
-.pw-proof,.pw-studio textarea { height:clamp(440px,65vh,960px) }
+.pw-stage,.pw-proof,.pw-studio textarea { height:clamp(370px,60vh,960px) }
 .pw-wrap { position:relative; margin:auto }
 .pw-wrap img,.pw-sheet img { width:100%; display:block }
 .pw-overlay { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none }
@@ -423,7 +432,6 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .pw-sheet,.pw-studio textarea { background:white; border:1px solid #dae0ea; padding:7%; font:16px/1.6 "Times New Roman",serif; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 2px 9px #1f314616 }
 .pw-sheet { min-height:100% }
 .pw-studio textarea { resize:vertical; width:100% }
-@container (max-width: 1030px) { .pw-rail { display:none } }
 @container (max-width: 735px) { .pw-grid { grid-template-columns:minmax(0,1fr) } }
 .pw-z50 { width:50% }
 .pw-z75 { width:75% }
@@ -434,6 +442,8 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .pw-z200 { width:200% }
 .pw-z225 { width:225% }
 .pw-z250 { width:250% }
+.pw-z275 { width:275% }
+.pw-z300 { width:300% }
 
 /* Khởi động cùng Windows */
 .win-start { background:#202020; color:#f4f4f4; color-scheme:dark; border-radius:10px; overflow:hidden; font:15px "Segoe UI",sans-serif }
