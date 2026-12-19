@@ -321,6 +321,7 @@ const PAGES = {
 };
 
 function showPage(id) {
+  document.querySelector(".pw-studio")?.dispatchEvent(new Event("leave"));
   app.page = id;
   document.getElementById("page").scrollTop = 0;
   const page = document.getElementById("page");
@@ -3392,6 +3393,9 @@ function renderPdf(container) {
     crops = box("strip"),
     stats = box("stats");
   const mode = selectBox("Định dạng xuất", [
+    ["pdfSmart", "Word · Giữ bố cục thông minh"],
+    ["pdfFlow", "Word · Bảng và đoạn (pdf2docx)"],
+    ["pdfAI", "Word · Bản scan (PaddleOCR)"],
     ["docx", "Word · Chữ đã sửa"],
     ["txt", "TXT · Chữ đã sửa"],
     ["pdf", "PDF · Chữ đã sửa"],
@@ -3434,7 +3438,11 @@ function renderPdf(container) {
     editing = false;
     update();
   });
-  const edit = btn("Sửa nội dung", () => {
+  const edit = btn("Sửa nội dung", async () => {
+    if (custom()) {
+      if (draft && !await showModal("Chuyển sang sửa chữ OCR?", [el("p", {}, "Bản Word tạm sẽ bị bỏ. Chế độ sửa chữ chỉ giữ văn bản.")])) return;
+      mode.value = "docx";
+    }
     editing = true;
     update();
     editor.focus();
@@ -3636,7 +3644,7 @@ function renderPdf(container) {
       }
     });
   }
-  async function write(cmd, args, word = false) {
+  async function write(cmd, args, word = false, draftFile = false) {
     fill(files);
     const done = await previewAndRun(cmd, args, local, () => {});
     if (done?.outcome !== "succeeded" && done?.outcome !== "unverified") return;
@@ -3652,7 +3660,7 @@ function renderPdf(container) {
           )
         : null,
       row(
-        word ? btn("Mở file", () => call("mo_file_ket_qua")) : null,
+        word || draftFile ? btn("Mở file", () => call("mo_file_ket_qua")) : null,
         btn("Mở thư mục kết quả", () => call("mo_thu_muc_ket_qua")),
       ),
     );
@@ -3666,6 +3674,94 @@ function renderPdf(container) {
   }
   function saveImages(trang) {
     return task(() => write("xem_truoc_luu_anh", { ma: doc.id, trang }));
+  }
+  // Một bản nháp ứng với đúng tệp, chế độ và thứ tự trang. Không dùng lại khi đổi lựa chọn.
+  const custom = () => ["pdfSmart", "pdfAI", "pdfFlow"].includes(mode.value);
+  const order = () => range.value ? [...picked] : numbers();
+  const draftKey = () => [doc?.id, mode.value, ...order()].join(":");
+  let draft = null, wordPage = 0, renderKey = "", lastSource = 0;
+  function discardDraft() {
+    if (draft) invoke("bo_ban_nhap_word", {ma: draft.id}).catch(() => {});
+    draft = null;
+    renderKey = "";
+    lastSource = wordPage = 0;
+  }
+  const wordPrev = btn("‹", () => showWord(wordPage - 1));
+  const wordNext = btn("›", () => showWord(wordPage + 1));
+  const wordCount = el("strong");
+  const wordNav = row(wordPrev, wordCount, wordNext, btn("Dựng lại", () => task(buildDraft)));
+  async function showWord(n) {
+    if (!draft?.pages || n < 1 || n > draft.pages) return;
+    wordPage = n;
+    wordPrev.disabled = n === 1;
+    wordNext.disabled = n === draft.pages;
+    wordCount.textContent = "Word " + n + " / " + draft.pages;
+    const key = draft.id + ":" + n;
+    if (key === renderKey) return;
+    renderKey = key;
+    sheet.textContent = "Đang dựng trang Word…";
+    try {
+      const src = await invoke("xem_trang_word", {ma: draft.id, trang: n});
+      if (renderKey !== key) return;
+      fill(sheet, el("img", {src, alt: "Bản Word trang " + n}));
+      proof.scrollTop = 0;
+    } catch (e) {
+      if (renderKey === key) sheet.textContent = errorText(e);
+    }
+  }
+  async function buildDraft() {
+    const kieu = mode.value, trang = order(), key = draftKey();
+    if (!doc?.id || !trang.length || trang.length > 100) return;
+    fill(files);
+    if (!await invoke("da_cai_bo_cuc", {kieu})) {
+      const setup = await previewAndRun("cai_bo_cuc", {kieu}, local, () => {});
+      if (setup?.outcome !== "succeeded" || !container.isConnected) return;
+    }
+    const [plan, id] = await invoke("dung_bo_cuc", {ma: doc.id, kieu, trang});
+    const done = await runFix(plan, local);
+    if (done?.outcome !== "succeeded") return;
+    discardDraft();
+    if (!container.isConnected || key !== draftKey()) {
+      await invoke("bo_ban_nhap_word", {ma:id});
+      return;
+    }
+    draft = {...await invoke("ban_nhap_word", {ma:id}), key, trang};
+    fill(local);
+    update();
+  }
+  function layoutView() {
+    if (draft && draft.key !== draftKey()) discardDraft();
+    wordNav.hidden = !draft?.pages;
+    sheet.classList.toggle("pw-page-image", custom() || mode.value === "pdfLayout");
+    if (!custom()) return false;
+    save.disabled = !doc?.id || !picked.size || picked.size > 100;
+    save.textContent = draft ? "Lưu Word" : "Dựng bản Word";
+    hint.textContent = !doc?.id ? "Mở PDF để dựng bản Word." :
+      save.disabled ? "Chọn từ 1 đến 100 trang để dựng Word." :
+      (mode.value === "pdfFlow" ? "Ưu tiên bảng và đoạn sửa được, có thể dồn trang." :
+       mode.value === "pdfAI" ? "PaddleOCR đọc trang thiếu chữ. Lần đầu cần mạng để tải mô hình." :
+       "Chữ trên nền sáng có thể sửa trong Word. Logo và khung giữ bằng ảnh. Trang scan nên dùng PaddleOCR.") +
+       " Dùng trang đã chọn từ PDF gốc, bỏ qua sửa chữ OCR.";
+    summary.textContent = draft ? draft.message :
+      (data ? "Đã đọc OCR. Chọn Chữ đã sửa để hiệu chỉnh văn bản." : "");
+    if (draft?.pages) {
+      if (lastSource !== page) {
+        lastSource = page;
+        const index = draft.trang.indexOf(page);
+        if (index < 0 || index >= draft.pages) {
+          renderKey = "";
+          sheet.textContent = index < 0 ? "Trang gốc này chưa được chọn." : "Số trang đã thay đổi. Dùng mũi tên Word để xem.";
+          wordCount.textContent = "Word · " + draft.pages + " trang";
+          wordPage = 0;
+          wordPrev.disabled = true;
+          wordNext.disabled = false;
+        } else showWord(index + 1);
+      }
+    } else {
+      sheet.textContent = draft ? "Chưa xem được bản nháp. Bạn vẫn có thể lưu DOCX và mở bằng ứng dụng khác." :
+        "Bấm Dựng bản Word để xem kết quả trước khi lưu. Cần Microsoft Word để xem trước.";
+    }
+    return true;
   }
   function update() {
     const current = data?.pages[page - 1],
@@ -3706,7 +3802,7 @@ function renderPdf(container) {
     save.disabled = textExport() ? copy.disabled : mode.selectedOptions[0]?.disabled;
     save.textContent =
       mode.value === "txt" ? "Lưu TXT" : ["wordToPdf", "pdf"].includes(mode.value) ? "Xuất PDF" : "Xuất Word";
-    edit.disabled = !current || !textExport();
+    edit.disabled = !current || (!textExport() && !custom());
     editor.hidden = !editing || edit.disabled;
     proof.hidden = !editor.hidden;
     preview.classList.toggle("active", editor.hidden);
@@ -3733,7 +3829,8 @@ function renderPdf(container) {
         : canRead
           ? "Bấm Đọc chữ (OCR) để nhận diện."
           : "";
-    if (mode.value === "pdfLayout" && !source.hidden)
+    if (layoutView()) { /* Bản dựng có điều hướng trang riêng. */ }
+    else if (mode.value === "pdfLayout" && !source.hidden)
       fill(sheet, el("img", { src: source.src, alt: "Bố cục trang gốc" }));
     else
       sheet.textContent = current
@@ -3913,7 +4010,7 @@ function renderPdf(container) {
       data = null;
       page = 1;
       dirty = editing = false;
-      mode.value = isWord() ? "wordToPdf" : "docx";
+      mode.value = isWord() ? "wordToPdf" : isPdf() ? "pdfSmart" : "docx";
       range.value = "";
       label.textContent = doc.name;
       label.title = p;
@@ -3973,7 +4070,7 @@ function renderPdf(container) {
       data = result;
       editing = false;
       if (!again) dirty = false;
-      if (!textExport()) mode.value = "docx";
+      if (!textExport() && !custom()) mode.value = "docx";
       if (!doc.pages) {
         doc.pages = data.pages.length;
         buildStrip();
@@ -4030,6 +4127,10 @@ function renderPdf(container) {
   async function exportDoc() {
     if (busy || save.disabled) return;
     await task(async () => {
+      if (custom()) {
+        if (!draft) return buildDraft();
+        return write("luu_ban_nhap_word", {ma:draft.id, thuMuc:folder}, false, true);
+      }
       if (textExport())
         return write("xem_truoc_luu_chu_tai_lieu", {
           maQuet: data.token,
@@ -4345,6 +4446,7 @@ function renderPdf(container) {
         summary,
         row(mode, save, copy),
         hint,
+        wordNav,
         proof,
         editor,
         stats,
@@ -4352,6 +4454,7 @@ function renderPdf(container) {
     ),
   );
   const wrapper = box("studio", local, files, workspace);
+  wrapper.addEventListener("leave", discardDraft);
   container.append(wrapper, jobs);
   drawMerge();
   resize(100);

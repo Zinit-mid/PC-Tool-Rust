@@ -21,6 +21,7 @@ use crate::bridge::doctor::{self, DoctorInfo, DoctorServices, RealDoctor};
 use crate::bridge::installer::{
     self, CatalogView, ChangeView, InstallerServices, NewApp, RealInstaller,
 };
+use crate::bridge::layout;
 use crate::bridge::notebook::{self, EntryForm, NotebookView};
 use crate::bridge::ocr::{self, OcrServices, OcrStatus, RealOcr};
 use crate::bridge::pdftools::{self, PdfToolForm, PdfToolServices, RealPdfTools};
@@ -1169,6 +1170,51 @@ async fn chon_file_word(app: AppHandle, huong: String) -> Result<Option<String>,
 }
 
 #[tauri::command]
+fn da_cai_bo_cuc(kieu: String) -> Result<bool, String> {
+    layout::installed(&kieu)
+}
+#[tauri::command]
+fn cai_bo_cuc(state: State<'_, AppState>, kieu: String) -> Result<FixPreview, String> {
+    layout::setup(&state, &kieu)
+}
+#[tauri::command]
+fn dung_bo_cuc(
+    state: State<'_, AppState>,
+    ma: u64,
+    kieu: String,
+    trang: Vec<usize>,
+) -> Result<(FixPreview, u64), String> {
+    layout::build(&state, ma, &kieu, trang)
+}
+#[tauri::command]
+fn ban_nhap_word(state: State<'_, AppState>, ma: u64) -> Result<layout::Info, String> {
+    layout::info(&state, ma)
+}
+#[tauri::command]
+fn luu_ban_nhap_word(
+    state: State<'_, AppState>,
+    ma: u64,
+    thu_muc: String,
+) -> Result<FixPreview, String> {
+    layout::save(&state, ma, &thu_muc)
+}
+#[tauri::command]
+fn bo_ban_nhap_word(state: State<'_, AppState>, ma: u64) {
+    layout::discard(&state, ma)
+}
+#[tauri::command]
+async fn xem_trang_word(
+    state: State<'_, AppState>,
+    ma: u64,
+    trang: usize,
+) -> Result<String, String> {
+    let slot = Arc::clone(&state.layout);
+    tauri::async_runtime::spawn_blocking(move || layout::render(&slot, ma, trang))
+        .await
+        .map_err(|e| format!("Lỗi xem Word: {e}"))?
+}
+
+#[tauri::command]
 fn xem_truoc_pdf(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1953,6 +1999,13 @@ pub fn run() {
             xem_truoc_tach_ghep,
             chon_file_xem,
             mo_file_xem,
+            da_cai_bo_cuc,
+            cai_bo_cuc,
+            dung_bo_cuc,
+            ban_nhap_word,
+            luu_ban_nhap_word,
+            bo_ban_nhap_word,
+            xem_trang_word,
             xem_trang,
             mo_file_xem_bang_app,
             mo_file_bang_app,

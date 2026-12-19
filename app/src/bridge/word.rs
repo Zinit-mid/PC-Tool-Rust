@@ -75,7 +75,7 @@ fn input_path(dir: Direction, path: &str) -> Result<PathBuf, String> {
 }
 
 /// Thư mục lưu: để trống = cạnh file gốc.
-fn output_dir(input: &Path, out_dir: &str) -> Result<PathBuf, String> {
+pub(super) fn output_dir(input: &Path, out_dir: &str) -> Result<PathBuf, String> {
     if out_dir.len() > MAX_TEXT {
         return Err("Đường dẫn thư mục lưu quá dài.".into());
     }

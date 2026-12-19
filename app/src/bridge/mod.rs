@@ -13,6 +13,7 @@ pub mod gmail;
 pub mod hardware;
 pub mod installer;
 pub mod jobs;
+pub mod layout;
 pub mod log;
 pub mod lowend;
 pub mod netspeed;
@@ -61,6 +62,7 @@ pub struct AppState {
     /// Kết quả quét máy in gần nhất (nút sửa chỉ gửi số thứ tự máy in).
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
     /// File đang mở ở thẻ Xem file.
+    pub layout: layout::Slot,
     pub viewer: Arc<viewer::ViewerState>,
     /// Khu vực Cá nhân & Đám mây (khóa mật khẩu + phiên GitHub/Drive).
     pub vault: Arc<vault::VaultState>,
@@ -80,6 +82,7 @@ impl AppState {
             word_result: Arc::new(Mutex::new(None)),
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
+            layout: Default::default(),
             viewer: Arc::new(viewer::ViewerState::new()),
             vault: Arc::new(vault::VaultState::default_state()),
         }

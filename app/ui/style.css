@@ -431,6 +431,8 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .pw-blank { text-align:center; padding:100px 12px; color:#536078 }
 .pw-sheet,.pw-studio textarea { background:white; border:1px solid #dae0ea; padding:7%; font:16px/1.6 "Times New Roman",serif; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 2px 9px #1f314616 }
 .pw-sheet { min-height:100% }
+.pw-sheet.pw-page-image { padding:0 }
+.pw-page-image:not(:has(img)) { padding:18px; color:#536078; font:14px/1.55 "Segoe UI",sans-serif }
 .pw-studio textarea { resize:vertical; width:100% }
 @container (max-width: 735px) { .pw-grid { grid-template-columns:minmax(0,1fr) } }
 .pw-z50 { width:50% }
