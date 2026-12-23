@@ -22,4 +22,4 @@ Mở **Kiểm tra & sửa lỗi → Quản lý ổ đĩa & phân vùng**. Dùng 
 
 ## Kiểm thử
 
-Test Rust dùng dữ liệu giả: giới hạn resize, mã hóa, bố cục cũ, vùng trống, ký tự trùng, xác minh dung lượng, giới hạn EncodedCommand. Test Windows phân tích cú pháp PowerShell, không sửa đĩa CI. Tự kiểm WebView gọi yêu cầu không hợp lệ để kiểm quyền. Chưa thử thực tế phân vùng C/D trên Windows 10 hoặc 11; thử trên VHD/dữ liệu đã sao lưu trước khi sử dụng đĩa thật.
+Test Rust dùng dữ liệu giả: giới hạn resize, mã hóa, bố cục cũ, vùng trống, ký tự trùng, xác minh dung lượng, giới hạn EncodedCommand. Test Windows phân tích cú pháp PowerShell và quét bố cục thật chỉ đọc trên runner, không sửa đĩa CI. Tự kiểm WebView gọi yêu cầu không hợp lệ để kiểm quyền. Chưa thử thực tế phân vùng C/D trên Windows 10 hoặc 11; thử trên VHD/dữ liệu đã sao lưu trước khi sử dụng đĩa thật.

@@ -225,8 +225,22 @@ impl Fix for DiskFix {
         cancel.check()?;
         progress("Đang kiểm tra lại và thay đổi phân vùng. Không tắt máy hoặc tháo ổ. Không thể ngắt thao tác đang ghi.");
         // Never kill a partition operation in response to the common Cancel button.
-        let out = run(&self.script()?, Duration::from_secs(3600), &CancelToken::new())?;
-        if out.lines().last() != Some("OK") {
+        // No process timeout for mutations: a resize may legitimately take hours. Windows
+        // must be allowed to complete rather than being forcibly killed with an in-flight write.
+        let mut command = std::process::Command::new(PowerShellRunner::executable());
+        command.args(PowerShellRunner::build_args(&self.script()?)?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let output = command.output().map_err(|e| Error::other(format!("Không chạy được Windows Storage: {e}")))?;
+        if !output.status.success() {
+            return Err(Error::other(format!("Windows Storage: {}. Hãy quét lại; có thể Windows đã thực hiện một phần thao tác.",
+                String::from_utf8_lossy(&output.stderr).trim())));
+        }
+        let out = String::from_utf8_lossy(&output.stdout);
+        if out.trim().lines().last() != Some("OK") {
             return Err(Error::other("Windows chưa xác nhận hoàn tất. Hãy quét lại trước khi thử tiếp."));
         }
         Ok(FixResult::succeeded("Windows đã thực hiện thao tác phân vùng."))
@@ -302,6 +316,18 @@ mod tests {
         let script = fix.script().unwrap();
         assert!(!script.contains("Du lieu"));
         assert!(PowerShellRunner::build_args(&script).is_ok());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn real_storage_scan_is_read_only() {
+        let report = scan(&CancelToken::new()).expect("Windows Storage phải đọc được ổ trên runner Windows");
+        assert!(!report.disks.is_empty(), "Không có ổ vật lý");
+        for disk in report.disks {
+            assert_eq!(disk.token.len(), 64);
+            assert!(disk.token.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(disk.partitions.iter().all(|p| p.offset.checked_add(p.size).is_some_and(|end| end <= disk.size)));
+            assert!(disk.gaps.iter().all(|g| g.offset.checked_add(g.size).is_some_and(|end| end <= disk.size)));
+        }
     }
     #[cfg(windows)]
     #[test]
