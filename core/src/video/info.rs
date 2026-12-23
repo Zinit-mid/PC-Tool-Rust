@@ -98,6 +98,12 @@ pub fn find_ffmpeg_with(
 
 /// Tìm ffmpeg trên máy này.
 pub fn find_ffmpeg() -> Option<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let dir=PathBuf::from(local).join("PCTool/ffmpeg/9.1");
+        if dir.is_absolute() && dir.join("ffmpeg.exe").is_file() && dir.join("ffprobe.exe").is_file() {
+            return Some(dir.join("ffmpeg.exe"));
+        }
+    }
     let path_env = std::env::var("PATH").unwrap_or_default();
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let pf = std::env::var_os("ProgramFiles").map(PathBuf::from);

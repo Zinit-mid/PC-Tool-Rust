@@ -63,6 +63,9 @@ impl InstallerServices for RealInstaller {
     }
 
     fn install_fix(&self, entry: &AppEntry) -> Result<Box<dyn Fix>, String> {
+        if entry.winget_id.as_deref().is_some_and(|id|id.eq_ignore_ascii_case("Gyan.FFmpeg") || id.eq_ignore_ascii_case("Gyan.FFmpeg.Essentials")) {
+            return Ok(Box::new(super::portable::Portable));
+        }
         Ok(Box::new(InstallAppFix::for_this_pc(entry)?))
     }
 }

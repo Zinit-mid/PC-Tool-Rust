@@ -14,8 +14,8 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <!-- Always run as Administrator. ASCII only: embedded as a narrow string in the .rc file. -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- Use caller privileges. ASCII only: embedded as a narrow string in the .rc file. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

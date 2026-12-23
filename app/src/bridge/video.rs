@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pctool_core::framework::{CancelToken, Error, Fix, FixResult};
-use pctool_core::installer::InstallAppFix;
+
 use pctool_core::system::{ProcessRunner, SystemProcessRunner};
 use pctool_core::video::convert::{ConversionOptions, TargetFormat, VideoMetadata, can_remux};
 use pctool_core::video::info::{
-    MAX_MERGE_FILES, check_dav, check_video, fmt_seconds, human_duration, install_entry,
+    MAX_MERGE_FILES, check_dav, check_video, fmt_seconds, human_duration,
 };
 use pctool_core::video::natural::{sort_by_date, sort_by_name};
 use pctool_core::video::probe::probe;
@@ -56,7 +56,7 @@ impl VideoServices for RealVideo {
         Arc::new(SystemProcessRunner)
     }
     fn install_fix(&self) -> Result<Box<dyn Fix>, String> {
-        Ok(Box::new(InstallAppFix::for_this_pc(&install_entry())?))
+        Ok(Box::new(super::portable::Portable))
     }
     fn open_url(&self, url: &str) -> Result<(), String> {
         pctool_core::installer::browser::open_in_browser(url)
@@ -127,7 +127,7 @@ pub fn status(svc: &dyn VideoServices) -> VideoStatus {
     }
 }
 
-/// Nút "Cài FFmpeg" (winget, qua hộp xác nhận như màn Cài nhanh).
+/// Nút "Cài FFmpeg" (ZIP, qua hộp xác nhận như màn Cài nhanh).
 pub fn preview_install_ffmpeg(
     state: &AppState,
     svc: &dyn VideoServices,

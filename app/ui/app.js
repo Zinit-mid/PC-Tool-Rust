@@ -2498,7 +2498,7 @@ function renderVideo(container) {
     }
     installed = s.installed;
     formats = s.formats;
-    const installBtn = el("button", { type: "button", class: "primary" }, "Cài FFmpeg");
+    const installBtn = el("button", { type: "button", class: "primary" }, "Cài FFmpeg + FFprobe");
     installBtn.addEventListener("click", async () => {
       const done = await previewAndRun("xem_truoc_cai_ffmpeg", {}, jobs, (b) => { installBtn.disabled = b; });
       if (done && done.outcome === "succeeded") {
@@ -2510,8 +2510,8 @@ function renderVideo(container) {
       }
     });
     fill(statusBox, installed
-      ? readyDetails("FFmpeg đã cài", ["FFmpeg: đã cài (" + s.ffmpeg + ")."])
-      : el("div", { class: "note warn" }, "FFmpeg: CHƯA cài. Cần FFmpeg để cắt, ghép và đổi định dạng video. ", installBtn));
+      ? readyDetails("FFmpeg đã cài", ["FFmpeg: " + s.ffmpeg, "FFprobe: đã nhận diện."])
+      : el("div", { class: "note warn" }, "Thiếu FFmpeg hoặc FFprobe. Tải trực tiếp 119,5 MB cho tài khoản này, không cần WinGet hay quyền quản trị. ", installBtn));
     onStatus.forEach((fn) => fn());
     return s;
   }

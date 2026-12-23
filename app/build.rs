@@ -1,5 +1,5 @@
 // Bước build của Tauri: đọc tauri.conf.json, sinh quyền cho từng lệnh, nhúng biểu tượng và
-// manifest "luôn chạy quyền Administrator" vào exe.
+// manifest "chạy với quyền hiện tại" vào exe.
 // Chỉ chạy khi build cho Windows (Tauri chỉ là phụ thuộc trên Windows).
 
 include!("src/command_list.rs");

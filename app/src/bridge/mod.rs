@@ -31,6 +31,7 @@ pub mod startup;
 pub mod uninstall;
 pub mod update;
 pub mod vault;
+mod portable;
 pub mod video;
 pub mod viewer;
 pub mod word;
