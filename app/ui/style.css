@@ -540,3 +540,21 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .inventory-table th:nth-child(2) { width:31% }
 .inventory-table th:nth-child(3) { width:18% }
 .inventory-table input { width:18px; height:18px; cursor:pointer }
+
+/* Quản lý phân vùng */
+.disk-controls { border: 0; padding: 0; margin: 0; min-width: 0 }
+.disk-heading { justify-content: space-between }
+.disk-heading h3 { margin: 0 }
+.disk-map { display: flex; gap: 4px; margin: 14px 0; overflow-x: auto; padding: 2px }
+.disk-segment { flex-basis: 0; flex-shrink: 0; min-width: 82px; min-height: 68px; display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 7px; border-radius: 7px; overflow: hidden; border: 2px solid transparent; }
+.disk-segment strong { overflow: hidden; text-overflow: ellipsis; max-width: 100%; white-space: nowrap }
+.disk-data { background: #e3edff; color: #17428d; border-color: #b7cdfa }
+.disk-protected { background: #e8ebef; color: #49576b; border-color: #c6ccd5 }
+.disk-free { background: #edf8ef; color: #166534; border: 2px dashed #86b592 }
+.disk-segment[aria-pressed=true] { border: 2px solid #2563eb; box-shadow: 0 0 0 2px #d7e5ff }
+.disk-table td { overflow-wrap: anywhere }
+.disk-table td:last-child { width: 70px }
+.disk-field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; max-width: 360px; }
+.disk-field span { font-weight: 600 }
+.disk-fields { display: flex; gap: 14px; flex-wrap: wrap }
+.disk-fields .disk-field { flex: 1 1 150px; min-width: 125px }
