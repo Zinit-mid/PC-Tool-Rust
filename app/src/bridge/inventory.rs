@@ -24,7 +24,8 @@ use std::{
 };
 
 const LIMIT: u64 = 32 * 1024 * 1024;
-const FORMAT: &str = "PC-Tool-Apps/1";
+const FORMAT: &str = "PC-Tool-Apps/2";
+const LEGACY_FORMAT: &str = "PC-Tool-Apps/1";
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 struct Item {
@@ -46,6 +47,8 @@ pub struct Inventory {
 struct Installed {
     apps: Vec<Item>,
     notes: Vec<String>,
+    #[serde(default)]
+    skipped: usize,
 }
 #[derive(Default)]
 pub struct Slot(Mutex<(u64, Option<Arc<Inventory>>)>);
@@ -147,99 +150,133 @@ fn export_packages(cancel: &CancelToken) -> Result<Vec<Item>, String> {
     result
 }
 
-#[cfg(windows)]
-fn linked(m: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    m.file_attributes() & 0x400 != 0
-}
-#[cfg(not(windows))]
-fn linked(m: &fs::Metadata) -> bool {
-    m.is_symlink()
+/// Chỉ liệt kê ứng dụng độc lập. Không đồng nhất "Microsoft" với "hệ thống":
+/// Office, VS Code, PowerToys, Visual Studio, PowerShell 7... vẫn được giữ.
+fn compact(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-fn walk(
-    root: &Path,
-    r: &mut Inventory,
-    progress: &mut dyn FnMut(&str),
-    cancel: &CancelToken,
-) -> Result<(), Error> {
-    let mut stack = vec![root.to_path_buf()];
-    let mut visited = 0usize;
-    let mut last = std::time::Instant::now();
-    let mut stored = 0;
-    while let Some(dir) = stack.pop() {
-        cancel.check()?;
-        visited += 1;
-        if last.elapsed() >= Duration::from_millis(750) {
-            progress(&format!(
-                "Đã duyệt {visited} thư mục · {stored} file EXE ngoài hệ thống · {} mục bỏ qua",
-                r.skipped
-            ));
-            last = std::time::Instant::now();
-        }
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if dir == root => return Err(Error::other(format!("Không mở được ổ C: {e}"))),
-            Err(_) => {
-                r.skipped += 1;
-                continue;
-            }
-        };
-        for entry in entries {
-            cancel.check()?;
-            let Ok(e) = entry else {
-                r.skipped += 1;
-                continue;
-            };
-            let Ok(m) = e.metadata() else {
-                r.skipped += 1;
-                continue;
-            };
-            if linked(&m) {
-                r.skipped += 1;
-                continue;
-            }
-            let path = e.path();
-            if m.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if !m.is_file()
-                || !path
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
-            {
-                continue;
-            }
-            let lower = path.to_string_lossy().to_lowercase();
-            if [
-                r"c:\windows\",
-                r"c:\$recycle.bin\",
-                r"c:\system volume information\",
-            ]
-            .iter()
-            .any(|p| lower.starts_with(p))
-            {
-                continue;
-            }
-            if stored >= 30000 {
-                r.skipped += 1;
-                continue;
-            }
-            r.apps.push(Item {
-                kind: "exe".into(),
-                name: e.file_name().to_string_lossy().into_owned(),
-                version: String::new(),
-                path: path.to_string_lossy().into_owned(),
-            });
-            stored += 1;
-        }
+fn system_name(name: &str) -> bool {
+    let key = compact(name);
+    let lower = name.to_lowercase();
+    // Cả DisplayName trong Registry và PackageIdentifier của WinGet.
+    const PREFIXES: &[&str] = &[
+        "microsoftwindows", "microsoftedge", "microsoftmicrosoftedge",
+        "microsoftwebview", "microsoftwin32webviewhost", "microsoftdesktopappinstaller",
+        "microsoftstorepurchaseapp", "microsoftservicesstore", "microsoftappinstaller",
+        "microsoftvcredist", "microsoftvclibs", "microsoftvisualc",
+        "microsoftdotnetruntime", "microsoftdotnetdesktopruntime", "microsoftdotnetaspnetcore", "microsoftdotnethost", "microsoftnethost", "microsoftdotnetframework",
+        "microsoftnetruntime", "microsoftnetframework", "microsoftdesktopruntime",
+        "microsoftaspnetcore", "microsoftuixaml", "microsoftdirectx",
+        "microsoftupdatehealthtools", "microsoftupdateassistant", "microsoftonedrive",
+        "microsoftsechealthui", "microsoftaad", "microsoftaccountscontrol",
+        "microsoftlockapp", "microsoftcreddialoghost", "microsoftbioenrollment",
+        "microsoftasynctextservice", "microsoftxbox", "microsoftgamingservices",
+        "microsoftgethelp", "microsoftgetstarted", "microsoftbing",
+        "microsoftzune", "microsoftpeople", "microsoftyourphone",
+        "microsoftscreensketch", "microsoftmicrosoftofficehub",
+        "microsoftwindowscommunicationsapps", "microsoftwindowsphotos", "microsoftwindowsnotepad",
+        "microsoftsolitairecollection", "microsoftmicrosoftsolitairecollection",
+        "microsoftoutlookforwindows", "microsofttodo", "microsoftpaint",
+        "windowsupdate", "windowssecurity", "windowsdefender", "windowsdesktopruntime",
+        "windowsappruntime", "windowsdriverpackage", "windowssoftwareupdate",
+        "internetexplorer", "securityupdatefor", "updatefor",
+        "hotfix", "nvidiaphysx", "nvidiagraphicsdriver", "amdchipsetsoftware",
+        "intelchipsetdevice", "intelmanagementengine", "intelrapidstoragetechnology",
+    ];
+    if PREFIXES.iter().any(|p| key.starts_with(*p)) {
+        return true;
     }
-    if stored >= 30000 {
-        r.notes.push("Đã đạt giới hạn lưu 30.000 file EXE.".into())
+    if ["webview2runtime", "visualcplusplusredistributable", "visualcredistributable",
+        "microsoftvisualstudioinstaller", "steamworkscommonredistributables"]
+        .iter().any(|p| key.contains(*p)) {
+        return true;
     }
-    Ok(())
+    if matches!(key.as_str(), "windows" | "microsoftstore" | "windowsstore" |
+        "windowscalculator" | "windowsnotepad" | "windowscamera" | "snippingtool" |
+        "windowsclock" | "windowsterminal" | "microsoftdefender" |
+        "microsoftonedrive" | "onedrive" | "paint" | "notepad" | "calculator") {
+        return true;
+    }
+    if lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
+        w.strip_prefix("kb").is_some_and(|n| n.len() >= 5 && n.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        return true;
+    }
+    // Driver/phần mềm đi kèm thiết bị; không chặn ứng dụng độc lập chỉ vì hãng
+    // mang tên NVIDIA/AMD/Intel, hoặc công cụ như Driver Booster.
+    let driver = lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "driver" || w == "drivers");
+    driver && ["windows", "nvidia", "amd", "intel", "realtek", "qualcomm", "broadcom",
+        "audio", "graphics", "chipset", "bluetooth", "wireless", "printer", "firmware", "display"]
+        .iter().any(|p| lower.contains(*p))
 }
+
+fn system_path(path: &str) -> bool {
+    let p = path.trim().replace('/', "\\").to_ascii_lowercase();
+    p == "c:\\windows" || p.starts_with("c:\\windows\\") ||
+        p.starts_with("%windir%") || p.starts_with("%systemroot%") ||
+        p.starts_with("c:\\program files\\windows defender\\") ||
+        p.starts_with("c:\\program files\\windows mail\\") ||
+        p.starts_with("c:\\program files\\internet explorer\\") ||
+        p.starts_with("c:\\program files\\common files\\microsoft shared\\") ||
+        p.starts_with("c:\\program files (x86)\\common files\\microsoft shared\\")
+}
+
+fn user_app(a: &Item) -> bool {
+    matches!(a.kind.as_str(), "registry" | "store" | "winget") &&
+        !a.name.trim().is_empty() && !system_name(&a.name) && !system_path(&a.path)
+}
+
+/// WinGet export quét toàn máy, vì vậy chỉ giữ mã gói đối chiếu được với
+/// ứng dụng độc lập đã tìm thấy ở Registry/Store. Không ghép lệnh từ tên app.
+fn package_matches(id: &str, app_name: &str) -> bool {
+    let full = compact(id);
+    let display = compact(app_name);
+    if display.is_empty() { return false; }
+    if full.len() >= 4 && (display == full || display.starts_with(full.as_str())) {
+        return true;
+    }
+    let product = id.split_once('.').map_or(id, |(_, s)| s);
+    let product = compact(product);
+    if product.len() >= 5 && (display.contains(product.as_str()) || display == product) {
+        return true;
+    }
+    // Tên ngắn như Git, VLC; chỉ so với từ nguyên vẹn để không nhận nhầm.
+    let leaf = id.rsplit('.').next().unwrap_or_default();
+    let leaf = compact(leaf);
+    if (3..=4).contains(&leaf.len()) && !matches!(leaf.as_str(), "app" | "pro" | "sdk" | "x64" | "x86" | "arm") &&
+        app_name.split(|c: char| !c.is_alphanumeric()).any(|w| compact(w) == leaf) {
+        return true;
+    }
+    // Một số tên hiển thị khác tên sản phẩm trong kho WinGet.
+    matches!(full.as_str(), "microsoftoffice" | "microsoftoffice365") &&
+        (display.starts_with("microsoft365") || display.starts_with("microsoftoffice"))
+}
+
+fn filter_inventory(r: &mut Inventory, check_package_evidence: bool) {
+    let names: Vec<String> = r.apps.iter()
+        .filter(|a| matches!(a.kind.as_str(), "registry" | "store") && user_app(a))
+        .take(2048).map(|a| a.name.clone()).collect();
+    let before = r.apps.len();
+    let mut unmatched = 0usize;
+    let mut checked_packages = 0usize;
+    r.apps.retain(|a| {
+        if !user_app(a) { return false; }
+        if a.kind == "winget" && check_package_evidence {
+            checked_packages += 1;
+            if checked_packages > 2048 || !names.iter().any(|name| package_matches(&a.name, name)) {
+                unmatched += 1;
+                return false;
+            }
+        }
+        true
+    });
+    r.skipped = r.skipped.saturating_add(before - r.apps.len());
+    if unmatched > 0 && r.notes.len() < 48 {
+        r.notes.push(format!("Bỏ qua {unmatched} mã WinGet chưa đối chiếu được với ứng dụng cài thêm; các tên ứng dụng đã ghi nhận vẫn nằm trong danh sách."));
+    }
+}
+
 fn scan(progress: &mut dyn FnMut(&str), cancel: &CancelToken) -> Result<Inventory, Error> {
     let mut r = Inventory {
         format: FORMAT.into(),
@@ -251,9 +288,9 @@ fn scan(progress: &mut dyn FnMut(&str), cancel: &CancelToken) -> Result<Inventor
         notes: vec![],
         skipped: 0,
     };
-    progress("Đang đọc ứng dụng đã cài và Microsoft Store…");
+    progress("Đang tìm ứng dụng cài thêm; loại bỏ thành phần Windows…");
     let result =
-        PowerShellRunner::new(Duration::from_secs(120)).run(include_str!("inventory.ps1"), cancel);
+        PowerShellRunner::new(Duration::from_secs(180)).run(include_str!("inventory.ps1"), cancel);
     cancel.check()?;
     if let Some(list) = result
         .ok()
@@ -261,15 +298,13 @@ fn scan(progress: &mut dyn FnMut(&str), cancel: &CancelToken) -> Result<Inventor
         .and_then(|o| serde_json::from_str::<Installed>(o.output.trim()).ok())
     {
         r.apps = list.apps;
+        r.skipped = list.skipped;
         for n in list.notes {
-            r.notes.push(
-                if n == "store" {
-                    "Không đọc đủ ứng dụng Store."
-                } else {
-                    "Một số mục Registry không đọc được."
-                }
-                .into(),
-            );
+            r.notes.push(match n.as_str() {
+                "store" => "Không đọc đủ ứng dụng Store.",
+                "provisioned" => "Không xác định được ứng dụng Store cài sẵn; đã bỏ qua Store để không lưu nhầm ứng dụng hệ thống.",
+                _ => "Một số mục Registry không đọc được.",
+            }.into());
         }
     } else {
         r.notes
@@ -281,8 +316,8 @@ fn scan(progress: &mut dyn FnMut(&str), cancel: &CancelToken) -> Result<Inventor
  _=>r.notes.push("Không lấy được gói WinGet. Kiểm tra mạng và App Installer trong Microsoft Store rồi quét lại trước khi cài Windows.".into())
  }
     cancel.check()?;
-    progress("Đang duyệt toàn bộ ổ C…");
-    walk(Path::new(r"C:\"), &mut r, progress, cancel)?;
+    progress("Đang lọc ứng dụng hệ thống, driver, thư viện và gói WinGet không đối chiếu được…");
+    filter_inventory(&mut r, true);
     let mut seen = BTreeSet::new();
     r.apps.retain(|a| {
         seen.insert((
@@ -312,9 +347,9 @@ pub fn start(state: &AppState, sink: Arc<dyn EventSink>) -> Result<u64, String> 
         })
 }
 fn decode(bytes: &[u8]) -> Result<Inventory, String> {
-    let report: Inventory = serde_json::from_slice(bytes)
+    let mut report: Inventory = serde_json::from_slice(bytes)
         .map_err(|_| "Tệp không phải bản sao lưu ứng dụng của PC Tool.")?;
-    if report.format != FORMAT
+    if (report.format != FORMAT && report.format != LEGACY_FORMAT)
         || report.apps.len() > 100000
         || report.created > 253402300799
         || report.notes.len() > 50
@@ -329,6 +364,14 @@ fn decode(bytes: &[u8]) -> Result<Inventory, String> {
             || (a.kind == "winget" && (!is_valid_winget_id(&a.name) || !a.path.is_empty()))
         {
             return Err("Dữ liệu ứng dụng không hợp lệ.".into());
+        }
+    }
+    let legacy = report.format == LEGACY_FORMAT;
+    filter_inventory(&mut report, legacy);
+    if legacy {
+        report.format = FORMAT.into();
+        if report.notes.len() < 49 {
+            report.notes.push("Đã lọc bản sao cũ: bỏ EXE rời, thành phần hệ thống và mã WinGet không xác minh được. Tệp gốc không bị thay đổi; nếu còn Windows cũ, nên quét lại.".into());
         }
     }
     Ok(report)
@@ -353,9 +396,11 @@ pub fn save(
     token: u64,
     folder: &Path,
     copy_tool: bool,
+    excluded: &[usize],
 ) -> Result<String, String> {
     let report = state.inventory.get(token)?;
-    let bytes = serde_json::to_vec_pretty(report.as_ref()).map_err(|e| e.to_string())?;
+    let report = selected_backup(&report, excluded)?;
+    let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > LIMIT {
         return Err("Danh sách quá lớn để mở lại.".into());
     }
@@ -385,6 +430,21 @@ pub fn save(
     }
     Ok(json.display().to_string())
 }
+fn selected_backup(r: &Inventory, excluded: &[usize]) -> Result<Inventory, String> {
+    if excluded.len() > r.apps.len() || excluded.iter().any(|i| *i >= r.apps.len()) {
+        return Err("Danh sách bỏ chọn không hợp lệ. Hãy mở lại.".into());
+    }
+    let excluded: BTreeSet<usize> = excluded.iter().copied().collect();
+    let mut result = r.clone();
+    result.apps = r.apps.iter().enumerate()
+        .filter(|(i, a)| !excluded.contains(i) && user_app(a))
+        .map(|(_, a)| a.clone()).collect();
+    if result.apps.is_empty() {
+        return Err("Không có ứng dụng nào được chọn để lưu.".into());
+    }
+    Ok(result)
+}
+
 fn selection(r: &Inventory, ids: &[usize]) -> Result<Vec<AppEntry>, String> {
     if ids.is_empty() || ids.len() > MAX_INSTALL {
         return Err(format!("Chọn từ 1 đến {MAX_INSTALL} gói WinGet."));
@@ -395,7 +455,7 @@ fn selection(r: &Inventory, ids: &[usize]) -> Result<Vec<AppEntry>, String> {
         let item = r
             .apps
             .get(i)
-            .filter(|a| a.kind == "winget" && is_valid_winget_id(&a.name))
+            .filter(|a| a.kind == "winget" && user_app(a) && is_valid_winget_id(&a.name))
             .ok_or("Chỉ cài được các gói WinGet hợp lệ.")?;
         if seen.insert(item.name.to_ascii_lowercase()) {
             let label: String = item.name.chars().take(80).collect();
@@ -449,6 +509,7 @@ mod tests {
         });
         let parsed = decode(&serde_json::to_vec(&r).unwrap()).unwrap();
         assert_eq!(selection(&parsed, &[0, 0]).unwrap().len(), 1);
+        assert_eq!(parsed.apps.len(), 1, "EXE rời không được đưa vào bản sao");
         assert!(selection(&parsed, &[0, 1]).is_err());
         assert!(selection(&parsed, &[2]).is_err());
         r.apps[0].name = "--source abc".into();
@@ -458,36 +519,87 @@ mod tests {
         slot.put(sample());
         assert!(slot.get(old.token).is_err());
     }
+    fn item(kind: &str, name: &str, path: &str) -> Item {
+        Item { kind: kind.into(), name: name.into(), path: path.into(), version: String::new() }
+    }
     #[test]
-    fn scan_nested_exes_and_cancel() {
-        let dir = std::env::temp_dir().join(format!("pctool-scan-test-{}", std::process::id()));
+    fn only_independent_apps_and_matching_packages_are_kept() {
+        let mut r = sample();
+        r.apps.extend([
+            item("registry", "Google Chrome", r"C:\Program Files\Google\Chrome"),
+            item("registry", "Microsoft Visual Studio Code (User)", r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code"),
+            item("registry", "Microsoft Office Professional", ""),
+            item("registry", "Steam", ""),
+            item("registry", "Epic Games Launcher", ""),
+            item("registry", "WPS Office", ""),
+            item("registry", "Kaspersky", ""),
+            item("registry", "Microsoft Visual C++ 2015-2022 Redistributable (x64)", ""),
+            item("registry", "Microsoft Edge WebView2 Runtime", ""),
+            item("registry", "Windows Update (KB5021234)", ""),
+            item("registry", "Realtek High Definition Audio Driver", ""),
+            item("registry", "Unknown component", r"C:\Windows\System32"),
+            item("store", "Microsoft.WindowsCalculator", r"C:\Program Files\WindowsApps\calc"),
+            item("store", "SpotifyAB.SpotifyMusic", r"C:\Program Files\WindowsApps\spotify"),
+            item("exe", "setup.exe", r"C:\Users\me\Downloads\setup.exe"),
+            item("winget", "Microsoft.VCRedist.2015+.x64", ""),
+            item("winget", "Microsoft.VisualStudioCode", ""),
+            item("winget", "Microsoft.Office", ""),
+            item("winget", "Valve.Steam", ""),
+            item("winget", "EpicGames.EpicGamesLauncher", ""),
+            item("winget", "Kingsoft.WPSOffice", ""),
+            item("winget", "Unrelated.UnknownApp", ""),
+        ]);
+        filter_inventory(&mut r, true);
+        for expected in ["Google.Chrome", "Google Chrome", "Microsoft Visual Studio Code (User)",
+            "Microsoft.VisualStudioCode", "Microsoft Office Professional", "Microsoft.Office",
+            "Valve.Steam", "EpicGames.EpicGamesLauncher", "Kingsoft.WPSOffice",
+            "SpotifyAB.SpotifyMusic", "Kaspersky"] {
+            assert!(r.apps.iter().any(|a| a.name == expected), "missing {expected}");
+        }
+        for removed in ["Microsoft Visual C++ 2015-2022 Redistributable (x64)",
+            "Microsoft Edge WebView2 Runtime", "Windows Update (KB5021234)", "Realtek High Definition Audio Driver",
+            "Unknown component", "Microsoft.WindowsCalculator", "setup.exe",
+            "Microsoft.VCRedist.2015+.x64", "Unrelated.UnknownApp"] {
+            assert!(!r.apps.iter().any(|a| a.name == removed), "included {removed}");
+        }
+    }
+    #[test]
+    fn legacy_import_filters_without_modifying_original_and_save_omits_selected_rows() {
+        let mut r = sample();
+        r.format = LEGACY_FORMAT.into();
+        r.apps.push(item("registry", "Google Chrome", ""));
+        r.apps.push(item("winget", "Microsoft.Edge", ""));
+        r.apps.push(item("exe", "helper.exe", r"C:\tools\helper.exe"));
+        let bytes = serde_json::to_vec(&r).unwrap();
+        let filtered = decode(&bytes).unwrap();
+        assert_eq!(filtered.format, FORMAT);
+        assert_eq!(filtered.apps.len(), 2);
+        assert_eq!(r.apps.len(), 4);
+        let backup = selected_backup(&filtered, &[1]).unwrap();
+        assert_eq!(backup.apps.len(), 1);
+        assert_eq!(backup.apps[0].name, "Google.Chrome");
+        assert!(selected_backup(&filtered, &[0, 1]).is_err());
+        assert!(selected_backup(&filtered, &[9]).is_err());
+    }
+    #[test]
+    fn write_new_refuses_overwriting_backup() {
+        let dir = std::env::temp_dir().join(format!("pctool-apps-test-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        fs::create_dir(dir.join("Việt")).unwrap();
-        let file = dir.join("Việt/test.EXE");
+        let file = dir.join("Ung-dung.json");
         write_new(&file, &b"sample"[..]).unwrap();
         assert!(write_new(&file, &b"overwrite"[..]).is_err());
         assert_eq!(read_small(&file).unwrap(), b"sample");
-        fs::write(dir.join("other.txt"), "").unwrap();
-        let mut r = sample();
-        let cancel = CancelToken::new();
-        walk(&dir, &mut r, &mut |_| {}, &cancel).unwrap();
-        assert_eq!(r.apps.len(), 2);
-        assert_eq!(r.apps[1].name, "test.EXE");
-        cancel.cancel();
-        assert!(matches!(
-            walk(&dir, &mut r, &mut |_| {}, &cancel),
-            Err(Error::Cancelled)
-        ));
         fs::remove_dir_all(dir).unwrap();
     }
     #[cfg(windows)]
     #[test]
     fn read_installed_on_windows() {
-        let out = PowerShellRunner::new(Duration::from_secs(120))
+        let out = PowerShellRunner::new(Duration::from_secs(180))
             .run(include_str!("inventory.ps1"), &CancelToken::new())
             .unwrap();
         assert_eq!(out.exit_code, 0, "{}", out.error);
         let list: Installed = serde_json::from_str(out.output.trim()).unwrap();
-        assert!(!list.apps.is_empty());
+        assert!(!list.apps.is_empty(), "Runner Windows có các ứng dụng phát triển được cài độc lập");
+        assert!(list.apps.iter().all(|a| matches!(a.kind.as_str(), "registry" | "store")));
     }
 }

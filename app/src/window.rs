@@ -707,6 +707,7 @@ async fn luu_ung_dung_c(
     state: State<'_, AppState>,
     token: u64,
     kem_tool: bool,
+    bo_qua: Option<Vec<usize>>,
 ) -> Result<Option<String>, String> {
     let picked = app
         .dialog()
@@ -716,7 +717,7 @@ async fn luu_ung_dung_c(
     let Some(folder) = path_text(picked)? else {
         return Ok(None);
     };
-    inventory::save(&state, token, std::path::Path::new(&folder), kem_tool).map(Some)
+    inventory::save(&state, token, std::path::Path::new(&folder), kem_tool, bo_qua.as_deref().unwrap_or(&[])).map(Some)
 }
 
 #[tauri::command]

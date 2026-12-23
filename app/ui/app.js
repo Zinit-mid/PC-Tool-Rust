@@ -310,7 +310,7 @@ const PAGES = {
   netspeed: { name: "Tốc độ mạng", desc: "Đo tốc độ tải về, tải lên và ping (máy chủ Cloudflare).", render: renderNetSpeed },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
-  inventory: { name: "Sao lưu & cài lại ứng dụng", desc: "Quét ổ C, lưu danh sách phần mềm ra USB và cài lại bằng WinGet sau khi cài Windows.", render: renderInventory },
+  inventory: { name: "Sao lưu & cài lại ứng dụng", desc: "Chỉ lưu phần mềm cài thêm, bỏ ứng dụng hệ thống; cài lại bằng WinGet sau khi cài Windows.", render: renderInventory },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
@@ -1451,12 +1451,13 @@ function renderInventory(container) {
   const jobs = el("div"), note = el("div"), results = el("div"), summary = el("div");
   const withTool = el("input", {type:"checkbox", checked:true});
   const picked = new Set();
+  const excluded = new Set();
   let view = null, busy = false, page = 0, matches = [], groups = {};
-  const labels = {winget:"Cài được bằng WinGet", registry:"Windows đã ghi nhận", store:"Microsoft Store", exe:"File EXE trên ổ C"};
+  const labels = {winget:"Cài được bằng WinGet", registry:"Phần mềm cài thêm", store:"Ứng dụng Store cài thêm"};
   const filter = el("select", {"aria-label":"Nguồn danh sách",onChange:refresh});
   const search = el("input", {type:"search",placeholder:"Tìm tên, mã gói, thư mục…","aria-label":"Tìm ứng dụng",onInput:refresh});
-  const scan = button("Quét toàn bộ ổ C", () => run(async () => {
-    const done = await runRead("quet_ung_dung_c",{},jobs,"Quét ứng dụng ổ C");
+  const scan = button("Quét phần mềm đã cài", () => run(async () => {
+    const done = await runRead("quet_ung_dung_c",{},jobs,"Quét phần mềm cài thêm");
     if (done?.data) load(done.data);
   }),"primary");
   const open = button("Mở danh sách đã lưu", () => run(async () => {
@@ -1464,7 +1465,7 @@ function renderInventory(container) {
     if (saved) load(saved);
   }));
   const save = button("Lưu bản sao", () => run(async () => {
-    const path = await invoke("luu_ung_dung_c",{token:view.token,kemTool:withTool.checked});
+    const path = await invoke("luu_ung_dung_c",{token:view.token,kemTool:withTool.checked,boQua:[...excluded]});
     if (!path) return;
     const unsafe = /^c:/i.test(path);
     fill(note,el("div",{class:"note "+(unsafe?"warn":"ok")},
@@ -1481,19 +1482,25 @@ function renderInventory(container) {
     }
     draw();
   });
-  const clear = button("Bỏ chọn hết", () => {picked.clear();draw();});
+  const clear = button("Bỏ chọn cài lại", () => {picked.clear();draw();});
+  const keepAll = button("Đưa tất cả vào bản sao", () => {excluded.clear();draw();});
+  const keepCount = el("span", {class:"hint"});
   const prev = button("‹ Trước",()=>{page--;draw();});
   const next = button("Sau ›",()=>{page++;draw();});
   const pageText = el("span"), body = el("tbody"), controls = el("div",{},
-    row(filter, search), row(mark, clear, install),
-    el("p",{class:"hint"},"Chọn tối đa 500 gói mỗi lần. WinGet tải bản hiện có qua Internet. Chỉ mở bản sao bạn tin cậy."),
-    el("table",{class:"inventory-table"},el("thead",{},el("tr",{},...["Chọn","Ứng dụng / mã gói","Phiên bản cũ","Thông tin"].map(t=>el("th",{},t)))),body),
+    row(filter, search), row(keepAll, keepCount), row(mark, clear, install),
+    el("p",{class:"hint"},"Bỏ dấu tích ở cột Lưu nếu không muốn đưa mục đó vào bản sao. Cột Cài lại dành riêng cho gói WinGet (tối đa 500 mỗi lần)."),
+    el("table",{class:"inventory-table"},el("thead",{},el("tr",{},...["Lưu","Cài lại","Ứng dụng / mã gói","Phiên bản cũ","Thông tin"].map(t=>el("th",{},t)))),body),
     row(prev,pageText,next));
   const panel = el("div",{class:"card"},summary,controls);
   panel.hidden = true;
   function state() {
     scan.disabled = open.disabled = busy;
-    save.disabled = busy || !view;
+    const kept = view ? view.report.apps.length - excluded.size : 0;
+    save.disabled = busy || !view || kept === 0;
+    save.textContent = "Lưu bản sao (" + kept + ")";
+    keepAll.disabled = busy || !excluded.size;
+    keepCount.textContent = kept + " mục được chọn lưu";
     controls.inert = busy;
     withTool.disabled = busy;
     install.disabled = !picked.size || busy;
@@ -1509,7 +1516,7 @@ function renderInventory(container) {
     finally{busy=false;state();}
   }
   function load(data) {
-    view=data; picked.clear(); search.value="";
+    view=data; picked.clear(); excluded.clear(); search.value="";
     const r=data.report;
     groups=Object.fromEntries(Object.keys(labels).map(k=>[k,[]]));
     r.apps.forEach((a,i)=>groups[a.kind].push(i));
@@ -1517,8 +1524,8 @@ function renderInventory(container) {
     filter.value = Object.keys(labels).find(k=>groups[k].length) || "winget";
     fill(summary,
       el("h3",{},groups.winget.length+" gói cài tự động · "+new Date(r.created*1000).toLocaleString("vi-VN")),
-      el("p",{class:"hint"},"Các nguồn có thể trùng nhau. WinGet liệt kê gói trên cả máy. Registry có thể thiếu đường dẫn. EXE có thể là thành phần phụ, chỉ dùng để đối chiếu."),
-      r.skipped?el("div",{class:"note warn"},"Đã bỏ qua "+r.skipped+" mục do thiếu quyền, liên kết, lỗi đọc hoặc giới hạn lưu."):null,
+      el("p",{class:"hint"},"Đã lọc ứng dụng Windows cài sẵn, driver, thư viện hệ thống và file EXE rời. WinGet chỉ giữ gói đối chiếu được khi quét. Các nguồn có thể trùng tên; bỏ dấu Lưu ở từng dòng không cần sao lưu."),
+      r.skipped?el("div",{class:"note warn"},"Đã bỏ qua "+r.skipped+" mục hệ thống, phụ thuộc hoặc chưa xác minh."):null,
       ...r.notes.map(t=>el("div",{class:"note warn"},t)));
     panel.hidden=false;
     refresh();
@@ -1544,14 +1551,18 @@ function renderInventory(container) {
           if(e.target.checked)picked.add(i);else picked.delete(i);
           state();
         }}) : null;
-      return el("tr",{},el("td",{},check||"—"),el("td",{},a.name),el("td",{},a.version||"—"),
+      const keep = el("input",{type:"checkbox","aria-label":"Lưu "+a.name,checked:!excluded.has(i),onChange:e=>{
+        if(e.target.checked)excluded.delete(i);else excluded.add(i);
+        state();
+      }});
+      return el("tr",{},el("td",{},keep),el("td",{},check||"—"),el("td",{},a.name),el("td",{},a.version||"—"),
         el("td",{},a.kind==="winget"?"Cài bằng WinGet":a.path||"Chưa rõ nơi cài"));
     }));
     state();
   }
   container.append(el("div",{class:"card"},
     el("h3",{},"Trước khi cài Windows"),
-    el("p",{},"Quét ổ C rồi lưu cả thư mục sang ổ D, E hoặc USB. Bản sao gồm danh sách và đường dẫn ứng dụng. Hãy sao lưu riêng dữ liệu, giấy phép và bộ cài cần dùng ngoại tuyến."),
+    el("p",{},"Chỉ đọc ứng dụng cài thêm đã đăng ký trên máy (kể cả ổ D/E), không lưu ứng dụng có sẵn của Windows, driver, runtime hoặc EXE rời. Kiểm tra danh sách rồi lưu sang ổ D, E hoặc USB. Bản sao chỉ chứa danh sách, không chứa dữ liệu, giấy phép hay bộ cài."),
     row(scan,save,el("label",{},withTool," Chép kèm Tool-PC.exe")),
     el("h3",{},"Sau khi cài Windows"),
     row(open,el("span",{class:"hint"},"Mở Ung-dung.json, chọn các gói cần dùng rồi bấm Cài lại."))),
