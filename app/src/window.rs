@@ -83,7 +83,11 @@ fn sink(app: &AppHandle) -> Arc<dyn EventSink> {
 
 #[tauri::command]
 fn ping(self_test: State<'_, SelfTest>) -> &'static str {
-    if self_test.0 { "pong-self-test" } else { "pong" }
+    if self_test.0 {
+        "pong-self-test"
+    } else {
+        "pong"
+    }
 }
 
 /// Giao diện báo đã nạp xong (và kết quả tự kiểm phía giao diện).
@@ -1183,8 +1187,9 @@ fn dung_bo_cuc(
     ma: u64,
     kieu: String,
     trang: Vec<usize>,
+    thu_muc: Option<String>,
 ) -> Result<(FixPreview, u64), String> {
-    layout::build(&state, ma, &kieu, trang)
+    layout::build(&state, ma, &kieu, trang, thu_muc.as_deref())
 }
 #[tauri::command]
 fn ban_nhap_word(state: State<'_, AppState>, ma: u64) -> Result<layout::Info, String> {

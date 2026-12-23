@@ -148,7 +148,7 @@ def textbox(para, num, rect, text, size, face, flags, color):
     run._r.get_or_add_rPr().append(fit)
 
 
-def fixed(doc, output, ai, tesseract):
+def fixed(doc, output, mode, tesseract):
     word = Document()
     count = flat = 0
     for i, page in enumerate(doc):
@@ -163,8 +163,8 @@ def fixed(doc, output, ai, tesseract):
         scale = min(2.5, 2600/max(width,height))
         pix = page.get_pixmap(matrix=pdf.Matrix(scale,scale), colorspace=pdf.csRGB, alpha=False)
         rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height,pix.width,3)
-        candidates = list(spans(page,scale)) if not page.rotation else []
-        if ai and not any(t.strip() for _,t,*_ in candidates):
+        candidates = list(spans(page,scale)) if mode != "image" and not page.rotation else []
+        if mode == "ai" and not any(t.strip() for _,t,*_ in candidates):
             candidates = scan(rgb, pix, tesseract)
         before = count
         for box, text, size, face, flags, color in candidates:
@@ -208,7 +208,7 @@ def main(source, output, mode, spec, tesseract=""):
                 converter.close()
             print("PC_RESULT=pdf2docx · Kiểm tra lại bảng, ngắt dòng và số trang.")
         else:
-            fixed(doc, output, mode == "ai", tesseract)
+            fixed(doc, output, mode, tesseract)
     with zipfile.ZipFile(output) as z:
         if "word/document.xml" not in z.namelist() or z.testzip():
             raise ValueError("DOCX không hợp lệ")

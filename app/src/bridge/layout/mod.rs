@@ -1,4 +1,4 @@
-//! Dựng một DOCX nháp, xem bằng Word + PDFium, lưu đúng bản đã xem.
+//! Tạo DOCX cục bộ. Xem bằng PyMuPDF + PDFium hoặc lưu trực tiếp, không gọi Office.
 //! Giữ riêng tài liệu gốc và bản nháp. UI chỉ nhận mã, không nhận đường dẫn tạm.
 use super::{
     AppState, FixPreview, fixes, lock,
@@ -8,7 +8,7 @@ use super::{
 };
 use pctool_core::{
     framework::{CancelToken, Error, Fix, FixResult},
-    office::{self, Converted},
+    office,
     pdftools::view,
     system::{PowerShellRunner, ProcessRunner, SystemProcessRunner},
     word::{Direction, input::check_input},
@@ -32,12 +32,14 @@ pub type Slot = Arc<Mutex<Option<Arc<Draft>>>>;
 #[derive(Clone, Copy, PartialEq)]
 enum Engine {
     Smart,
+    Image,
     Ai,
     Flow,
 }
 impl Engine {
     fn parse(s: &str) -> Result<Self, String> {
         match s {
+            "pdfImage" => Ok(Self::Image),
             "pdfSmart" => Ok(Self::Smart),
             "pdfAI" => Ok(Self::Ai),
             "pdfFlow" => Ok(Self::Flow),
@@ -46,6 +48,7 @@ impl Engine {
     }
     fn arg(self) -> &'static str {
         match self {
+            Self::Image => "image",
             Self::Smart => "smart",
             Self::Ai => "ai",
             Self::Flow => "flow",
@@ -53,6 +56,7 @@ impl Engine {
     }
     fn name(self) -> &'static str {
         match self {
+            Self::Image => "Giữ nguyên trang bằng ảnh",
             Self::Smart => "Giữ bố cục thông minh",
             Self::Ai => "PaddleOCR · PP-StructureV3",
             Self::Flow => "pdf2docx · Văn bản và bảng",
@@ -173,9 +177,9 @@ impl Fix for Setup {
     }
     fn actions(&self) -> Vec<String> {
         vec![
- if self.0==Engine::Ai{"Tải bộ AI PaddleOCR 3.8.0 (CPU). Cần vài GB trống. Lần đầu xử lý bản scan sẽ tải thêm mô hình từ Paddle."}else{"Tải bộ cơ bản gồm pdf2docx 0.5.13 và PyMuPDF. Dùng chung cho hai cách dựng Word."}.into(),
+ if self.0==Engine::Ai{"Tải bộ AI PaddleOCR 3.8.0 (CPU). Cần vài GB trống. Lần đầu xử lý bản scan sẽ tải thêm mô hình từ Paddle."}else{"Tải bộ cơ bản gồm pdf2docx 0.5.13 và PyMuPDF. Dùng chung cho các chế độ DOCX cơ bản."}.into(),
  "Cài Python 3.12.10 riêng vào Program Files\\ToolPC-Layout. Tải từ python.org và PyPI, kiểm SHA-256. Không đổi Python hệ thống.".into(),
- "Không gửi tài liệu lên mạng. Cần Microsoft Word và PDFium để xem bản nháp.".into()]
+ "Không gửi tài liệu lên mạng. Dùng PDFium để xem trong Tool PC. Không cần Microsoft Word.".into()]
     }
     fn requires_restore_point(&self) -> bool {
         false
@@ -216,7 +220,6 @@ pub struct Info {
 pub struct Draft {
     temp: Temp,
     input: PathBuf,
-    preview: Option<Converted>,
     info: Info,
 }
 impl Draft {
@@ -224,28 +227,72 @@ impl Draft {
         self.temp.0.join("preview.docx")
     }
 }
-impl Drop for Draft {
-    fn drop(&mut self) {
-        if let Some(view) = &self.preview {
-            view.remove();
-        }
-    }
+fn local_preview(
+    root: &Path,
+    output: &Path,
+    engine: Engine,
+    cancel: &CancelToken,
+) -> Result<usize, Error> {
+    let path = output.with_extension("pdf");
+    run(
+        &root.join("python.exe"),
+        &[
+            "-I",
+            "-X",
+            "utf8",
+            "-c",
+            include_str!("preview.py"),
+            &output.to_string_lossy(),
+            &path.to_string_lossy(),
+            engine.arg(),
+        ],
+        root,
+        cancel,
+    )?;
+    let info = RealViewer.info(&path).map_err(Error::other)?;
+    Ok(info.pages)
 }
+
 struct Build {
     input: PathBuf,
     engine: Engine,
     pages: Vec<usize>,
     slot: Slot,
     id: u64,
+    destination: Option<PathBuf>,
+    created: Mutex<Option<PathBuf>>,
+}
+impl MakesFile for Build {
+    fn created(&self) -> Option<PathBuf> {
+        lock(&self.created).clone()
+    }
 }
 impl Fix for Build {
     fn title(&self) -> &str {
-        "Dựng bản Word tạm"
+        if self.destination.is_some() {
+            "Xuất Word ngay"
+        } else {
+            "Xem trước DOCX"
+        }
     }
     fn actions(&self) -> Vec<String> {
+        let action = match &self.destination {
+            Some(dir) => format!(
+                "Tạo DOCX mới trong {}. Không ghi đè tệp có sẵn.",
+                dir.display()
+            ),
+            None => "Dựng bản tạm để xem. Bấm Lưu Word để giữ lại tệp.".to_string(),
+        };
+        let detail = match self.engine {
+            Engine::Ai => {
+                "Trang thiếu chữ dùng PaddleOCR. Có thể phải tải mô hình lần đầu. Hãy kiểm tra dấu và số liệu."
+            }
+            Engine::Image => "Mỗi trang là một ảnh trong Word, không sửa được từng chữ.",
+            Engine::Flow => "Ưu tiên đoạn văn và bảng. Vị trí và số trang có thể thay đổi.",
+            Engine::Smart => "Vùng phức tạp có thể được giữ dưới dạng ảnh.",
+        };
         vec![format!("{} · {} trang từ {}",self.engine.name(),self.pages.len(),self.input.display()),
- "Dùng trang PDF gốc đã chọn. Các chỉnh sửa ở chế độ chữ OCR không áp dụng. Mở bằng Word chạy ẩn để kiểm tra trước khi lưu.".into(),
- if self.engine==Engine::Ai{"Trang thiếu lớp chữ dùng PaddleOCR. Có thể cần tải mô hình lần đầu. Hãy kiểm tra dấu tiếng Việt, số liệu và bảng."}else{"Vùng phức tạp có thể giữ dưới dạng ảnh hoặc lệch vị trí. Hãy kiểm tra lại."}.into()]
+              action, "Dùng các trang PDF gốc đã chọn, bỏ qua phần chỉnh sửa chữ OCR. Không cần Microsoft Word.".into(), detail.into()]
     }
     fn requires_restore_point(&self) -> bool {
         false
@@ -301,26 +348,18 @@ impl Fix for Build {
         if &header != b"PK\x03\x04" {
             return Err(Error::other("Bản Word không hợp lệ."));
         }
-        progress("Đang mở bản DOCX bằng Microsoft Word để xem…");
         let mut pages = 0;
-        let preview = match RealViewer.convert_office(&output, cancel, progress) {
-            Ok(view) => match RealViewer.info(&view.pdf) {
-                Ok(info) => {
-                    pages = info.pages;
-                    Some(view)
-                }
+        if self.destination.is_none() {
+            progress("Đang đọc DOCX để xem ngay trong Tool PC…");
+            match local_preview(&root, &output, self.engine, cancel) {
+                Ok(n) => pages = n,
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e) => {
-                    view.remove();
-                    message.push_str(&format!(" Không xem được: {e}"));
-                    None
+                    pctool_core::framework::logger::warn(&format!("Xem DOCX: {e}"));
+                    message.push_str(" Không tạo được bản xem. DOCX đã sẵn sàng để lưu.");
                 }
-            },
-            Err(Error::Cancelled) => return Err(Error::Cancelled),
-            Err(e) => {
-                message.push_str(&format!(" Không xem được bằng Word: {e}"));
-                None
             }
-        };
+        }
         if pages > 0 && pages != self.pages.len() {
             message.push_str(&format!(
                 " Số trang đổi từ {} thành {pages}.",
@@ -330,7 +369,6 @@ impl Fix for Build {
         let draft = Draft {
             input: self.input.clone(),
             temp,
-            preview,
             info: Info {
                 id: self.id,
                 pages,
@@ -338,12 +376,25 @@ impl Fix for Build {
             },
         };
         cancel.check()?;
+        if let Some(dir) = &self.destination {
+            let save = Save {
+                draft: Arc::new(draft),
+                dir: dir.clone(),
+                created: Mutex::new(None),
+            };
+            let result = save.execute(progress, cancel)?;
+            *lock(&self.created) = save.created();
+            return Ok(result);
+        }
         *lock(&self.slot) = Some(Arc::new(draft));
         Ok(FixResult::succeeded(
             "Đã dựng DOCX tạm. Kiểm tra trước khi lưu.",
         ))
     }
     fn verify(&self, _: &CancelToken) -> Result<bool, Error> {
+        if self.destination.is_some() {
+            return Ok(self.created().is_some_and(|p| p.is_file()));
+        }
         Ok(lock(&self.slot)
             .as_ref()
             .is_some_and(|d| d.info.id == self.id && d.docx().is_file()))
@@ -364,6 +415,7 @@ pub fn build(
     source: u64,
     mode: &str,
     pages: Vec<usize>,
+    out: Option<&str>,
 ) -> Result<(FixPreview, u64), String> {
     let f = state.viewer.get(source)?;
     if let Some(e) = check_input(Direction::PdfToWord, Some(&f.original)) {
@@ -371,14 +423,24 @@ pub fn build(
     }
     validate_pages(&pages, f.pages)?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let destination = out
+        .map(|dir| word::output_dir(&f.original, dir))
+        .transpose()?;
     let fix = Build {
+        destination,
+        created: Mutex::new(None),
         input: f.original,
         engine: Engine::parse(mode)?,
         pages,
         slot: state.layout.clone(),
         id,
     };
-    Ok((fixes::preview(state, Box::new(fix)), id))
+    let action: Box<dyn Fix> = if out.is_some() {
+        recorded(state, fix)
+    } else {
+        Box::new(fix)
+    };
+    Ok((fixes::preview(state, action), id))
 }
 fn get(slot: &Slot, id: u64) -> Result<Arc<Draft>, String> {
     lock(slot)
@@ -398,12 +460,11 @@ pub fn discard(state: &AppState, id: u64) {
 }
 pub fn render(slot: &Slot, id: u64, n: usize) -> Result<String, String> {
     let draft = get(slot, id)?;
-    let view = draft.preview.as_ref().ok_or("Chưa có bản xem trước.")?;
     if n == 0 || n > draft.info.pages {
         return Err("Không có trang Word này.".into());
     }
     RealViewer
-        .render(&view.pdf, n - 1, 1400)
+        .render(&draft.docx().with_extension("pdf"), n - 1, 1400)
         .map(|img| view::bmp_data_url(&img))
 }
 
@@ -519,7 +580,6 @@ mod tests {
         let draft = Arc::new(Draft {
             temp,
             input: dir.join("abc.pdf"),
-            preview: None,
             info: Info {
                 id: 1,
                 pages: 0,
@@ -555,10 +615,23 @@ mod integration {
             let python = root.join("python.exe");
             let make = "import pymupdf as p;d=p.open();page=d.new_page();page.insert_text((50,80),'Document 123');d.save('sample.pdf')";
             run(&python, &["-I", "-X", "utf8", "-c", make], &root, &c).unwrap();
+            let job = Build {
+                input: root.join("sample.pdf"),
+                engine,
+                pages: vec![1],
+                slot: Default::default(),
+                id: 1,
+                destination: Some(root.clone()),
+                created: Mutex::new(None),
+            };
+            job.execute(&mut |_| {}, &c).unwrap();
+            assert!(job.verify(&c).unwrap());
+            assert_eq!(job.created().unwrap(), root.join("sample.docx"));
+            assert!(lock(&job.slot).is_none());
             for mode in if engine == Engine::Ai {
                 vec!["ai"]
             } else {
-                vec!["smart", "flow"]
+                vec!["smart", "flow", "image"]
             } {
                 let file = format!("{mode}.docx");
                 let result = run(
@@ -579,6 +652,31 @@ mod integration {
                 )
                 .unwrap();
                 assert!(result.contains("PC_RESULT="), "{result}");
+                let proof = format!("{mode}.pdf");
+                run(
+                    &python,
+                    &[
+                        "-I",
+                        "-X",
+                        "utf8",
+                        "-c",
+                        include_str!("preview.py"),
+                        &file,
+                        &proof,
+                        mode,
+                    ],
+                    &root,
+                    &c,
+                )
+                .unwrap();
+                let check = "import pymupdf as p,sys;d=p.open(sys.argv[1]);assert len(d)==1;assert sys.argv[2]=='image' or 'Document 123' in d[0].get_text()";
+                run(
+                    &python,
+                    &["-I", "-X", "utf8", "-c", check, &proof, mode],
+                    &root,
+                    &c,
+                )
+                .unwrap();
             }
         }
     }

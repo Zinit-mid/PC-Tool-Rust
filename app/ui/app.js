@@ -3394,16 +3394,17 @@ function renderPdf(container) {
     stats = box("stats");
   const mode = selectBox("Định dạng xuất", [
     ["pdfSmart", "Word · Giữ bố cục thông minh"],
+    ["pdfImage", "Word · Giữ nguyên từng trang (ảnh)"],
     ["pdfFlow", "Word · Bảng và đoạn (pdf2docx)"],
     ["pdfAI", "Word · Bản scan (PaddleOCR)"],
-    ["docx", "Word · Chữ đã sửa"],
+    ["docx", "Chữ đã sửa → DOCX (cần MS Word)"],
     ["txt", "TXT · Chữ đã sửa"],
-    ["pdf", "PDF · Chữ đã sửa"],
-    ["mathtype", "Word · MathType OLE (thử nghiệm)"],
-    ["pdfLayout", "Word · Giữ bố cục bằng ảnh"],
-    ["pdfMath", "Word · Phương trình OMML"],
-    ["pdfToWord", "Word · Tự chuyển PDF"],
-    ["wordToPdf", "Word sang PDF"],
+    ["pdf", "Chữ đã sửa → PDF (cần MS Word)"],
+    ["mathtype", "MS Word · MathType OLE (thử nghiệm)"],
+    ["pdfLayout", "MS Word · Ảnh toàn bộ PDF"],
+    ["pdfMath", "MS Word · Phương trình OMML"],
+    ["pdfToWord", "MS Word · Tự chuyển PDF"],
+    ["wordToPdf", "Word sang PDF (cần MS Word)"],
   ]);
   const hint = box("hint");
   let path = "",
@@ -3625,6 +3626,7 @@ function renderPdf(container) {
       await fn();
     } catch (e) {
       fill(local, el("div", { class: "note bad" }, errorText(e)));
+      revealResult();
     } finally {
       busy = false;
       workspace.inert = false;
@@ -3676,7 +3678,7 @@ function renderPdf(container) {
     return task(() => write("xem_truoc_luu_anh", { ma: doc.id, trang }));
   }
   // Một bản nháp ứng với đúng tệp, chế độ và thứ tự trang. Không dùng lại khi đổi lựa chọn.
-  const custom = () => ["pdfSmart", "pdfAI", "pdfFlow"].includes(mode.value);
+  const custom = () => ["pdfSmart", "pdfAI", "pdfFlow", "pdfImage"].includes(mode.value);
   const order = () => range.value ? [...picked] : numbers();
   const draftKey = () => [doc?.id, mode.value, ...order()].join(":");
   let draft = null, wordPage = 0, renderKey = "", lastSource = 0;
@@ -3709,7 +3711,13 @@ function renderPdf(container) {
       if (renderKey === key) sheet.textContent = errorText(e);
     }
   }
-  async function buildDraft() {
+  const direct = btn("Xuất Word ngay", () => task(() => buildDraft(true)), "pw-green");
+  function revealResult() {
+    requestAnimationFrame(() => {
+      if (local.isConnected) local.scrollIntoView({block: "center"});
+    });
+  }
+  async function buildDraft(instant = false) {
     const kieu = mode.value, trang = order(), key = draftKey();
     if (!doc?.id || !trang.length || trang.length > 100) return;
     fill(files);
@@ -3717,9 +3725,20 @@ function renderPdf(container) {
       const setup = await previewAndRun("cai_bo_cuc", {kieu}, local, () => {});
       if (setup?.outcome !== "succeeded" || !container.isConnected) return;
     }
-    const [plan, id] = await invoke("dung_bo_cuc", {ma: doc.id, kieu, trang});
+    const [plan, id] = await invoke("dung_bo_cuc", {
+      ma: doc.id, kieu, trang, thuMuc: instant ? folder : null,
+    });
     const done = await runFix(plan, local);
-    if (done?.outcome !== "succeeded") return;
+    if (done?.outcome !== "succeeded") {
+      if (done) revealResult();
+      return;
+    }
+    if (instant) {
+      fill(files, row(btn("Mở tệp DOCX", () => call("mo_file_ket_qua")),
+        btn("Mở thư mục kết quả", () => call("mo_thu_muc_ket_qua"))));
+      revealResult();
+      return;
+    }
     discardDraft();
     if (!container.isConnected || key !== draftKey()) {
       await invoke("bo_ban_nhap_word", {ma:id});
@@ -3732,17 +3751,21 @@ function renderPdf(container) {
   function layoutView() {
     if (draft && draft.key !== draftKey()) discardDraft();
     wordNav.hidden = !draft?.pages;
+    direct.hidden = !custom() || !!draft;
     sheet.classList.toggle("pw-page-image", custom() || mode.value === "pdfLayout");
-    if (!custom()) return false;
+    if (!custom()) { save.classList.add("pw-green"); return false; }
     save.disabled = !doc?.id || !picked.size || picked.size > 100;
-    save.textContent = draft ? "Lưu Word" : "Dựng bản Word";
+    direct.disabled = save.disabled;
+    save.textContent = draft ? "Lưu Word" : "Xem trước DOCX";
+    save.classList.toggle("pw-green", !!draft);
     hint.textContent = !doc?.id ? "Mở PDF để dựng bản Word." :
       save.disabled ? "Chọn từ 1 đến 100 trang để dựng Word." :
-      (mode.value === "pdfFlow" ? "Ưu tiên bảng và đoạn sửa được, có thể dồn trang." :
+      (mode.value === "pdfImage" ? "Giữ nguyên hình thức từng trang, không sửa được chữ." :
+       mode.value === "pdfFlow" ? "Ưu tiên bảng và đoạn sửa được. Bản xem chỉ minh họa nội dung, có thể dồn trang." :
        mode.value === "pdfAI" ? "PaddleOCR đọc trang thiếu chữ. Lần đầu cần mạng để tải mô hình." :
        "Chữ trên nền sáng có thể sửa trong Word. Logo và khung giữ bằng ảnh. Trang scan nên dùng PaddleOCR.") +
-       " Dùng trang đã chọn từ PDF gốc, bỏ qua sửa chữ OCR.";
-    summary.textContent = draft ? draft.message :
+       " Dùng trang đã chọn từ PDF gốc, bỏ qua sửa chữ OCR. Không cần Microsoft Word.";
+    summary.textContent = draft ? draft.message + (draft.pages ? " Bản xem tham khảo từ DOCX." : "") :
       (data ? "Đã đọc OCR. Chọn Chữ đã sửa để hiệu chỉnh văn bản." : "");
     if (draft?.pages) {
       if (lastSource !== page) {
@@ -3759,7 +3782,7 @@ function renderPdf(container) {
       }
     } else {
       sheet.textContent = draft ? "Chưa xem được bản nháp. Bạn vẫn có thể lưu DOCX và mở bằng ứng dụng khác." :
-        "Bấm Dựng bản Word để xem kết quả trước khi lưu. Cần Microsoft Word để xem trước.";
+        "Chọn Xem trước DOCX hoặc Xuất Word ngay để lưu thẳng ra tệp.";
     }
     return true;
   }
@@ -4129,7 +4152,9 @@ function renderPdf(container) {
     await task(async () => {
       if (custom()) {
         if (!draft) return buildDraft();
-        return write("luu_ban_nhap_word", {ma:draft.id, thuMuc:folder}, false, true);
+        await write("luu_ban_nhap_word", {ma:draft.id, thuMuc:folder}, false, true);
+        revealResult();
+        return;
       }
       if (textExport())
         return write("xem_truoc_luu_chu_tai_lieu", {
@@ -4444,7 +4469,7 @@ function renderPdf(container) {
         row(read, reread, review),
         ocrOptions,
         summary,
-        row(mode, save, copy),
+        row(mode, direct, save, copy),
         hint,
         wordNav,
         proof,
@@ -5466,7 +5491,7 @@ async function checkWordBridge() {
   const missing = "Bản nháp đã đổi";
   for (const [cmd, args, expected] of [
     ["cai_bo_cuc", { kieu: "" }, "Cách dựng Word không hợp lệ"],
-    ["dung_bo_cuc", { ma: 0, kieu: "pdfSmart", trang: [1] }, "File đang xem đã đổi"],
+    ["dung_bo_cuc", { ma: 0, kieu: "pdfSmart", trang: [1], thuMuc: null }, "File đang xem đã đổi"],
     ["ban_nhap_word", { ma: 0 }, missing],
     ["xem_trang_word", { ma: 0, trang: 1 }, missing],
     ["luu_ban_nhap_word", { ma: 0, thuMuc: "" }, missing],
