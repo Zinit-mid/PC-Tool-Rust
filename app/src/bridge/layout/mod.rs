@@ -104,7 +104,17 @@ fn run(program: &Path, args: &[&str], dir: &Path, cancel: &CancelToken) -> Resul
         return Err(Error::other("Quá 40 phút. Hãy thử ít trang hơn."));
     }
     if p.exit_code != 0 {
-        let msg = p.error.lines().rev().take(8).collect::<Vec<_>>().join(" ");
+        let msg = p
+            .error
+            .split("S=\"Error\">")
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let msg = if msg.is_empty() {
+            p.error.lines().rev().take(8).collect::<Vec<_>>().join(" ")
+        } else {
+            msg
+        };
         return Err(Error::other(format!(
             "Không chạy được bộ dựng Word. {}",
             msg.chars().take(420).collect::<String>()
@@ -258,6 +268,10 @@ impl Fix for Build {
         } else {
             "Đang dựng bố cục và chữ trong Word…"
         });
+        use pctool_core::ocr::tesseract;
+        let tess = tesseract::find_exe()
+            .filter(|exe| tesseract::data_file(exe, "vie").is_file())
+            .unwrap_or_default();
         let out = run(
             &root.join("python.exe"),
             &[
@@ -270,6 +284,7 @@ impl Fix for Build {
                 &output.to_string_lossy(),
                 self.engine.arg(),
                 &selection,
+                &tess.to_string_lossy(),
             ],
             &root,
             cancel,

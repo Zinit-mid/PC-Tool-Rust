@@ -1,6 +1,9 @@
 """Tool PC local DOCX worker. Only Rust supplies paths and page indexes."""
 import io
 import os
+import subprocess
+import unicodedata
+from difflib import SequenceMatcher
 import sys
 import zipfile
 from pathlib import Path
@@ -16,7 +19,30 @@ from docx.shared import Pt, RGBColor
 PIPELINE = None
 
 
-def scan(pixels):
+def vietnamese_words(tesseract, pix):
+    if not tesseract:
+        return []
+    args = [tesseract, "stdin", "stdout", "--tessdata-dir", str(Path(tesseract).parent/"tessdata"),
+            "-l", "vie", "--psm", "11", "-c", "tessedit_create_tsv=1"]
+    try:
+        result = subprocess.run(args, input=pix.tobytes("png"), capture_output=True,
+                                timeout=120, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        words = []
+        for line in result.stdout.decode("utf-8").splitlines():
+            parts = line.split("\t", 11)
+            if len(parts) == 12 and parts[0] == "5" and parts[11].strip():
+                x,y,w,h = map(int,parts[6:10])
+                words.append((x+w/2,y+h/2,float(parts[10]),parts[11]))
+        return words
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+
+
+def normalized(text):
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower().replace("đ","d")) if c.isalnum())
+
+
+def scan(pixels, pix, tesseract):
     global PIPELINE
     if PIPELINE is None:
         root = str(Path(sys.executable).parent / "models")
@@ -32,12 +58,23 @@ def scan(pixels):
             use_formula_recognition=False, use_chart_recognition=False,
             use_table_recognition=False, use_region_detection=False)
     result = next(iter(PIPELINE.predict(pixels[:, :, ::-1].copy())))
+    words = vietnamese_words(tesseract, pix)
     ocr = result["overall_ocr_res"]
     protected = [b["coordinate"] for b in result["layout_det_res"]["boxes"]
                  if b["label"] in {"image", "figure", "seal", "chart", "formula", "logo"}]
     for box, text, score in zip(ocr["rec_boxes"], ocr["rec_texts"], ocr["rec_scores"]):
         x, y, r, b = box
-        if score < .87 or any(l <= (x+r)/2 <= h and t <= (y+b)/2 <= d for l,t,h,d in protected):
+        if any(l <= (x+r)/2 <= h and t <= (y+b)/2 <= d for l,t,h,d in protected):
+            continue
+        matches = sorted((cx, conf, value) for cx,cy,conf,value in words if x<=cx<=r and y<=cy<=b)
+        if matches:
+            other = " ".join(w for _,_,w in matches)
+            if text != other:
+                similar = SequenceMatcher(None, normalized(text), normalized(other)).ratio()
+                if similar < .76 or min(c for _,c,_ in matches) < 84:
+                    continue
+                text = other
+        elif score < .96:
             continue
         yield box, text, (b-y)*.96, "Arial", 0, 0
 
@@ -52,7 +89,7 @@ def spans(page, scale):
                     continue
                 box = pdf.Rect(s["bbox"]) * page.rotation_matrix
                 font = s["font"].lower()
-                face = "Times New Roman" if "times" in font else "Calibri" if "calibri" in font else "Arial"
+                face = "Times New Roman" if "times" in font or s["flags"] & 4 else "Calibri" if "calibri" in font else "Arial"
                 yield [v*scale for v in box], s["text"], s["size"]*scale, face, s["flags"], s["color"]
 
 
@@ -111,7 +148,7 @@ def textbox(para, num, rect, text, size, face, flags, color):
     run._r.get_or_add_rPr().append(fit)
 
 
-def fixed(doc, output, ai):
+def fixed(doc, output, ai, tesseract):
     word = Document()
     count = flat = 0
     for i, page in enumerate(doc):
@@ -128,7 +165,7 @@ def fixed(doc, output, ai):
         rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height,pix.width,3)
         candidates = list(spans(page,scale)) if not page.rotation else []
         if ai and not any(t.strip() for _,t,*_ in candidates):
-            candidates = scan(rgb)
+            candidates = scan(rgb, pix, tesseract)
         before = count
         for box, text, size, face, flags, color in candidates:
             x,y,r,b = map(round,box)
@@ -154,7 +191,7 @@ def fixed(doc, output, ai):
     print(f"PC_RESULT={count} vùng chữ sửa được · {flat} trang giữ nguyên ảnh.")
 
 
-def main(source, output, mode, spec):
+def main(source, output, mode, spec, tesseract=""):
     with pdf.open(source) as doc:
         if not doc.is_pdf or doc.needs_pass:
             raise ValueError("Cần PDF không khóa")
@@ -171,7 +208,7 @@ def main(source, output, mode, spec):
                 converter.close()
             print("PC_RESULT=pdf2docx · Kiểm tra lại bảng, ngắt dòng và số trang.")
         else:
-            fixed(doc, output, mode == "ai")
+            fixed(doc, output, mode == "ai", tesseract)
     with zipfile.ZipFile(output) as z:
         if "word/document.xml" not in z.namelist() or z.testzip():
             raise ValueError("DOCX không hợp lệ")
