@@ -21,6 +21,7 @@ use crate::bridge::doctor::{self, DoctorInfo, DoctorServices, RealDoctor};
 use crate::bridge::installer::{
     self, CatalogView, ChangeView, InstallerServices, NewApp, RealInstaller,
 };
+use crate::bridge::inventory;
 use crate::bridge::layout;
 use crate::bridge::notebook::{self, EntryForm, NotebookView};
 use crate::bridge::ocr::{self, OcrServices, OcrStatus, RealOcr};
@@ -677,6 +678,56 @@ fn xem_truoc_don_thung(state: State<'_, AppState>, ma: String) -> Result<FixPrev
 // ---------------------------------------------------------------- Cài nhanh
 
 /// Đọc nền icon gốc của app đã cài cho màn hình Cài nhanh (chỉ đọc).
+#[tauri::command]
+fn quet_ung_dung_c(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
+    inventory::start(&state, sink(&app))
+}
+
+#[tauri::command]
+async fn luu_ung_dung_c(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    token: u64,
+    kem_tool: bool,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn USB hoặc ổ khác ổ C để giữ danh sách")
+        .blocking_pick_folder();
+    let Some(folder) = path_text(picked)? else {
+        return Ok(None);
+    };
+    inventory::save(&state, token, std::path::Path::new(&folder), kem_tool).map(Some)
+}
+
+#[tauri::command]
+async fn mo_ung_dung_c(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<inventory::View>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Mở Ung-dung.json từ bản sao lưu")
+        .add_filter("Danh sách ứng dụng", &["json"])
+        .blocking_pick_file();
+    let Some(path) = path_text(picked)? else {
+        return Ok(None);
+    };
+    inventory::open(&state, std::path::Path::new(&path)).map(Some)
+}
+
+#[tauri::command]
+fn cai_lai_ung_dung_c(
+    state: State<'_, AppState>,
+    services: State<'_, Services>,
+    token: u64,
+    cac_muc: Vec<usize>,
+) -> Result<FixPreview, String> {
+    inventory::preview(&state, services.installer.as_ref(), token, &cac_muc)
+}
+
 #[tauri::command]
 fn doc_icon_cai_nhanh(
     app: AppHandle,
@@ -1954,6 +2005,10 @@ pub fn run() {
             xem_truoc_cap_quyen,
             xem_truoc_chuyen_vao_thung,
             xem_truoc_don_thung,
+            quet_ung_dung_c,
+            luu_ung_dung_c,
+            mo_ung_dung_c,
+            cai_lai_ung_dung_c,
             danh_sach_cai_nhanh,
             doc_icon_cai_nhanh,
             xem_truoc_cai,

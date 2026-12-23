@@ -533,3 +533,10 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
   .tool-status .note { margin-top: 14px; }
   .tool-status > .note:first-child { margin-top: 48px; }
 }
+
+.inventory-table { width:100%; table-layout:fixed; margin:12px 0; }
+.inventory-table td,.inventory-table th { overflow-wrap:anywhere; padding:9px; text-align:left }
+.inventory-table th:first-child { width:62px }
+.inventory-table th:nth-child(2) { width:31% }
+.inventory-table th:nth-child(3) { width:18% }
+.inventory-table input { width:18px; height:18px; cursor:pointer }

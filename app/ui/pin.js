@@ -18,6 +18,7 @@ const pinUI = (() => {
     security: "M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M8 11h8v6H8zM10 11V9a2 2 0 1 1 4 0v2",
     cleanup: "M4 16 16 4l5 5-12 12H7l-4-4z M10 10l6 6 M9 21h12 M5 3v4 M3 5h4",
     startup: "M12 2v10 M6 6a9 9 0 1 0 12 0",
+    inventory: "M3 12a9 9 0 1 1 3 6.7M3 6v6h6 M12 17V7m-4 4 4-4 4 4",
     installer: "M12 3v12m-5-5 5 5 5-5 M3 15v5h18v-5",
     uninstall: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
     video: "M2 5h14v14H2z M16 10l6-4v12l-6-4 M7 9l4 3-4 3z",

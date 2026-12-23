@@ -291,7 +291,7 @@ function appBadge(name, icon) {
 
 const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender", "security"] },
-  { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "uninstall"] },
+  { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "inventory", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive", "gmail"] },
   { title: "Khác", items: ["tasks", "settings"] },
@@ -309,6 +309,7 @@ const PAGES = {
   netspeed: { name: "Tốc độ mạng", desc: "Đo tốc độ tải về, tải lên và ping (máy chủ Cloudflare).", render: renderNetSpeed },
   defender: { name: "Windows Defender", desc: "Xem trạng thái, tắt tạm 15/30/60 phút có hẹn giờ bật lại.", render: renderDefender },
   cleanup: { name: "Dọn dẹp", desc: "Dọn rác, thư mục thông minh, file cứng đầu.", render: renderCleanup },
+  inventory: { name: "Sao lưu & cài lại ứng dụng", desc: "Quét ổ C, lưu danh sách phần mềm ra USB và cài lại bằng WinGet sau khi cài Windows.", render: renderInventory },
   installer: { name: "Cài nhanh ứng dụng", desc: "Cài app bằng winget, bộ chọn sẵn, lối tắt web.", render: renderInstaller },
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
@@ -1441,6 +1442,121 @@ function renderStubborn(container) {
 }
 
 // ---------- Trang Cài nhanh ứng dụng ----------
+
+// Sao lưu danh sách phần mềm trước khi cài Windows.
+function renderInventory(container) {
+  const row = (...nodes) => el("div", {class:"row"}, ...nodes);
+  const button = (text, onClick, cls = "") => el("button", {type:"button",class:cls,onClick}, text);
+  const jobs = el("div"), note = el("div"), results = el("div"), summary = el("div");
+  const withTool = el("input", {type:"checkbox", checked:true});
+  const picked = new Set();
+  let view = null, busy = false, page = 0, matches = [], groups = {};
+  const labels = {winget:"Cài được bằng WinGet", registry:"Windows đã ghi nhận", store:"Microsoft Store", exe:"File EXE trên ổ C"};
+  const filter = el("select", {"aria-label":"Nguồn danh sách",onChange:refresh});
+  const search = el("input", {type:"search",placeholder:"Tìm tên, mã gói, thư mục…","aria-label":"Tìm ứng dụng",onInput:refresh});
+  const scan = button("Quét toàn bộ ổ C", () => run(async () => {
+    const done = await runRead("quet_ung_dung_c",{},jobs,"Quét ứng dụng ổ C");
+    if (done?.data) load(done.data);
+  }),"primary");
+  const open = button("Mở danh sách đã lưu", () => run(async () => {
+    const saved = await invoke("mo_ung_dung_c");
+    if (saved) load(saved);
+  }));
+  const save = button("Lưu bản sao", () => run(async () => {
+    const path = await invoke("luu_ung_dung_c",{token:view.token,kemTool:withTool.checked});
+    if (!path) return;
+    const unsafe = /^c:/i.test(path);
+    fill(note,el("div",{class:"note "+(unsafe?"warn":"ok")},
+      "Đã kiểm tra tệp vừa lưu · "+path,
+      unsafe ? el("strong",{}," · Hãy chép cả thư mục sang USB hoặc ổ khác trước khi cài lại Windows.") : null));
+  }));
+  const install = button("Cài lại", () => run(async () => {
+    await previewAndRun("cai_lai_ung_dung_c",{token:view.token,cacMuc:[...picked]},jobs,()=>{});
+  }),"primary");
+  const mark = button("Chọn kết quả lọc", () => {
+    for (const i of matches) {
+      if (picked.size >= 500) break;
+      picked.add(i);
+    }
+    draw();
+  });
+  const clear = button("Bỏ chọn hết", () => {picked.clear();draw();});
+  const prev = button("‹ Trước",()=>{page--;draw();});
+  const next = button("Sau ›",()=>{page++;draw();});
+  const pageText = el("span"), body = el("tbody"), controls = el("div",{},
+    row(filter, search), row(mark, clear, install),
+    el("p",{class:"hint"},"Chọn tối đa 500 gói mỗi lần. WinGet tải bản hiện có qua Internet. Chỉ mở bản sao bạn tin cậy."),
+    el("table",{class:"inventory-table"},el("thead",{},el("tr",{},...["Chọn","Ứng dụng / mã gói","Phiên bản cũ","Thông tin"].map(t=>el("th",{},t)))),body),
+    row(prev,pageText,next));
+  const panel = el("div",{class:"card"},summary,controls);
+  panel.hidden = true;
+  function state() {
+    scan.disabled = open.disabled = busy;
+    save.disabled = busy || !view;
+    controls.inert = busy;
+    withTool.disabled = busy;
+    install.disabled = !picked.size || busy;
+    clear.disabled = !picked.size;
+    install.textContent = "Cài lại (" + picked.size + ")";
+    mark.disabled = filter.value!=="winget" || !matches.length || picked.size>=500;
+  }
+  async function run(fn) {
+    if (busy) return;
+    busy=true; state(); fill(note); fill(jobs);
+    try {await fn();}
+    catch(e){fill(note,el("div",{class:"note bad"},errorText(e)));}
+    finally{busy=false;state();}
+  }
+  function load(data) {
+    view=data; picked.clear(); search.value="";
+    const r=data.report;
+    groups=Object.fromEntries(Object.keys(labels).map(k=>[k,[]]));
+    r.apps.forEach((a,i)=>groups[a.kind].push(i));
+    fill(filter,Object.entries(labels).map(([k,t])=>el("option",{value:k},t+" ("+groups[k].length+")")));
+    filter.value = Object.keys(labels).find(k=>groups[k].length) || "winget";
+    fill(summary,
+      el("h3",{},groups.winget.length+" gói cài tự động · "+new Date(r.created*1000).toLocaleString("vi-VN")),
+      el("p",{class:"hint"},"Các nguồn có thể trùng nhau. WinGet liệt kê gói trên cả máy. Registry có thể thiếu đường dẫn. EXE có thể là thành phần phụ, chỉ dùng để đối chiếu."),
+      r.skipped?el("div",{class:"note warn"},"Đã bỏ qua "+r.skipped+" mục do thiếu quyền, liên kết, lỗi đọc hoặc giới hạn lưu."):null,
+      ...r.notes.map(t=>el("div",{class:"note warn"},t)));
+    panel.hidden=false;
+    refresh();
+  }
+  function refresh() {
+    const q=search.value.trim().toLowerCase();
+    matches=groups[filter.value].filter(i=>{
+      const a=view.report.apps[i];
+      return (a.name+" "+a.path+" "+a.version).toLowerCase().includes(q);
+    });
+    page=0;draw();
+  }
+  function draw() {
+    const count=Math.max(1,Math.ceil(matches.length/50));
+    page=Math.max(0,Math.min(page,count-1));
+    pageText.textContent=matches.length+" mục · Trang "+(page+1)+"/"+count;
+    prev.disabled=!page; next.disabled=page+1>=count;
+    fill(body,matches.slice(page*50,page*50+50).map(i=>{
+      const a=view.report.apps[i];
+      const check=a.kind==="winget" ? el("input",{type:"checkbox","aria-label":a.name,checked:picked.has(i),
+        onChange:e=>{
+          if(e.target.checked && picked.size>=500){e.target.checked=false;return;}
+          if(e.target.checked)picked.add(i);else picked.delete(i);
+          state();
+        }}) : null;
+      return el("tr",{},el("td",{},check||"—"),el("td",{},a.name),el("td",{},a.version||"—"),
+        el("td",{},a.kind==="winget"?"Cài bằng WinGet":a.path||"Chưa rõ nơi cài"));
+    }));
+    state();
+  }
+  container.append(el("div",{class:"card"},
+    el("h3",{},"Trước khi cài Windows"),
+    el("p",{},"Quét ổ C rồi lưu cả thư mục sang ổ D, E hoặc USB. Bản sao gồm danh sách và đường dẫn ứng dụng. Hãy sao lưu riêng dữ liệu, giấy phép và bộ cài cần dùng ngoại tuyến."),
+    row(scan,save,el("label",{},withTool," Chép kèm Tool-PC.exe")),
+    el("h3",{},"Sau khi cài Windows"),
+    row(open,el("span",{class:"hint"},"Mở Ung-dung.json, chọn các gói cần dùng rồi bấm Cài lại."))),
+    note,jobs,panel);
+  state();
+}
 
 function renderInstaller(container) {
   const notes = el("div", {});
@@ -5503,6 +5619,7 @@ async function checkWordBridge() {
   if (typeof ready !== "boolean") throw new Error("Không kiểm tra được bộ dựng Word.");
   const missing = "Bản nháp đã đổi";
   for (const [cmd, args, expected] of [
+    ["cai_lai_ung_dung_c", { token: 0, cacMuc: [] }, "Danh sách đã thay đổi"],
     ["cai_bo_cuc", { kieu: "" }, "Cách dựng Word không hợp lệ"],
     ["dung_bo_cuc", { ma: 0, kieu: "pdfSmart", trang: [1], thuMuc: null }, "File đang xem đã đổi"],
     ["ban_nhap_word", { ma: 0 }, missing],
