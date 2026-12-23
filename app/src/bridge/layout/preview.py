@@ -64,7 +64,6 @@ def fixed_preview(doc, output):
                 draw_box(page, shape, para)
         if not len(result) or len(result) != len(doc.sections):
             raise ValueError("Số trang bản xem không khớp DOCX.")
-        result.subset_fonts()
         result.save(output, garbage=4, deflate=True)
 
 

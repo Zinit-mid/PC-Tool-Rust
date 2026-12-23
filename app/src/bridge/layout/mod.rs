@@ -673,7 +673,22 @@ mod integration {
                     &c,
                 )
                 .unwrap();
-                let check = "import pymupdf as p,sys;d=p.open(sys.argv[1]);assert len(d)==1;assert sys.argv[2]=='image' or 'Document 123' in d[0].get_text()";
+                let check = r#"
+import pymupdf as p,sys,zipfile
+path, mode = sys.argv[1:]
+with p.open(path) as d:
+    assert len(d) == 1, (mode, len(d))
+    page = d[0]
+    pixels = page.get_pixmap(colorspace=p.csGRAY)
+    assert min(pixels.samples) < 100, (mode, 'empty preview')
+    if mode == 'image':
+        assert page.get_images(), mode
+    else:
+        text = page.get_text()
+        assert 'Document123' in ''.join(text.split()), (mode, repr(text))
+with zipfile.ZipFile(mode + '.docx') as docx:
+    assert docx.testzip() is None and 'word/document.xml' in docx.namelist()
+"#;
                 run(
                     &python,
                     &["-I", "-X", "utf8", "-c", check, &proof, mode],
