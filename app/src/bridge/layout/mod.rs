@@ -254,6 +254,7 @@ fn local_preview(
 }
 
 struct Build {
+    runtime: PathBuf,
     input: PathBuf,
     engine: Engine,
     pages: Vec<usize>,
@@ -301,7 +302,7 @@ impl Fix for Build {
         false
     }
     fn execute(&self, progress: &mut dyn FnMut(&str), cancel: &CancelToken) -> ResultFix {
-        let root = self.engine.root().map_err(Error::other)?;
+        let root = &self.runtime;
         let temp = Temp::new(&office::temp_root())?;
         let output = temp.0.join("preview.docx");
         let selection = self
@@ -333,7 +334,7 @@ impl Fix for Build {
                 &selection,
                 &tess.to_string_lossy(),
             ],
-            &root,
+            root,
             cancel,
         )?;
         let mut message = out
@@ -351,7 +352,7 @@ impl Fix for Build {
         let mut pages = 0;
         if self.destination.is_none() {
             progress("Đang đọc DOCX để xem ngay trong Tool PC…");
-            match local_preview(&root, &output, self.engine, cancel) {
+            match local_preview(root, &output, self.engine, cancel) {
                 Ok(n) => pages = n,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e) => {
@@ -426,11 +427,13 @@ pub fn build(
     let destination = out
         .map(|dir| word::output_dir(&f.original, dir))
         .transpose()?;
+    let engine = Engine::parse(mode)?;
     let fix = Build {
+        runtime: engine.root()?,
         destination,
         created: Mutex::new(None),
         input: f.original,
-        engine: Engine::parse(mode)?,
+        engine,
         pages,
         slot: state.layout.clone(),
         id,
@@ -616,6 +619,7 @@ mod integration {
             let make = "import pymupdf as p;d=p.open();page=d.new_page();page.insert_text((50,80),'Document 123');d.save('sample.pdf')";
             run(&python, &["-I", "-X", "utf8", "-c", make], &root, &c).unwrap();
             let job = Build {
+                runtime: root.clone(),
                 input: root.join("sample.pdf"),
                 engine,
                 pages: vec![1],
