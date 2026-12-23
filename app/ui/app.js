@@ -5458,9 +5458,34 @@ function renderGDrive(container) {
 
 // ---------- Khởi động ----------
 
+// Chỉ chạy khi tự kiểm bản exe. Gọi qua WebView để phát hiện quyền bị thiếu.
+// Mã 0 không trỏ đến tệp thật. Không cài đặt hoặc ghi tệp trong phép thử.
+async function checkWordBridge() {
+  const ready = await invoke("da_cai_bo_cuc", { kieu: "pdfSmart" });
+  if (typeof ready !== "boolean") throw new Error("Không kiểm tra được bộ dựng Word.");
+  const missing = "Bản nháp đã đổi";
+  for (const [cmd, args, expected] of [
+    ["cai_bo_cuc", { kieu: "" }, "Cách dựng Word không hợp lệ"],
+    ["dung_bo_cuc", { ma: 0, kieu: "pdfSmart", trang: [1] }, "File đang xem đã đổi"],
+    ["ban_nhap_word", { ma: 0 }, missing],
+    ["xem_trang_word", { ma: 0, trang: 1 }, missing],
+    ["luu_ban_nhap_word", { ma: 0, thuMuc: "" }, missing],
+  ]) {
+    try {
+      await invoke(cmd, args);
+    } catch (e) {
+      if (errorText(e).includes(expected)) continue;
+      throw new Error(cmd + " · " + errorText(e));
+    }
+    throw new Error(cmd + " đã nhận dữ liệu thử không hợp lệ.");
+  }
+  await invoke("bo_ban_nhap_word", { ma: 0 });
+}
+
 async function start() {
   const pong = await invoke("ping");
-  if (pong !== "pong") throw new Error("Lệnh ping trả về sai: " + pong);
+  if (pong === "pong-self-test") await checkWordBridge();
+  else if (pong !== "pong") throw new Error("Lệnh ping trả về sai: " + pong);
 
   await listen("viec", (e) => {
     const fn = app.jobListeners.get(e.payload.jobId);

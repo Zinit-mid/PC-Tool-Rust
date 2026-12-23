@@ -92,10 +92,21 @@ fn capabilities_allow_exactly_our_commands() {
 #[test]
 fn every_command_is_registered_in_the_window() {
     let src = std::fs::read_to_string(app_dir().join("src/window.rs")).unwrap();
-    let start = src.find("generate_handler![").unwrap();
-    let handler = &src[start..src[start..].find(']').unwrap() + start];
+    let (_, handler) = src.split_once("generate_handler![").unwrap();
+    let (handler, _) = handler.split_once(']').unwrap();
+    // Kiểm tra cả hai chiều. Hai danh sách quyền có thể cùng thiếu một lệnh đã đăng ký.
+    let mut registered: Vec<_> = handler
+        .lines()
+        .map(|line| line.split("//").next().unwrap())
+        .flat_map(|line| line.split(','))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let mut allowed = COMMANDS.to_vec();
+    registered.sort_unstable();
+    allowed.sort_unstable();
+    assert_eq!(registered, allowed, "Lệnh Tauri và quyền phải khớp");
     for c in COMMANDS {
-        assert!(handler.contains(&format!("{c},")), "{c} chưa đăng ký");
         assert!(src.contains(&format!("fn {c}(")), "{c} chưa viết");
     }
 }

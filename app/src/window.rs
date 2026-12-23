@@ -82,8 +82,8 @@ fn sink(app: &AppHandle) -> Arc<dyn EventSink> {
 }
 
 #[tauri::command]
-fn ping() -> &'static str {
-    "pong"
+fn ping(self_test: State<'_, SelfTest>) -> &'static str {
+    if self_test.0 { "pong-self-test" } else { "pong" }
 }
 
 /// Giao diện báo đã nạp xong (và kết quả tự kiểm phía giao diện).
