@@ -83,14 +83,19 @@ function ReadDisk($d) {
     # Aligned free regions, excluding the header and tail reserved by the disk partition table.
     $gaps = @()
     $cursor = [uint64]1MB
-    $limit = [uint64][math]::Max(0, ($d.Size - 1MB))
+    # Keep all disk geometry as UInt64. Math.Max(0, huge_number) selects Int32 in PS 5.1.
+    $limit = [uint64]0
+    if ($d.Size -gt 1MB) { $limit = [uint64]($d.Size - 1MB) }
     foreach ($p in @($ps) + @([pscustomobject]@{Offset=$limit;Size=0})) {
-        $start = [uint64]([math]::Ceiling($cursor / 1MB) * 1MB)
-        $end = [uint64]([math]::Floor($p.Offset / 1MB) * 1MB)
+        $start = [uint64]$cursor
+        $remainder = [uint64]($start % 1MB)
+        if ($remainder -ne 0) { $start = [uint64]($start + (1MB - $remainder)) }
+        $end = [uint64]($p.Offset - ($p.Offset % 1MB))
         if ($end -gt $start -and ($end - $start) -ge 1MB) {
             $gaps += [ordered]@{offset=$start;size=[uint64]($end-$start)}
         }
-        $cursor = [uint64][math]::Max($cursor, ($p.Offset + $p.Size))
+        $partitionEnd = [uint64]($p.Offset + $p.Size)
+        if ($partitionEnd -gt $cursor) { $cursor = $partitionEnd }
     }
     return [ordered]@{
         number=[uint32]$d.Number; id=[string]$d.UniqueId; token=(Fingerprint $d $ps)
