@@ -57,7 +57,7 @@ fn install(base:&Path, progress:&mut dyn FnMut(&str), cancel:&CancelToken)->Resu
     run(Command::new(windows_path("System32/curl.exe")).args(["-q","-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","30","--retry","2","--max-filesize","119467219","-o","package.zip",URL]),&tmp,"Tải FFmpeg",1200,progress,cancel)?;
     progress("Đã tải 100% · Kiểm tra SHA256");
     let file=tmp.join("package.zip");
-    if fs::metadata(&file).map_err(|e|e.to_string())?.len()!=SIZE || sha256::hex_of_file(&file).map_err(|e|e.to_string())?!=HASH {
+    if fs::metadata(&file).map_err(|e|e.to_string())?.len()!=SIZE || !sha256::hex_of_file(&file).map_err(|e|e.to_string())?.eq_ignore_ascii_case(HASH) {
         return Err("Gói tải thiếu hoặc sai SHA256. Đã hủy cài đặt, hãy tải lại.".into());
     }
     progress("Đang giải nén FFmpeg và FFprobe…");

@@ -112,9 +112,9 @@ fn every_command_is_registered_in_the_window() {
 }
 
 #[test]
-fn exe_always_asks_for_administrator() {
+fn exe_uses_current_privileges() {
     let m = std::fs::read_to_string(app_dir().join("pctool.manifest")).unwrap();
-    assert!(m.contains(r#"level="requireAdministrator""#));
+    assert!(m.contains(r#"level="asInvoker""#));
     assert!(m.contains("Microsoft.Windows.Common-Controls"));
 }
 
