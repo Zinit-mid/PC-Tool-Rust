@@ -3420,8 +3420,7 @@ function renderPdf(container) {
     observer,
     dirty = false,
     start = null;
-  let folder = "",
-    merging = [],
+  let merging = [],
     imageUrl = null;
   const cache = new Map();
   const isPdf = () => /\.pdf$/i.test(path);
@@ -3508,25 +3507,16 @@ function renderPdf(container) {
   const extract = btn("Tách trang", () => pdfAction("lay"));
   const separate = btn("Mỗi trang một file", () => pdfAction("tach"));
   const rotate = btn("Xoay trang", () => pdfAction("xoay"));
-  extract.title = "Lưu các trang đã chọn thành một PDF mới";
-  separate.title = "Tách mỗi trang đã chọn thành một PDF riêng";
   rotate.title = "Xoay trang đã chọn, giữ đủ các trang trong bản mới";
   const ext = btn("Mở bằng ứng dụng khác", () =>
     doc?.id ? call("mo_file_xem_bang_app", { ma: doc.id }) : call("mo_file_bang_app", { duongDan: path }),
   );
   const png = btn("Ảnh trang này", () => saveImages(page));
   const pngAll = btn("Ảnh mọi trang", () => saveImages(null));
-  const dest = btn("Nơi lưu", async () => {
-    const d = await call("chon_thu_muc");
-    if (d) {
-      folder = d;
-      update();
-    }
-  });
-  const reset = btn("Đặt lại", () => {
-    folder = "";
-    update();
-  });
+  const splitFormat = selectBox("Định dạng tách trang", [
+    ["docx", "Word (.docx)"], ["pdf", "PDF (.pdf)"],
+  ]);
+  splitFormat.addEventListener("change", update);
   const outText = box("hint");
   const addCurrent = btn("＋ Trang đã chọn", () => {
     if (!isPdf() || !picked.size || merging.length >= 200) return;
@@ -3668,10 +3658,18 @@ function renderPdf(container) {
     );
   }
   function makePdf(viec) {
-    return task(() => write("xem_truoc_tach_ghep", { viec: { ...viec, thuMuc: folder } }));
+    return task(async () => {
+      const thuMuc = await invoke("chon_thu_muc");
+      if (!thuMuc) return;
+      await write("xem_truoc_tach_ghep", { viec: { ...viec, thuMuc } });
+    });
   }
   function pdfAction(kieu) {
-    if (!picked.size || !isPdf()) return;
+    if (!picked.size) return;
+    if (isWord() && doc?.id && ["lay", "tach"].includes(kieu)) {
+      return makePdf({ kieu, maWord: doc.id, docx: splitFormat.value === "docx", trang: selection() });
+    }
+    if (!isPdf()) return;
     return makePdf({ kieu, duongDan: path, trang: selection(), goc: Number(angle.value) });
   }
   function saveImages(trang) {
@@ -3725,6 +3723,8 @@ function renderPdf(container) {
       const setup = await previewAndRun("cai_bo_cuc", {kieu}, local, () => {});
       if (setup?.outcome !== "succeeded" || !container.isConnected) return;
     }
+    const folder = instant ? await invoke("chon_thu_muc") : null;
+    if (instant && !folder) return;
     const [plan, id] = await invoke("dung_bo_cuc", {
       ma: doc.id, kieu, trang, thuMuc: instant ? folder : null,
     });
@@ -3806,9 +3806,15 @@ function renderPdf(container) {
     open.disabled = busy;
     read.disabled = !canRead || (isPdf() && total > 100);
     reread.disabled = !data || !selected || !status?.tesseract;
-    extract.disabled = rotate.disabled = angle.disabled = !isPdf() || !selected;
+    splitFormat.hidden = !isWord();
+    const editable = isWord() && splitFormat.value === "docx";
+    const format = editable ? "Word" : "PDF";
+    extract.title = "Lưu các trang đã chọn thành một file " + format;
+    separate.title = "Lưu mỗi trang đã chọn thành một file " + format;
+    rotate.disabled = angle.disabled = !isPdf() || !selected;
+    extract.disabled = !selected || !(isPdf() || (isWord() && doc?.id));
     separate.disabled = extract.disabled || picked.size > 500;
-    addCurrent.disabled = extract.disabled || merging.length >= 200;
+    addCurrent.disabled = rotate.disabled || merging.length >= 200;
     png.disabled = !doc?.id;
     pngAll.disabled = !doc?.id || total > 200;
     ext.disabled = !path || isImage();
@@ -3859,8 +3865,9 @@ function renderPdf(container) {
       sheet.textContent = current
         ? current.text || "Trang này chưa có chữ."
         : "Nội dung nhận diện sẽ xuất hiện ở đây.";
-    reset.hidden = !folder;
-    outText.textContent = folder ? "PDF và chuyển đổi Office lưu tại " + folder : "";
+    outText.textContent = editable
+      ? "Tách Word cần Microsoft Word. Bảng, đầu trang và bố cục có thể thay đổi. Chọn PDF để giữ bản xem."
+      : isWord() || isPdf() ? "Khi tách trang, bạn sẽ chọn thư mục lưu." : "";
     split.disabled = shadow.disabled = source.hidden;
     review.disabled = !bad.length;
     model.disabled = !ai.checked;
@@ -4033,6 +4040,8 @@ function renderPdf(container) {
       data = null;
       page = 1;
       dirty = editing = false;
+      splitFormat.value = /\.docx?$/i.test(path) ? "docx" : "pdf";
+      splitFormat.options[0].disabled = !/\.docx?$/i.test(path);
       mode.value = isWord() ? "wordToPdf" : isPdf() ? "pdfSmart" : "docx";
       range.value = "";
       label.textContent = doc.name;
@@ -4152,6 +4161,8 @@ function renderPdf(container) {
     await task(async () => {
       if (custom()) {
         if (!draft) return buildDraft();
+        const folder = await invoke("chon_thu_muc");
+        if (!folder) return;
         await write("luu_ban_nhap_word", {ma:draft.id, thuMuc:folder}, false, true);
         revealResult();
         return;
@@ -4181,6 +4192,8 @@ function renderPdf(container) {
         )
           return;
       }
+      const folder = await invoke("chon_thu_muc");
+      if (!folder) return;
       return write("xem_truoc_chuyen_word", { huong: mode.value, duongDan: path, thuMuc: folder }, true);
     });
   }
@@ -4422,7 +4435,7 @@ function renderPdf(container) {
     const bad = data.pages.filter((p) => p.low || p.error || !p.text.trim());
     if (bad.length) show((bad.find((p) => p.number > page) || bad[0]).number);
   });
-  const controls = box("tools", open, extract, separate, angle, rotate, toggleMerge, dest, reset, statusBox);
+  const controls = box("tools", open, splitFormat, extract, separate, angle, rotate, toggleMerge, statusBox);
   const workspace = box(
     "workspace",
     controls,

@@ -630,6 +630,121 @@ pub fn convert(
     })
 }
 
+/// Tách theo thứ tự trang của bản xem. Chỉ công bố kết quả sau khi Word đóng file.
+pub struct SplitWord {
+    pub input: PathBuf,
+    pub dir: PathBuf,
+    pub total: usize,
+    pub spec: String,
+    pub each: bool,
+}
+
+impl SplitWord {
+    fn plan(&self) -> Result<Vec<usize>, String> {
+        if let Some(msg) = check_input(Direction::WordToPdf, Some(&self.input))
+            .or_else(|| check_output_dir(Some(&self.dir)))
+        {
+            return Err(msg);
+        }
+        let pages = crate::pdftools::pages::parse(&self.spec, self.total)?;
+        if self.each && pages.len() > 500 {
+            return Err("Chỉ tách tối đa 500 file mỗi lần.".into());
+        }
+        Ok(pages.into_iter().map(|p| p + 1).collect())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.plan().map(|_| ())
+    }
+
+    pub fn run(
+        &self,
+        runner: &dyn WordRunner,
+        cancel: &CancelToken,
+    ) -> Result<Vec<PathBuf>, Error> {
+        cancel.check()?;
+        let pages = self.plan().map_err(Error::Other)?;
+        let temp = TempDir::new(None)?;
+        let marker = temp.0.join("word.txt");
+        let info = temp.0.join("pages.txt");
+        let list = pages.iter().map(usize::to_string).collect::<Vec<_>>();
+        let rows = list.join(if self.each { "\n" } else { "," });
+        let io_error = |e: std::io::Error| Error::other(format!("Không xuất được Word: {e}"));
+        std::fs::write(&info, format!("{}\n{rows}", self.total)).map_err(io_error)?;
+        let script = super::script::split_script(&ScriptPaths {
+            input: &self.input,
+            output: &temp.0,
+            info: &info,
+            marker: &marker,
+        });
+        match runner.run(&script, timeout_for(Some(pages.len())), cancel) {
+            Ok(o) if o.exit_code == 0 => {}
+            Ok(o) => {
+                stop_own_word(&marker, runner);
+                if o.error.contains("PCTOOL_PAGE_MISMATCH") {
+                    return Err(Error::other(
+                        "Số trang Word khác bản xem. Mở lại tài liệu hoặc chọn xuất PDF.",
+                    ));
+                }
+                return Err(Error::Other(friendly_error(&o.error)));
+            }
+            Err(e) => {
+                stop_own_word(&marker, runner);
+                return Err(e);
+            }
+        }
+        let stem = self.input.file_stem().unwrap_or_default().to_string_lossy();
+        let mut files = Vec::new();
+        for (i, page) in pages.iter().enumerate() {
+            cancel.check()?;
+            let mut src =
+                std::fs::File::open(temp.0.join(format!("{}.docx", i + 1))).map_err(io_error)?;
+            use std::io::{Read, Seek};
+            let mut header = [0; 4];
+            src.read_exact(&mut header).map_err(io_error)?;
+            if &header != b"PK\x03\x04" {
+                return Err(Error::other("Word tạo file DOCX không hợp lệ."));
+            }
+            src.rewind().map_err(io_error)?;
+            let name = if self.each {
+                format!("{stem}-trang-{page}")
+            } else {
+                format!("{stem}-trang-chon")
+            };
+            for n in 1..=10000 {
+                let suffix = if n == 1 {
+                    String::new()
+                } else {
+                    format!(" ({n})")
+                };
+                let path = self.dir.join(format!("{name}{suffix}.docx"));
+                let mut dst = match std::fs::File::create_new(&path) {
+                    Ok(f) => f,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10000 => {
+                        continue;
+                    }
+                    Err(e) => return Err(io_error(e)),
+                };
+                files.push(OwnOutput { path, keep: false });
+                std::io::copy(&mut src, &mut dst).map_err(io_error)?;
+                dst.sync_all().map_err(io_error)?;
+                break;
+            }
+            if !self.each {
+                break;
+            }
+        }
+        cancel.check()?;
+        Ok(files
+            .iter_mut()
+            .map(|f| {
+                f.keep = true;
+                f.path.clone()
+            })
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,6 +908,35 @@ mod tests {
         std::fs::create_dir(&out).unwrap();
         std::fs::create_dir(d.join("tam")).unwrap();
         (d, input, out)
+    }
+
+    #[test]
+    fn split_word_preserves_order_and_existing_files() {
+        let (_d, input, dir) = setup("word-split", ".docx");
+        let existing = dir.join("Hợp đồng số 1-trang-3.docx");
+        std::fs::write(&existing, "old").unwrap();
+        let job = SplitWord {
+            input,
+            dir,
+            total: 4,
+            spec: "3,1".into(),
+            each: true,
+        };
+        let runner = |script: &str, _: Duration, _: &CancelToken| {
+            assert!(script.contains("$w.AutomationSecurity = 3"));
+            assert!(!script.contains("@@"));
+            let plan = std::fs::read_to_string(script_path(script, "info")).unwrap();
+            assert_eq!(plan, "4\n3\n1");
+            let tmp = script_path(script, "out");
+            std::fs::write(tmp.join("1.docx"), b"PK\x03\x04a").unwrap();
+            std::fs::write(tmp.join("2.docx"), b"PK\x03\x04b").unwrap();
+            Ok(ok(""))
+        };
+        let files = job.run(&runner, &CancelToken::new()).unwrap();
+        assert_eq!(files[0], job.dir.join("Hợp đồng số 1-trang-3 (2).docx"));
+        assert_eq!(files[1], job.dir.join("Hợp đồng số 1-trang-1.docx"));
+        assert_eq!(std::fs::read_to_string(existing).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(job.input).unwrap(), "goc");
     }
 
     fn req<'a>(

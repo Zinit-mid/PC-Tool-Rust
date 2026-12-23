@@ -104,7 +104,10 @@ try {
   #      Revert, WritePasswordDocument, WritePasswordTemplate, Format, Encoding, Visible, OpenAndRepair,
   #      DocumentDirection, NoEncodingDialog)
 @@BODY@@
-  $d.SaveAs([ref]$out, [ref]$fmt)
+@@SAVE@@
+"#;
+
+const SAVE_CONVERTED: &str = r#"  $d.SaveAs([ref]$out, [ref]$fmt)
   try {
     $pages = $d.ComputeStatistics(2)
     $sb = New-Object Text.StringBuilder
@@ -125,6 +128,9 @@ try {
     $json = ConvertTo-Json -Compress @{ error = [string]$_.Exception.Message }
   }
   [IO.File]::WriteAllText($info, $json, $utf8)
+"#;
+
+const FINISH: &str = r#"
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
   $code = 1
@@ -152,14 +158,23 @@ pub fn convert_script(dir: Direction, paths: &ScriptPaths<'_>) -> String {
         Direction::PdfMath => format!("{open}\n{}", include_str!("equations.ps1")),
         _ => open.to_owned(),
     };
-    CONVERT_TEMPLATE
-        .replace("@@BODY@@", &body)
+    render_script(paths, &body, SAVE_CONVERTED, dir.word_format())
+}
+
+pub(super) fn split_script(paths: &ScriptPaths<'_>) -> String {
+    render_script(paths, include_str!("split.ps1"), "", 12)
+}
+
+fn render_script(paths: &ScriptPaths<'_>, body: &str, save: &str, format: u32) -> String {
+    format!("{CONVERT_TEMPLATE}{FINISH}")
+        .replace("@@SAVE@@", save)
+        .replace("@@BODY@@", body)
         .replace("@@FIND@@", FIND_OWN_WORD_FN)
         .replace("@@IN@@", &b64(paths.input))
         .replace("@@OUT@@", &b64(paths.output))
         .replace("@@INFO@@", &b64(paths.info))
         .replace("@@MARK@@", &b64(paths.marker))
-        .replace("@@FMT@@", &dir.word_format().to_string())
+        .replace("@@FMT@@", &format.to_string())
         .replace("@@PW@@", DUMMY_PASSWORD)
 }
 

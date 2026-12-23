@@ -134,6 +134,10 @@ pub struct MergeFileForm {
 #[serde(rename_all = "camelCase")]
 pub struct PdfToolForm {
     pub kieu: String,
+    #[serde(default)]
+    pub ma_word: Option<u64>,
+    #[serde(default)]
+    pub docx: bool,
     /// File đưa vào (lấy / tách / xoay).
     #[serde(default)]
     pub duong_dan: String,
@@ -311,12 +315,107 @@ impl Fix for PdfToolFix {
     }
 }
 
+struct WordFix {
+    job: pctool_core::word::job::SplitWord,
+    outputs: Mutex<Vec<PathBuf>>,
+}
+
+impl MakesFile for WordFix {
+    fn created(&self) -> Option<PathBuf> {
+        lock(&self.outputs).first().cloned()
+    }
+}
+
+impl Fix for WordFix {
+    fn title(&self) -> &str {
+        "Tách trang Word"
+    }
+
+    fn actions(&self) -> Vec<String> {
+        let mode = if self.job.each {
+            "mỗi trang một file"
+        } else {
+            "một file"
+        };
+        vec![
+            format!("{} · {} → {mode} DOCX tại {}", file_name(&self.job.input),
+                pages_text(&self.job.spec), self.job.dir.display()),
+            "Dùng Microsoft Word, giữ nguyên bản gốc. Bảng, hình nổi, đầu và chân trang có thể thay đổi hoặc bị thiếu. Chọn PDF để giữ bố cục.".into(),
+        ]
+    }
+
+    fn requires_restore_point(&self) -> bool {
+        false
+    }
+    fn is_undoable(&self) -> bool {
+        false
+    }
+
+    fn execute(
+        &self,
+        progress: &mut dyn FnMut(&str),
+        cancel: &CancelToken,
+    ) -> Result<FixResult, Error> {
+        progress("Đang tách các trang bằng Microsoft Word…");
+        let files = self
+            .job
+            .run(&pctool_core::word::PowerShellWordRunner, cancel)?;
+        let count = files.len();
+        *lock(&self.outputs) = files;
+        Ok(FixResult::succeeded(format!(
+            "Đã lưu {count} file DOCX tại {}",
+            self.job.dir.display()
+        )))
+    }
+
+    fn verify(&self, _cancel: &CancelToken) -> Result<bool, Error> {
+        let files = lock(&self.outputs);
+        Ok(!files.is_empty() && files.iter().all(|p| p.is_file()))
+    }
+}
+
 /// Nút "Ghép" / "Lấy trang" / "Tách" / "Xoay": dựng việc, trả về hộp xác nhận.
 pub fn preview(
     state: &AppState,
     svc: Arc<dyn PdfToolServices>,
     form: &PdfToolForm,
 ) -> Result<FixPreview, String> {
+    let mut resolved;
+    let form = if let Some(id) = form.ma_word {
+        let view = state.viewer.get(id)?;
+        let ext = view
+            .original
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "doc" | "docx" | "docm" | "rtf")
+            || !matches!(form.kieu.as_str(), "lay" | "tach")
+            || form.thu_muc.trim().is_empty()
+        {
+            return Err("Cần mở tài liệu Word và chọn thư mục lưu.".into());
+        }
+        if form.docx {
+            let job = pctool_core::word::job::SplitWord {
+                input: view.original,
+                dir: PathBuf::from(&form.thu_muc),
+                total: view.pages,
+                spec: form.trang.clone(),
+                each: form.kieu == "tach",
+            };
+            job.validate()?;
+            let fix = WordFix {
+                job,
+                outputs: Mutex::new(Vec::new()),
+            };
+            return Ok(fixes::preview(state, recorded(state, fix)));
+        }
+        resolved = form.clone();
+        resolved.duong_dan = view.pdf.to_string_lossy().into_owned();
+        &resolved
+    } else {
+        form
+    };
     let job = job_from(form)?;
     let fix = PdfToolFix {
         svc,
