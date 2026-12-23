@@ -5,6 +5,7 @@ pub mod care;
 pub mod cleanup;
 pub mod defender;
 pub mod doctor;
+pub mod disks;
 pub mod findings;
 pub mod fixes;
 pub mod gdrive;

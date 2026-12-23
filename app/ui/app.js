@@ -290,7 +290,7 @@ function appBadge(name, icon) {
 }
 
 const GROUPS = [
-  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "devtest", "netspeed", "defender", "security"] },
+  { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "disks", "devtest", "netspeed", "defender", "security"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "inventory", "uninstall"] },
   { title: "Tài liệu & video", items: ["video", "pdf"] },
   { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive", "gmail"] },
@@ -302,6 +302,7 @@ const PAGES = {
   doctor: { name: "Bác sĩ máy tính", desc: "Quét máy (chỉ đọc), AI giải thích lỗi, xuất báo cáo.", render: renderDoctor },
   notebook: { name: "Sổ tay lỗi", desc: "Lỗi đã biết và cách sửa (chữ để đọc), AI dùng khi giải thích.", render: renderNotebook },
   printer: { name: "Máy in", desc: "Quét lỗi máy in, gợi ý và hướng dẫn sửa, dọn lệnh in kẹt.", render: renderPrinter },
+  disks: { name: "Quản lý ổ đĩa & phân vùng", desc: "Chia ổ C D E, thu nhỏ, mở rộng, tạo phân vùng, đổi ký tự, BitLocker.", render: renderDisks },
   hardware: { name: "Thông số phần cứng", desc: "CPU, RAM, ổ đĩa, GPU, pin, sức khỏe máy.", render: renderHardware },
   devtest: { name: "Test phím, chuột, loa", desc: "Bấm thử từng phím, nút chuột, con lăn; nghe loa trái / phải.", render: renderDeviceTest },
   startup: { name: "Khởi động cùng Windows", desc: "App tự chạy khi bật máy: tắt bớt cho máy lên nhanh (bật lại được).", render: renderStartup },
@@ -5619,6 +5620,7 @@ async function checkWordBridge() {
   if (typeof ready !== "boolean") throw new Error("Không kiểm tra được bộ dựng Word.");
   const missing = "Bản nháp đã đổi";
   for (const [cmd, args, expected] of [
+    ["xem_truoc_phan_vung", { yeuCau: { disk: 0, token: "", op: "resize" } }, "Thông tin ổ đĩa không hợp lệ"],
     ["cai_lai_ung_dung_c", { token: 0, cacMuc: [] }, "Danh sách đã thay đổi"],
     ["cai_bo_cuc", { kieu: "" }, "Cách dựng Word không hợp lệ"],
     ["dung_bo_cuc", { ma: 0, kieu: "pdfSmart", trang: [1], thuMuc: null }, "File đang xem đã đổi"],

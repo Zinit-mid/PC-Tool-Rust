@@ -296,6 +296,24 @@ fn dung_viec(state: State<'_, AppState>, ma_viec: u64) -> bool {
     state.jobs.cancel(ma_viec)
 }
 
+/// Đọc bố cục phân vùng ở luồng nền, không thay đổi máy.
+#[tauri::command]
+async fn quet_phan_vung() -> Result<crate::bridge::disks::DiskReport, String> {
+    tauri::async_runtime::spawn_blocking(|| crate::bridge::disks::scan(&CancelToken::new()).map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())?
+}
+
+/// Đọc lại bố cục thật ở Rust trước khi tạo yêu cầu xác nhận dùng một lần.
+#[tauri::command]
+async fn xem_truoc_phan_vung(state: State<'_, AppState>, yeu_cau: crate::bridge::disks::Request) -> Result<FixPreview, String> {
+    if yeu_cau.token.len() != 64 { return Err("Thông tin ổ đĩa không hợp lệ. Hãy quét lại.".into()); }
+    let fix = tauri::async_runtime::spawn_blocking(move || {
+        let report = crate::bridge::disks::scan(&CancelToken::new()).map_err(|e| e.to_string())?;
+        crate::bridge::disks::prepare(&report, yeu_cau)
+    }).await.map_err(|e| e.to_string())??;
+    Ok(fixes::preview(&state, Box::new(fix)))
+}
+
 /// Nút "Đọc thông số" (chỉ đọc). Trả về mã việc; kết quả đến qua sự kiện "viec".
 #[tauri::command]
 fn doc_phan_cung(
@@ -1966,6 +1984,8 @@ pub fn run() {
             bo_sua,
             dung_viec,
             doc_phan_cung,
+            quet_phan_vung,
+            xem_truoc_phan_vung,
             do_toc_do_mang,
             lich_su_toc_do_mang,
             kiem_tra_defender,
