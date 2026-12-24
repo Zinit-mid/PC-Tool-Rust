@@ -642,6 +642,22 @@ mod integration {
             let make = "import pymupdf as p;d=p.open();page=d.new_page();page.insert_text((50,80),'Document 123');d.save('sample.pdf')";
             run(&python, &["-I", "-X", "utf8", "-c", make], &root, &c).unwrap();
             if engine == Engine::Smart {
+                let photo_test = format!("{}\n{}",include_str!("convert.py"),r#"
+import io
+source=pdf.open()
+for i in range(2):
+    sheet=source.new_page(width=400,height=600)
+    sheet.draw_rect((53,53,56,56),fill=(0,0,0))
+def fake_ocr(exe,pix,boxes):
+    return [((125,125,25,25),98,'Invoice123')]
+vietnamese_words=fake_ocr
+fixed(source,'photo.docx','smart','test')
+assert len(Document('photo.docx').sections)==2
+with zipfile.ZipFile('photo.docx') as z:
+    assert z.read('word/document.xml').count(b'Invoice123')==2
+"#);
+                let photo_test = photo_test.replace("if __name__ == \"__main__\":","if False:");
+                run(&python,&["-I","-X","utf8","-c",&photo_test],&root,&c).unwrap();
                 let rotated = "import pymupdf as p;d=p.open();a=d.new_page();a.insert_text((60,100),'Drawing 123',rotate=270);a.set_rotation(270);d.save('rotated.pdf')";
                 run(&python,&["-I","-c",rotated],&root,&c).unwrap();
                 run(&python,&["-I","-X","utf8","-c",include_str!("convert.py"),"rotated.pdf","rotated.docx","smart","1"],&root,&c).unwrap();

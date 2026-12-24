@@ -178,7 +178,7 @@ def textbox(para, num, rect, text, size, face, flags, color):
 
 
 def fixed(doc, output, mode, tesseract):
-    word = Document()
+    document = Document()
     count = flat = 0
     for i, page in enumerate(doc):
         if page.rotation and mode != "image":
@@ -195,13 +195,33 @@ def fixed(doc, output, mode, tesseract):
             page = sheet
         if not (36 <= width <= 1584 and 36 <= height <= 1584):
             raise ValueError("Khổ trang ngoài giới hạn Word")
-        section = word.add_section(WD_SECTION.NEW_PAGE) if i else word.sections[0]
+        detected = None
+        scale = min(2.5, 2600/max(width,height))
+        matrix = pdf.Matrix(scale,scale)
+        pix = page.get_pixmap(matrix=matrix, colorspace=pdf.csRGB, alpha=False)
+        if mode=="smart" and tesseract and not page.get_text().strip():
+            # Score OCR at each orientation on a bounded copy. Keep the original on ties.
+            def score(words):
+                return sum(min(len(t),12) for _,conf,t in words if conf>=75 and any(c.isalnum() for c in t))
+            detected = vietnamese_words(tesseract,pix,True)
+            initial = score(detected)
+            if initial < 45 or width > height:
+                best, angle = initial, 0
+                for degrees in (270,90,180):
+                    page.set_rotation(degrees)
+                    trial = page.get_pixmap(matrix=matrix,colorspace=pdf.csRGB,alpha=False)
+                    words = vietnamese_words(tesseract,trial,True)
+                    quality = score(words)
+                    if quality > best and quality >= max(10, initial*1.35):
+                        best,angle,detected,pix = quality,degrees,words,trial
+                    del trial
+                page.set_rotation(angle)
+                width,height = page.rect.width,page.rect.height
+        section = document.add_section(WD_SECTION.NEW_PAGE) if i else document.sections[0]
         section.page_width, section.page_height = Pt(width), Pt(height)
         section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Pt(0)
-        para = word.add_paragraph()
+        para = document.add_paragraph()
         para.paragraph_format.space_after = Pt(0)
-        scale = min(2.5, 2600/max(width,height))
-        pix = page.get_pixmap(matrix=pdf.Matrix(scale,scale), colorspace=pdf.csRGB, alpha=False)
         rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height,pix.width,3)
         candidates = list(spans(page,scale)) if mode != "image" and not page.rotation else []
         # CAD sheets: remove native horizontal glyphs only, preserving vector paths.
@@ -229,13 +249,15 @@ def fixed(doc, output, mode, tesseract):
         if mode == "smart" and tesseract and (not candidates or page.get_images()):
             existing = [pdf.Rect(box) for box,*_ in candidates]
             images = [pdf.Rect(im["bbox"])*pdf.Matrix(scale,scale) for im in page.get_image_info()] if existing else []
-            for bounds,confidence,word in vietnamese_words(tesseract,pix,True):
+            if detected is None:
+                detected = vietnamese_words(tesseract,pix,True)
+            for bounds,confidence,token in detected:
                 x,y,w,h=bounds
                 if existing and (not any(pdf.Point(x+w/2,y+h/2) in r for r in images)
                                  or any(r.intersects(pdf.Rect(x,y,x+w,y+h)) for r in existing)):
                     continue
                 if confidence>=80:
-                    candidates.append(((x,y,x+w,y+h),word,h,"Arial",0,0))
+                    candidates.append(((x-2,y-2,x+w+2,y+h+2),token,h,"Arial",0,0))
         before = count
         for box, text, size, face, flags, color in candidates:
             x,y,r,b = map(round,box)
@@ -245,7 +267,8 @@ def fixed(doc, output, mode, tesseract):
                 continue
             # Keep artwork, rules and dark/complex backgrounds in the original pixels.
             region = rgb[y:b,x:r]
-            ink = region.min(axis=2)<210
+            luminance = region.min(axis=2)
+            ink = luminance < (min(210, int(np.percentile(luminance,90))-35) if detected else 210)
             if not ink.any() or ink.mean()>.5 or ink.all(axis=0).any() or ink.all(axis=1).any():
                 continue
             if any(edge.mean()>.18 for edge in (ink[0],ink[-1],ink[:,0],ink[:,-1])):
@@ -254,12 +277,12 @@ def fixed(doc, output, mode, tesseract):
                 continue
             count += 1
             textbox(para,count,(x/scale,y/scale,(r-x)/scale,(b-y)/scale),text,size/scale,face,flags,color)
-            pix.set_rect(pdf.IRect(x,y,r,b),(255,255,255))
+            pix.set_rect(pdf.IRect(x,y,r,b),tuple(int(c) for c in np.median(region[0],axis=0)) if detected else (255,255,255))
         flat += int(before == count)
         backdrop(para,pix,width,height)
     if not count and mode != "image":
         raise ValueError("Không tách được chữ sửa được. Thử PaddleOCR hoặc chọn Giữ nguyên từng trang (ảnh).")
-    word.save(output)
+    document.save(output)
     print(f"PC_RESULT={count} vùng chữ sửa được · {flat} trang giữ nguyên ảnh.")
 
 
