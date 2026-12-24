@@ -3521,8 +3521,8 @@ function renderPdf(container) {
     crops = box("strip"),
     stats = box("stats");
   const mode = selectBox("Định dạng xuất", [
-    ["pdfSmart", "Word · Giữ bố cục thông minh"],
-    ["pdfImage", "Word · Giữ nguyên từng trang (ảnh)"],
+    ["pdfSmart", "Word · Giữ bố cục và sửa chữ"],
+    ["pdfImage", "Word · Ảnh toàn trang (không sửa chữ)"],
     ["pdfFlow", "Word · Bảng và đoạn (pdf2docx)"],
     ["pdfAI", "Word · Bản scan (PaddleOCR)"],
     ["docx", "Chữ đã sửa → DOCX (cần MS Word)"],
@@ -3891,7 +3891,7 @@ function renderPdf(container) {
       (mode.value === "pdfImage" ? "Giữ nguyên hình thức từng trang, không sửa được chữ." :
        mode.value === "pdfFlow" ? "Ưu tiên bảng và đoạn sửa được. Bản xem chỉ minh họa nội dung, có thể dồn trang." :
        mode.value === "pdfAI" ? "PaddleOCR đọc trang thiếu chữ. Lần đầu cần mạng để tải mô hình." :
-       "Chữ trên nền sáng có thể sửa trong Word. Logo và khung giữ bằng ảnh. Trang scan nên dùng PaddleOCR.") +
+       "Chữ ngang được tách thành hộp chữ. Nét vẽ và chữ xoay có thể nằm trong ảnh nền. Kiểm tra kích thước và dấu tiếng Việt trước khi dùng.") +
        " Dùng trang đã chọn từ PDF gốc, bỏ qua sửa chữ OCR. Không cần Microsoft Word.";
     summary.textContent = draft ? draft.message + (draft.pages ? " Bản xem tham khảo từ DOCX." : "") :
       (data ? "Đã đọc OCR. Chọn Chữ đã sửa để hiệu chỉnh văn bản." : "");

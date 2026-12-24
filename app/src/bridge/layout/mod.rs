@@ -641,6 +641,12 @@ mod integration {
             fs::rename(&hidden,&init).unwrap();
             let make = "import pymupdf as p;d=p.open();page=d.new_page();page.insert_text((50,80),'Document 123');d.save('sample.pdf')";
             run(&python, &["-I", "-X", "utf8", "-c", make], &root, &c).unwrap();
+            if engine == Engine::Smart {
+                let rotated = "import pymupdf as p;d=p.open();a=d.new_page();a.insert_text((60,100),'Drawing 123',rotate=270);a.set_rotation(270);d.save('rotated.pdf')";
+                run(&python,&["-I","-c",rotated],&root,&c).unwrap();
+                run(&python,&["-I","-X","utf8","-c",include_str!("convert.py"),"rotated.pdf","rotated.docx","smart","1"],&root,&c).unwrap();
+                run(&python,&["-I","-c","import zipfile; data=zipfile.ZipFile('rotated.docx').read('word/document.xml'); assert b'txbxContent' in data and b'Drawing 123' in data"],&root,&c).unwrap();
+            }
             let job = Build {
                 runtime: root.clone(),
                 input: root.join("sample.pdf"),
