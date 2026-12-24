@@ -298,8 +298,8 @@ fn dung_viec(state: State<'_, AppState>, ma_viec: u64) -> bool {
 
 /// Đọc bố cục phân vùng ở luồng nền, không thay đổi máy.
 #[tauri::command]
-async fn quet_phan_vung() -> Result<crate::bridge::disks::DiskReport, String> {
-    tauri::async_runtime::spawn_blocking(|| crate::bridge::disks::scan(&CancelToken::new()).map_err(|e| e.to_string()))
+async fn quet_phan_vung(disk: Option<u32>, partition: Option<u32>) -> Result<crate::bridge::disks::DiskReport, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::bridge::disks::inspect(&CancelToken::new(), disk.zip(partition), disk.is_none()).map_err(|e| e.to_string()))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -308,7 +308,7 @@ async fn quet_phan_vung() -> Result<crate::bridge::disks::DiskReport, String> {
 async fn xem_truoc_phan_vung(state: State<'_, AppState>, yeu_cau: crate::bridge::disks::Request) -> Result<FixPreview, String> {
     if yeu_cau.token.len() != 64 { return Err("Thông tin ổ đĩa không hợp lệ. Hãy quét lại.".into()); }
     let fix = tauri::async_runtime::spawn_blocking(move || {
-        let report = crate::bridge::disks::scan(&CancelToken::new()).map_err(|e| e.to_string())?;
+        let report = crate::bridge::disks::inspect(&CancelToken::new(), Some((yeu_cau.disk,yeu_cau.partition)), false).map_err(|e| e.to_string())?;
         crate::bridge::disks::prepare(&report, yeu_cau)
     }).await.map_err(|e| e.to_string())??;
     Ok(fixes::preview(&state, Box::new(fix)))

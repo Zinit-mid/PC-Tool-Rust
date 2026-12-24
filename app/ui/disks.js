@@ -2,8 +2,8 @@
 "use strict";
 function renderDisks(container) {
   const MiB = 1024 ** 2;
-  const gib = n => (n / 1024 ** 3).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " GiB";
-  const enc = s => ({ Clear: "Không mã hóa", Encrypted: "BitLocker / mã hóa", Unknown: "Chưa xác minh mã hóa" }[s] || "Chưa xác minh");
+  const gib = n => n > 0 && n < 1024 * MiB ? (n/MiB).toLocaleString("vi-VN",{maximumFractionDigits:2})+" MiB" : (n / 1024 ** 3).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " GiB";
+  const enc = s => ({ Pending: "Chưa kiểm tra mã hóa", Clear: "Không mã hóa", Encrypted: "BitLocker / mã hóa", Unknown: "Chưa xác minh mã hóa" }[s] || "Chưa xác minh");
   const type = p => p.os ? "Windows" : p.protected ? (p.kind || "Phân vùng bảo vệ") : (p.label || p.kind || "Phân vùng");
   const reportBox = el("div", {});
   const editor = el("div", { class: "card", hidden: true });
@@ -24,11 +24,11 @@ function renderDisks(container) {
     selected = null;
     editor.hidden = true;
     reportBox.replaceChildren();
-    status.textContent = "Đang đọc bố cục ổ đĩa, BitLocker và giới hạn dung lượng…";
+    status.textContent = "Đang đọc sơ đồ ổ đĩa…";
     try {
-      const r = await invoke("quet_phan_vung");
+      const r = await invoke("quet_phan_vung", {disk:null,partition:null});
       snapshot = r;
-      status.textContent = r.disks.length + " ổ vật lý được Windows nhận diện. Chọn phân vùng hoặc vùng chưa cấp phát.";
+      status.textContent = r.disks.length + " ổ vật lý được Windows nhận diện. " + (r.admin ? "Chọn phân vùng để kiểm tra chi tiết." : "Đang xem với quyền thường. Để chỉnh sửa, hãy mở Tool PC bằng Run as administrator.");
       draw();
     } catch (e) {
       status.textContent = "Không quét được: " + errorText(e);
@@ -50,10 +50,33 @@ function renderDisks(container) {
         ...d.partitions.map(p => ({ p, offset: p.offset, size: p.size, text: (p.letter ? p.letter + ": · " : "") + type(p) })),
         ...d.gaps.map(g => ({ g, offset: g.offset, size: g.size, text: "Chưa cấp phát" })),
       ].sort((a, b) => a.offset - b.offset);
-      const choose = e => {
-        selected = { d, ...e };
+      const choose = async e => {
+        if (busy) return;
+        selected = {d,...e};
         draw();
-        showEditor();
+        if (!snapshot.admin || !d.writable || e.p?.protected || e.g) {
+          showEditor();
+        } else {
+          busy = fieldset.disabled = scanButton.disabled = true;
+          editor.hidden = false;
+          fill(editor,el("p",{role:"status"},"Đang kiểm tra BitLocker và giới hạn dung lượng của " + e.text + "…"));
+          editor.scrollIntoView({block:"nearest"});
+          try {
+            const r = await invoke("quet_phan_vung",{disk:d.number, partition:e.p.number});
+            const fresh = r.disks.find(x=>x.number===d.number && x.id===d.id && x.token===d.token);
+            const part = fresh?.partitions.find(x=>x.number===e.p.number && x.offset===e.offset);
+            if (!part) throw new Error("Bố cục ổ đã thay đổi. Hãy quét lại.");
+            snapshot.usedLetters=r.usedLetters;
+            snapshot.admin=r.admin;
+            Object.assign(e.p,part);
+            d.writable=fresh.writable;
+            draw();
+            showEditor();
+          } catch(err) {
+            fill(editor,el("p",{class:"note bad"},errorText(err)));
+          } finally { busy = fieldset.disabled = scanButton.disabled = false; }
+        }
+        editor.scrollIntoView({block:"nearest"});
       };
       const map = el("div", { class: "disk-map", "aria-label": "Sơ đồ phân vùng đĩa " + d.number },
         entries.map(e => {
@@ -75,8 +98,8 @@ function renderDisks(container) {
       reportBox.append(el("div", { class: "card disk-card" },
         el("div", { class: "row disk-heading" }, el("h3", {}, "Đĩa " + d.number + " · " + d.name),
           el("strong", {}, gib(d.size))),
-        el("p", { class: "hint" }, [d.bus, d.style, d.health, d.writable ? "Có thể thao tác" : "Chỉ đọc / không hỗ trợ thay đổi"].join(" · ")),
-        map, table));
+        el("p", { class: "hint" }, [d.bus, d.style, d.health, snapshot.admin && d.writable ? "Chọn để kiểm tra thao tác" : "Chỉ đọc / không hỗ trợ thay đổi"].join(" · ")),
+        map, el("div",{class:"disk-scroll"},table)));
     }
   }
 
@@ -91,7 +114,7 @@ function renderDisks(container) {
     const consent = el("input", { type: "checkbox" });
     const apply = el("button", { type: "button", class: "primary", disabled: true }, "Xem trước thay đổi");
     const options = [];
-    if (d.writable) {
+    if (snapshot.admin && d.writable) {
       if (g && g.size >= 64 * MiB && letterChoices.length) options.push(["create", "Tạo phân vùng mới"]);
       if (p && !p.protected && p.encryption === "Clear") {
         if (Math.ceil(p.min/MiB) <= Math.floor((p.size-1)/MiB)) options.push(["shrink", "Thu nhỏ / chia ổ"]);
@@ -102,9 +125,16 @@ function renderDisks(container) {
     }
     fill(editor, el("h3", {}, "Đĩa " + d.number + " · " + (p ? (p.letter ? p.letter + ": · " : "") + type(p) : "Vùng chưa cấp phát") + " · " + gib(selected.size)));
     if (!options.length) {
-      editor.append(el("p", { class: "note warn" }, p?.encryption !== "Clear" && p ?
+      editor.append(el("p", { class: "note warn" }, p?.protected ? "Phân vùng hệ thống hoặc được bảo vệ." :
+        g && g.size < 64*MiB ? "Cần ít nhất 64 MiB chưa cấp phát để tạo phân vùng." :
+        !snapshot.admin || p?.reason==="admin" ? "Để chỉnh sửa, đóng Tool PC rồi nhấp chuột phải vào Tool-PC.exe và chọn Run as administrator (Chạy với quyền quản trị)." :
+        !d.writable ? "Đĩa chỉ đọc, ngoại tuyến hoặc không đáp ứng yêu cầu an toàn." :
+        p?.reason==="page" ? "Ổ đang chứa bộ nhớ ảo Windows (pagefile). Đã khóa thay đổi để bảo vệ hệ thống." :
+        p?.reason==="unknown" ? "Không xác minh được vị trí bộ nhớ ảo Windows." :
+        p?.reason==="health" ? "Không xác nhận được trạng thái tốt của phân vùng." :
+        p?.encryption !== "Clear" && p ?
         "Không thay đổi: phân vùng được bảo vệ, đang mã hóa hoặc chưa xác minh được BitLocker." :
-        "Windows không cho phép thay đổi vùng này hoặc không có thao tác phù hợp."));
+        "Không có thao tác khả dụng. Windows chưa trả về giới hạn đổi kích thước phù hợp hoặc phân vùng không hỗ trợ chỉnh sửa."));
       return;
     }
     for (const [id, name] of options) op.append(el("option", { value: id }, name));

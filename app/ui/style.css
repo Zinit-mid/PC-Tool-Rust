@@ -554,7 +554,17 @@ table.programs tbody tr.selected:hover { background: #dbe8fd; }
 .disk-free { background: #edf8ef; color: #166534; border: 2px dashed #86b592 }
 .disk-segment[aria-pressed=true] { border: 2px solid #2563eb; box-shadow: 0 0 0 2px #d7e5ff }
 .disk-table td { overflow-wrap: anywhere }
-.disk-table td:last-child { width: 70px }
+.disk-scroll { overflow-x:auto; max-width:100% }
+.disk-controls button, .disk-card button { white-space:nowrap; overflow-wrap:normal; word-break:normal; min-width:max-content }
+.disk-card .disk-map { flex-wrap:wrap; gap:6px }
+.disk-card .disk-segment { flex-basis:auto; padding:8px 12px; overflow:visible; align-items:center }
+.disk-card .disk-segment strong { overflow:visible; text-overflow:clip; max-width:none }
+table.disk-table :is(th,td) { vertical-align:middle; overflow-wrap:normal }
+table.disk-table :is(th,td):not(:first-child):not(:nth-child(5)) { white-space:nowrap }
+table.disk-table :is(th,td):last-child { width:1%; text-align:right }
+.disk-table button { padding-inline:1.2em }
+.disk-controls .disk-field { max-width:100% }
+.disk-controls select { max-width:100% }
 .disk-field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; max-width: 360px; }
 .disk-field span { font-weight: 600 }
 .disk-fields { display: flex; gap: 14px; flex-wrap: wrap }

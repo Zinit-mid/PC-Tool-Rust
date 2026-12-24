@@ -10,6 +10,7 @@ const MIB: u64 = 1024 * 1024;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskReport {
+    pub admin: bool,
     pub disks: Vec<Disk>,
     pub used_letters: Vec<String>,
 }
@@ -29,6 +30,7 @@ pub struct Disk {
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Partition {
+    #[serde(default)] pub reason: String,
     pub number: u32,
     pub offset: u64,
     pub size: u64,
@@ -86,7 +88,13 @@ fn run(script: &str, timeout: Duration, cancel: &CancelToken) -> Result<String, 
 }
 
 pub fn scan(cancel: &CancelToken) -> Result<DiskReport, Error> {
-    let out = run(&format!("$mode = 'scan'\n{SCRIPT}"), Duration::from_secs(180), cancel)?;
+    inspect(cancel, None, false)
+}
+
+pub fn inspect(cancel: &CancelToken, target: Option<(u32,u32)>, quick: bool) -> Result<DiskReport, Error> {
+    let mode = if quick {"quick"} else {"scan"};
+    let selection = target.map(|(d,p)|format!("$diskNo={d}\n$target={p}\n")).unwrap_or_default();
+    let out = run(&format!("{selection}$mode = '{mode}'\n{SCRIPT}"), Duration::from_secs(if quick {45} else {180}), cancel)?;
     serde_json::from_str(&out).map_err(|e| Error::other(format!("Không đọc được kết quả Windows Storage: {e}")))
 }
 
@@ -254,10 +262,10 @@ impl Fix for DiskFix {
 mod tests {
     use super::*;
     fn report() -> DiskReport {
-        DiskReport { used_letters: vec!["C".into(), "D".into()], disks: vec![Disk {
+        DiskReport { admin: true, used_letters: vec!["C".into(), "D".into()], disks: vec![Disk {
             number: 0, id: "disk1".into(), token: "a".repeat(64), name: "SSD".into(),
             bus: "NVMe".into(), style: "GPT".into(), size: 300 * MIB, health: "Healthy".into(), writable: true,
-            partitions: vec![Partition { number: 2, offset: MIB, size: 100*MIB, letter: "C".into(),
+            partitions: vec![Partition { reason:String::new(), number: 2, offset: MIB, size: 100*MIB, letter: "C".into(),
                 kind: "Basic".into(), fs: "NTFS".into(), label: "Windows".into(), free: 50*MIB,
                 encryption: "Clear".into(), protected: false, os: true, min: 60*MIB, max: 200*MIB, edit: false }],
             gaps: vec![Gap {offset: 101*MIB, size: 100*MIB}],
@@ -320,6 +328,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn real_storage_scan_is_read_only() {
+        let quick = inspect(&CancelToken::new(), None, true).unwrap();
+        assert!(!quick.disks.is_empty());
+        assert!(quick.disks.iter().flat_map(|d| &d.partitions).all(|p| p.min == p.size && p.max == p.size && !p.edit));
         let report = scan(&CancelToken::new()).expect("Windows Storage phải đọc được ổ trên runner Windows");
         assert!(!report.disks.is_empty(), "Không có ổ vật lý");
         for disk in report.disks {
