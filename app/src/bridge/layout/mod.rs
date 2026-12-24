@@ -63,11 +63,25 @@ impl Engine {
         }
     }
     fn root(self) -> Result<PathBuf, String> {
-        let pf = std::env::var_os("ProgramFiles").ok_or("Cần Windows x64.")?;
-        Ok(PathBuf::from(pf)
-            .join("ToolPC-Layout")
-            .join(if self == Self::Ai { "ai-1" } else { "base-1" }))
+        let name = if self == Self::Ai { "ai-1" } else { "base-1" };
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Thiếu LocalAppData.")?)
+            .join("ToolPC-Layout").join(name);
+        if local.exists() { return Ok(local); }
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            let old = PathBuf::from(pf).join("ToolPC-Layout").join(name);
+            if healthy(&old) { return Ok(old); }
+        }
+        Ok(local)
     }
+}
+
+fn healthy(root: &Path) -> bool {
+    let python = root.join("python.exe");
+    if !python.is_file() { return false; }
+    let probe = "import io,pymupdf,numpy; from docx import Document; from docx.oxml.ns import qn; b=io.BytesIO(); Document().save(b); b.seek(0); Document(b); print('DOCX_OK')";
+    SystemProcessRunner.run_in(&python.to_string_lossy(), &["-I","-B","-X","utf8","-c",probe],
+        root,Duration::from_secs(25),&CancelToken::new())
+        .is_ok_and(|p| !p.timed_out && p.exit_code==0 && p.output.contains("DOCX_OK"))
 }
 struct Temp(PathBuf);
 impl Temp {
@@ -157,9 +171,9 @@ fn install(
     )?;
     progress("Kiểm tra thư viện trước khi dùng…");
     let check = if ai {
-        "import pymupdf, docx, paddle, cv2; from paddleocr import PPStructureV3"
+        "import pymupdf, paddle, cv2; from docx import Document; from paddleocr import PPStructureV3"
     } else {
-        "import pymupdf, docx; from pdf2docx import Converter"
+        "import pymupdf; from docx import Document; from pdf2docx import Converter"
     };
     run(
         &stage.0.join("python.exe"),
@@ -167,18 +181,26 @@ fn install(
         &stage.0,
         cancel,
     )?;
-    fs::rename(&stage.0, root).map_err(io_error)?;
+    if !healthy(&stage.0) { return Err(Error::other("Bộ dựng không tạo và mở lại được DOCX thử nghiệm.")); }
+    cancel.check()?;
+    let backup = stage.0.with_extension("previous");
+    let repair = root.exists();
+    if repair { fs::rename(root,&backup).map_err(io_error)?; }
+    if let Err(e) = fs::rename(&stage.0, root) {
+        if repair { fs::rename(&backup,root).map_err(io_error)?; }
+        return Err(io_error(e));
+    }
     Ok(())
 }
 struct Setup(Engine);
 impl Fix for Setup {
     fn title(&self) -> &str {
-        "Cài bộ dựng Word cục bộ"
+        "Cài hoặc sửa bộ dựng Word cục bộ"
     }
     fn actions(&self) -> Vec<String> {
         vec![
  if self.0==Engine::Ai{"Tải bộ AI PaddleOCR 3.8.0 (CPU). Cần vài GB trống. Lần đầu xử lý bản scan sẽ tải thêm mô hình từ Paddle."}else{"Tải bộ cơ bản gồm pdf2docx 0.5.13 và PyMuPDF. Dùng chung cho các chế độ DOCX cơ bản."}.into(),
- "Cài Python 3.12.10 riêng vào Program Files\\ToolPC-Layout. Tải từ python.org và PyPI, kiểm SHA-256. Không đổi Python hệ thống.".into(),
+ "Cài Python 3.12.10 riêng vào LocalAppData\\ToolPC-Layout (giữ bản cũ khi sửa). Tải từ python.org và PyPI, kiểm SHA-256. Không đổi Python hệ thống.".into(),
  "Không gửi tài liệu lên mạng. Dùng PDFium để xem trong Tool PC. Không cần Microsoft Word.".into()]
     }
     fn requires_restore_point(&self) -> bool {
@@ -193,16 +215,11 @@ impl Fix for Setup {
         Ok(FixResult::succeeded("Đã cài bộ dựng Word."))
     }
     fn verify(&self, _: &CancelToken) -> Result<bool, Error> {
-        Ok(self
-            .0
-            .root()
-            .map_err(Error::other)?
-            .join("python.exe")
-            .is_file())
+        Ok(healthy(&self.0.root().map_err(Error::other)?))
     }
 }
 pub fn installed(mode: &str) -> Result<bool, String> {
-    Ok(Engine::parse(mode)?.root()?.join("python.exe").is_file())
+    Ok(healthy(&Engine::parse(mode)?.root()?))
 }
 pub fn setup(state: &AppState, mode: &str) -> Result<FixPreview, String> {
     if installed(mode)? {
@@ -616,6 +633,12 @@ mod integration {
             let root = stage.0.join("runtime");
             install(engine, &root, &mut |s| println!("{s}"), &c).unwrap();
             let python = root.join("python.exe");
+            assert!(healthy(&root));
+            let init = root.join("Lib/site-packages/docx/__init__.py");
+            let hidden = init.with_extension("disabled");
+            fs::rename(&init,&hidden).unwrap();
+            assert!(!healthy(&root), "A namespace-only docx is unusable");
+            fs::rename(&hidden,&init).unwrap();
             let make = "import pymupdf as p;d=p.open();page=d.new_page();page.insert_text((50,80),'Document 123');d.save('sample.pdf')";
             run(&python, &["-I", "-X", "utf8", "-c", make], &root, &c).unwrap();
             let job = Build {

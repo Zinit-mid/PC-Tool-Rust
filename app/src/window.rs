@@ -1244,8 +1244,8 @@ async fn chon_file_word(app: AppHandle, huong: String) -> Result<Option<String>,
 }
 
 #[tauri::command]
-fn da_cai_bo_cuc(kieu: String) -> Result<bool, String> {
-    layout::installed(&kieu)
+async fn da_cai_bo_cuc(kieu: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || layout::installed(&kieu)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn cai_bo_cuc(state: State<'_, AppState>, kieu: String) -> Result<FixPreview, String> {

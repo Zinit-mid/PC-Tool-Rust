@@ -153,6 +153,15 @@ def fixed(doc, output, mode, tesseract):
     count = flat = 0
     for i, page in enumerate(doc):
         width, height = page.rect.width, page.rect.height
+        scaled = None
+        if max(width, height) > 1584:
+            # Keep large CAD sheets proportional within the Word page limit.
+            ratio = 1583 / max(width, height)
+            width, height = width * ratio, height * ratio
+            scaled = pdf.open()
+            sheet = scaled.new_page(width=width, height=height)
+            sheet.show_pdf_page(sheet.rect, doc, i)
+            page = sheet
         if not (36 <= width <= 1584 and 36 <= height <= 1584):
             raise ValueError("Khổ trang ngoài giới hạn Word")
         section = word.add_section(WD_SECTION.NEW_PAGE) if i else word.sections[0]
