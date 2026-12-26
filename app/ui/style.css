@@ -569,3 +569,28 @@ table.disk-table :is(th,td):last-child { width:1%; text-align:right }
 .disk-field span { font-weight: 600 }
 .disk-fields { display: flex; gap: 14px; flex-wrap: wrap }
 .disk-fields .disk-field { flex: 1 1 150px; min-width: 125px }
+
+/* Màn hình Scan tài liệu đa hãng & bảng kiểm tra kết quả */
+.scan-table-wrap { overflow-x: auto; max-width: 100%; margin: 10px 0 }
+table.scan-table { width: 100%; border-collapse: collapse; font-size: 14px }
+table.scan-table th, table.scan-table td { padding: 8px 10px; border-bottom: 1px solid #d7e0ea; text-align: left; vertical-align: middle }
+table.scan-table tbody tr { cursor: pointer }
+table.scan-table tbody tr:hover { background: #f2f7fc }
+table.scan-table tbody tr.scan-row-active { background: #e3f2fd; outline: 2px solid #0f766e }
+.scan-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap }
+.scan-badge-pending { background: #e8edf2; color: #334155 }
+.scan-badge-ok { background: #dcfce7; color: #166534 }
+.scan-badge-rescan { background: #fee2e2; color: #991b1b }
+.scan-preview-box { margin-top: 12px; padding: 12px; border: 1px solid #cbd5e1; border-radius: 12px; background: #f8fafc }
+.scan-preview-stage { margin-top: 10px; max-height: 540px; overflow: auto; background: #1e293b; border-radius: 10px; padding: 14px; text-align: center }
+.scan-preview-img { max-width: 100%; height: auto; border-radius: 4px; background: #ffffff; box-shadow: 0 4px 16px rgba(0,0,0,0.35); transition: transform 0.15s ease }
+.scan-zoom-fit { width: auto; max-width: 100% }
+.scan-zoom-100 { width: 720px; max-width: none }
+.scan-zoom-150 { width: 1080px; max-width: none }
+.scan-zoom-200 { width: 1440px; max-width: none }
+.scan-rot-90 { transform: rotate(90deg) }
+.scan-rot-180 { transform: rotate(180deg) }
+.scan-rot-270 { transform: rotate(270deg) }
+.scan-actions-cell { white-space: nowrap }
+.scan-actions-cell button { margin-right: 4px }
+

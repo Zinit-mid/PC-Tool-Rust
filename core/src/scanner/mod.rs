@@ -1,22 +1,25 @@
-//! Scan tài liệu từ máy in đa năng / máy scan trên Windows qua chuẩn WIA 2.0.
+//! Scan tài liệu đa hãng từ máy in đa năng / máy scan trên Windows.
 //!
-//! Thiết kế đặc biệt chú ý đến **Brother MFC-L2701D / MFC-L2701DW**:
-//! - Hỗ trợ cả **Mặt kính (Flatbed)** và **Khay nạp giấy tự động 35 tờ (ADF)**, cũng như chế độ
-//!   **Tự động** (ưu tiên khay ADF nếu phát hiện có giấy nạp sẵn).
-//! - Đặt `WIA_DPS_PAGES = 1` cho mỗi vòng `Transfer()` và lặp tới khi hết giấy (`0x80210003`)
-//!   để tránh lỗi treo khay ADF của driver Brother.
-//! - Thử `Transfer()` định dạng JPEG trước, tự rơi về BMP + chuyển JPEG bằng `WIA.ImageProcess`
-//!   (vì nhiều driver WIA của Brother MFC-L2701 chỉ xuất BMP gốc).
-//! - Tham số người dùng truyền vào PowerShell qua JSON mã hóa Base64 (không ghép chuỗi lệnh).
+//! Hỗ trợ nhiều loại máy scan (HP, Canon, Epson, Brother, Ricoh, Xerox, Kyocera, Fujitsu,
+//! Samsung, Pantum, Lexmark, Kodak...) qua 2 cơ chế chuẩn:
+//! 1. **Windows WIA 2.0** (USB & máy mạng đã cài driver Windows):
+//!    - Tự động nhận diện mặt kính (Flatbed), khay nạp giấy (ADF) và quét 2 mặt (Duplex).
+//!    - Tự tìm đúng mục con WIA 2.0 theo `WIA_IPA_ITEM_CATEGORY` (rất quan trọng cho HP/Canon/Epson).
+//!    - Hỗ trợ quét lặp từng trang ADF (`WIA_DPS_PAGES = 1`, cần cho Brother/Canon/HP) và chuyển
+//!      BMP/PNG/TIFF sang JPEG chuẩn qua `WIA.ImageProcess` hoặc `System.Drawing`.
+//!    - Có chế độ dự phòng **Hộp thoại chuẩn Windows** cho các máy scan đời cũ/khó tính.
+//! 2. **Mạng LAN/Wi-Fi chuẩn eSCL / AirScan** (`escl.rs`) — không cần cài driver hãng.
 
+pub mod escl;
 pub mod jpeg_pdf;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::connect::sanitize_filename;
-use crate::framework::{CancelToken, Error};
+use crate::connect::{random_hex, sanitize_filename};
+use crate::framework::{CancelToken, Error, local_time};
 use crate::sha256;
 use crate::system::ScriptRunner;
 
@@ -29,11 +32,31 @@ pub struct ScannerDevice {
     pub id: String,
     pub name: String,
     pub manufacturer: String,
+    #[serde(default)]
+    pub vendor: String,
     pub description: String,
+    #[serde(default = "default_wia_backend")]
+    pub backend: String,
+    #[serde(default = "default_usb_connection")]
+    pub connection: String,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
     pub is_brother: bool,
     pub supports_adf: bool,
     pub supports_flatbed: bool,
+    #[serde(default)]
+    pub supports_duplex: bool,
     pub adf_ready: bool,
+}
+
+fn default_wia_backend() -> String {
+    "wia".to_string()
+}
+
+fn default_usb_connection() -> String {
+    "USB / Driver Windows (WIA)".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +73,7 @@ pub enum ScanSource {
     Auto,
     Flatbed,
     Feeder,
+    Duplex,
 }
 
 impl ScanSource {
@@ -58,6 +82,7 @@ impl ScanSource {
             Self::Auto => "auto",
             Self::Flatbed => "flatbed",
             Self::Feeder => "feeder",
+            Self::Duplex => "duplex",
         }
     }
 }
@@ -78,6 +103,14 @@ impl ColorMode {
             Self::BlackWhite => 4,
         }
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Color => "Màu",
+            Self::Grayscale => "Xám",
+            Self::BlackWhite => "Đen trắng",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,15 +124,27 @@ pub struct ScanOptions {
     pub out_dir: PathBuf,
     pub name_prefix: String,
     pub export_pdf: bool,
+    #[serde(default)]
+    pub use_native_dialog: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedPage {
+    pub id: String,
     pub page_num: u32,
+    pub file_name: String,
     pub path: String,
+    pub width: u32,
+    pub height: u32,
     pub size_bytes: u64,
     pub sha256: String,
+    pub source_used: String,
+    pub dpi: u32,
+    pub color_mode: String,
+    /// `"pending"` (Chưa kiểm tra), `"ok"` (Đạt), `"rescan"` (Cần scan lại).
+    pub review_status: String,
+    pub scanned_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,12 +152,50 @@ pub struct ScannedPage {
 pub struct ScanResult {
     pub device_name: String,
     pub source_used: String,
+    pub out_dir: String,
+    pub name_prefix: String,
     pub pages: Vec<ScannedPage>,
     pub pdf_path: Option<String>,
     pub warnings: Vec<String>,
 }
 
-/// Script chỉ ĐỌC: liệt kê thiết bị scan WIA 2.0 và kiểm tra khả năng Mặt kính / Khay ADF.
+pub fn detect_vendor(name: &str, manufacturer: &str) -> String {
+    let text = format!("{name} {manufacturer}").to_ascii_lowercase();
+    for (needle, label) in [
+        ("brother", "Brother"),
+        ("hewlett", "HP"),
+        ("hp ", "HP"),
+        ("hp-", "HP"),
+        ("canon", "Canon"),
+        ("epson", "Epson"),
+        ("ricoh", "Ricoh"),
+        ("xerox", "Xerox"),
+        ("fuji", "Fujitsu / Fuji"),
+        ("kyocera", "Kyocera"),
+        ("samsung", "Samsung"),
+        ("pantum", "Pantum"),
+        ("lexmark", "Lexmark"),
+        ("kodak", "Kodak"),
+        ("sharp", "Sharp"),
+        ("konica", "Konica Minolta"),
+        ("toshiba", "Toshiba"),
+        ("plustek", "Plustek"),
+    ] {
+        if text.contains(needle) {
+            return label.to_string();
+        }
+    }
+    if text.starts_with("hp") {
+        return "HP".to_string();
+    }
+    let clean_mfg = manufacturer.trim();
+    if !clean_mfg.is_empty() {
+        return clean_mfg.to_string();
+    }
+    "Khác".to_string()
+}
+
+/// Script chỉ ĐỌC: liệt kê toàn bộ thiết bị scan WIA 2.0 của mọi hãng trên Windows.
 pub const DISCOVER_SCRIPT: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
 $svc = Get-Service -Name stisvc
 $wiaRunning = ($null -ne $svc -and $svc.Status -eq 'Running')
@@ -124,11 +207,14 @@ try {
     $name = ''
     $mfg = ''
     $desc = ''
+    $port = ''
     try { $name = [string]$info.Properties.Item('Name').Value } catch {}
     try { $mfg = [string]$info.Properties.Item('Manufacturer').Value } catch {}
     try { $desc = [string]$info.Properties.Item('Description').Value } catch {}
+    try { $port = [string]$info.Properties.Item('Port').Value } catch {}
     $adf = $false
     $flatbed = $true
+    $duplex = $false
     $adfReady = $false
     try {
       $dev = $info.Connect()
@@ -137,19 +223,31 @@ try {
       if ($caps -gt 0) {
         $adf = (($caps -band 1) -ne 0)
         $flatbed = (($caps -band 2) -ne 0)
+        $duplex = (($caps -band 4) -ne 0)
+      }
+      # Một số máy HP / Canon / Epson tách Flatbed và Feeder thành các mục con riêng trong Items
+      foreach ($it in $dev.Items) {
+        $cat = ''
+        try { $cat = [string]$it.Properties.Item('4125').Value } catch {}
+        if ($cat -match 'FE131934') { $adf = $true }
+        if ($cat -match 'FB607B1F') { $flatbed = $true }
       }
       $st = 0
       try { $st = [int]$dev.Properties.Item('3087').Value } catch {}
       $adfReady = (($st -band 1) -ne 0)
     } catch {}
+    $conn = if ($port -match 'http|wsd|tcp|ip|escl|network|\\\\') { 'Mạng LAN / Wi-Fi (WIA)' } else { 'USB / Driver Windows (WIA)' }
     $devices += [ordered]@{
       id = [string]$info.DeviceID
       name = $name
       manufacturer = $mfg
       description = $desc
+      backend = 'wia'
+      connection = $conn
       isBrother = (($name + ' ' + $mfg) -match 'brother')
       supportsAdf = $adf
       supportsFlatbed = $flatbed
+      supportsDuplex = $duplex
       adfReady = $adfReady
     }
   }
@@ -182,16 +280,21 @@ pub fn parse_discovery(stdout: &str) -> Result<DiscoveryResult, Error> {
             hint: "Không nhận được danh sách máy scan từ Windows WIA.".into(),
         });
     }
-    let raw: RawDiscovery = serde_json::from_str(trimmed)
+    let mut raw: RawDiscovery = serde_json::from_str(trimmed)
         .map_err(|e| Error::Other(format!("Không đọc được danh sách máy scan: {e}")))?;
+    for dev in &mut raw.devices {
+        if dev.vendor.trim().is_empty() {
+            dev.vendor = detect_vendor(&dev.name, &dev.manufacturer);
+        }
+    }
     let hint = if !raw.wia_service_running {
-        "Dịch vụ Windows Image Acquisition (stisvc) đang tắt. Hãy bật lại dịch vụ này trong Services hoặc khởi động lại máy."
+        "Dịch vụ Windows Image Acquisition (stisvc) đang tắt. Hãy bật lại dịch vụ này hoặc dùng mục 'Thêm máy scan mạng (eSCL)' nếu máy hỗ trợ Wi-Fi/LAN."
             .into()
     } else if raw.devices.is_empty() {
-        "Chưa thấy máy scan WIA nào. Với Brother MFC-L2701D/DW: kiểm tra đã bật máy, cắm cáp USB (hoặc cùng Wi-Fi) và cài gói 'Full Driver & Software Package' của Brother."
+        "Chưa thấy máy scan WIA nào trên Windows. Hãy kiểm tra cáp USB/driver hãng (HP, Canon, Epson, Brother, Ricoh...), hoặc nhập IP máy in Wi-Fi ở mục 'Thêm máy scan mạng (eSCL)' để scan không cần cài driver."
             .into()
     } else {
-        format!("Tìm thấy {} máy scan sẵn sàng.", raw.devices.len())
+        format!("Tìm thấy {} máy scan sẵn sàng trên Windows (WIA).", raw.devices.len())
     };
     Ok(DiscoveryResult {
         wia_service_running: raw.wia_service_running,
@@ -235,6 +338,7 @@ struct PsScanPayload {
     max_pages: u32,
     out_dir: String,
     prefix: String,
+    use_native_dialog: bool,
 }
 
 #[derive(Deserialize)]
@@ -249,7 +353,7 @@ struct PsScanResponse {
     error: Option<String>,
 }
 
-/// Dựng script PowerShell nhận tham số dạng Base64 JSON (tuyệt đối không ghép trực tiếp tên/đường dẫn).
+/// Dựng script PowerShell WIA 2.0 tương thích đa hãng (tham số truyền qua Base64 JSON an toàn).
 pub fn build_scan_script(opts: &ScanOptions, clean_prefix: &str) -> Result<String, Error> {
     let payload = PsScanPayload {
         device_id: opts.device_id.trim().to_string(),
@@ -259,6 +363,7 @@ pub fn build_scan_script(opts: &ScanOptions, clean_prefix: &str) -> Result<Strin
         max_pages: opts.max_pages,
         out_dir: opts.out_dir.display().to_string(),
         prefix: clean_prefix.to_string(),
+        use_native_dialog: opts.use_native_dialog,
     };
     let json = serde_json::to_string(&payload)
         .map_err(|e| Error::Other(format!("Không đóng gói được thông số scan: {e}")))?;
@@ -271,13 +376,71 @@ $warnings = New-Object System.Collections.Generic.List[string]
 $files = New-Object System.Collections.Generic.List[string]
 New-Item -ItemType Directory -Force -Path $cfg.outDir | Out-Null
 
+$jpgGuid = '{{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}}'
+$pngGuid = '{{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}}'
+$bmpGuid = '{{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}}'
+
+function Save-WiaAsJpeg($img, [string]$outDir, [string]$prefix, [int]$page) {{
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $fileName = ('{{0}}-{{1}}-{{2:D3}}.jpg' -f $prefix, $stamp, $page)
+  $dest = Join-Path $outDir $fileName
+  $tmp = $dest + '.tmp'
+  if (Test-Path $tmp) {{ Remove-Item -Force $tmp }}
+  try {{
+    if ([string]$img.FormatID -ne $jpgGuid) {{
+      $proc = New-Object -ComObject WIA.ImageProcess
+      $proc.Filters.Add($proc.FilterInfos.Item('Convert').FilterID)
+      $proc.Filters.Item(1).Properties.Item('FormatID').Value = $jpgGuid
+      $proc.Filters.Item(1).Properties.Item('Quality').Value = 92
+      $img = $proc.Apply($img)
+    }}
+    $img.SaveFile($tmp)
+  }} catch {{
+    # Fallback cho driver Canon/HP/Epson trả định dạng TIFF/PNG lạ: chuyển bằng System.Drawing
+    $rawTmp = $dest + '.raw.tmp'
+    if (Test-Path $rawTmp) {{ Remove-Item -Force $rawTmp }}
+    $img.SaveFile($rawTmp)
+    Add-Type -AssemblyName System.Drawing
+    $bmp = [System.Drawing.Image]::FromFile($rawTmp)
+    try {{
+      $bmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    }} finally {{
+      $bmp.Dispose()
+      if (Test-Path $rawTmp) {{ Remove-Item -Force $rawTmp }}
+    }}
+  }}
+  if (Test-Path $dest) {{
+    $dest = Join-Path $outDir ('{{0}}-{{1}}-{{2:D3}}-{{3}}.jpg' -f $prefix, $stamp, $page, [System.Guid]::NewGuid().ToString('N').Substring(0,6))
+  }}
+  Move-Item -Force $tmp $dest
+  return $dest
+}}
+
+if ($cfg.useNativeDialog) {{
+  try {{
+    $dlg = New-Object -ComObject WIA.CommonDialog
+    $img = $dlg.ShowAcquireImage(1, [int]$cfg.intent, 65536, $jpgGuid, $false, $true, $false)
+    if ($null -eq $img) {{
+      [ordered]@{{ deviceName = 'Hộp thoại Windows'; sourceUsed = 'dialog'; files = @(); warnings = @(); error = 'Đã hủy quét trong hộp thoại Windows.' }} | ConvertTo-Json -Compress
+      exit 0
+    }}
+    $saved = Save-WiaAsJpeg $img $cfg.outDir $cfg.prefix 1
+    $files.Add($saved)
+    [ordered]@{{ deviceName = 'Hộp thoại Windows WIA'; sourceUsed = 'dialog'; files = @($files); warnings = @($warnings); error = $null }} | ConvertTo-Json -Depth 4 -Compress
+    exit 0
+  }} catch {{
+    [ordered]@{{ deviceName = 'Hộp thoại Windows WIA'; sourceUsed = 'dialog'; files = @(); warnings = @(); error = 'Lỗi hộp thoại scan Windows: ' + $_.Exception.Message }} | ConvertTo-Json -Compress
+    exit 0
+  }}
+}}
+
 $mgr = New-Object -ComObject WIA.DeviceManager
 $target = $null
 foreach ($info in $mgr.DeviceInfos) {{
   if ([string]$info.DeviceID -eq [string]$cfg.deviceId) {{ $target = $info; break }}
 }}
 if ($null -eq $target) {{
-  [ordered]@{{ deviceName = ''; sourceUsed = ''; files = @(); warnings = @(); error = 'Không tìm thấy máy scan đã chọn. Hãy kiểm tra kết nối máy in.' }} | ConvertTo-Json -Compress
+  [ordered]@{{ deviceName = ''; sourceUsed = ''; files = @(); warnings = @(); error = 'Không tìm thấy máy scan đã chọn. Hãy bấm Tìm máy scan lại.' }} | ConvertTo-Json -Compress
   exit 0
 }}
 
@@ -290,32 +453,63 @@ $status = 0
 try {{ $caps = [int]$dev.Properties.Item('3086').Value }} catch {{}}
 try {{ $status = [int]$dev.Properties.Item('3087').Value }} catch {{}}
 $hasAdf = (($caps -band 1) -ne 0)
+$hasDuplex = (($caps -band 4) -ne 0)
 $adfReady = (($status -band 1) -ne 0)
 
+# Tìm mục con Flatbed và Feeder riêng (chuẩn WIA 2.0 của HP, Canon, Epson...)
+$flatbedItem = $null
+$feederItem = $null
+foreach ($it in $dev.Items) {{
+  $cat = ''
+  try {{ $cat = [string]$it.Properties.Item('4125').Value }} catch {{}}
+  if ($cat -match 'FE131934') {{ $feederItem = $it; $hasAdf = $true }}
+  if ($cat -match 'FB607B1F') {{ $flatbedItem = $it }}
+}}
+
 $useFeeder = $false
-if ($cfg.source -eq 'feeder') {{
+$useDuplex = $false
+if ($cfg.source -eq 'duplex') {{
+  $useFeeder = $true
+  $useDuplex = $true
+}} elseif ($cfg.source -eq 'feeder') {{
   $useFeeder = $true
 }} elseif ($cfg.source -eq 'auto') {{
   $useFeeder = ($hasAdf -and $adfReady)
 }}
-$sourceUsed = if ($useFeeder) {{ 'feeder' }} else {{ 'flatbed' }}
+$sourceUsed = if ($useDuplex) {{ 'duplex' }} elseif ($useFeeder) {{ 'feeder' }} else {{ 'flatbed' }}
 
+$selectVal = if ($useDuplex) {{ 5 }} elseif ($useFeeder) {{ 1 }} else {{ 2 }}
 try {{
-  $dev.Properties.Item('3088').Value = if ($useFeeder) {{ 1 }} else {{ 2 }}
+  $dev.Properties.Item('3088').Value = $selectVal
 }} catch {{
-  $warnings.Add('Máy scan không cho đổi nguồn giấy qua WIA; dùng cấu hình mặc định của máy.')
+  if ($useDuplex) {{
+    try {{
+      $dev.Properties.Item('3088').Value = 1
+      $sourceUsed = 'feeder'
+      $warnings.Add('Máy scan không hỗ trợ quét 2 mặt tự động (Duplex) qua WIA; đã chuyển sang quét 1 mặt trên khay ADF.')
+    }} catch {{
+      $warnings.Add('Máy scan không cho đổi nguồn giấy qua thuộc tính 3088; dùng cấu hình mặc định/mục con của máy.')
+    }}
+  }} else {{
+    $warnings.Add('Máy scan không cho đổi nguồn giấy qua thuộc tính 3088; dùng cấu hình mặc định/mục con của máy.')
+  }}
 }}
 if ($useFeeder) {{
   try {{ $dev.Properties.Item('3096').Value = 1 }} catch {{}}
 }}
 
-$item = $dev.Items.Item(1)
-try {{ $item.Properties.Item('6146').Value = [int]$cfg.intent }} catch {{ $warnings.Add('Không chỉnh được chế độ màu; dùng mặc định.') }}
-try {{ $item.Properties.Item('6147').Value = [int]$cfg.dpi }} catch {{ $warnings.Add('Không chỉnh được DPI ngang; dùng mặc định.') }}
+$item = if ($useFeeder -and $null -ne $feederItem) {{
+  $feederItem
+}} elseif ((-not $useFeeder) -and $null -ne $flatbedItem) {{
+  $flatbedItem
+}} else {{
+  $dev.Items.Item(1)
+}}
+
+try {{ $item.Properties.Item('6146').Value = [int]$cfg.intent }} catch {{ $warnings.Add('Không chỉnh được chế độ màu; dùng mặc định của máy.') }}
+try {{ $item.Properties.Item('6147').Value = [int]$cfg.dpi }} catch {{ $warnings.Add('Không chỉnh được DPI ngang; dùng mặc định của máy.') }}
 try {{ $item.Properties.Item('6148').Value = [int]$cfg.dpi }} catch {{}}
 
-$jpgGuid = '{{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}}'
-$bmpGuid = '{{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}}'
 $limit = if ($useFeeder) {{ [int]$cfg.maxPages }} else {{ 1 }}
 
 for ($page = 1; $page -le $limit; $page++) {{
@@ -324,45 +518,38 @@ for ($page = 1; $page -le $limit; $page++) {{
     try {{
       $img = $item.Transfer($jpgGuid)
     }} catch {{
-      # Brother MFC-L2701 WIA thường chỉ hỗ trợ Transfer BMP gốc rồi chuyển sang JPEG
-      $img = $item.Transfer($bmpGuid)
+      try {{
+        $img = $item.Transfer($pngGuid)
+      }} catch {{
+        try {{
+          $img = $item.Transfer($bmpGuid)
+        }} catch {{
+          $img = $item.Transfer()
+        }}
+      }}
     }}
   }} catch {{
     $hr = $_.Exception.HResult
-    # 0x80210003 = WIA_ERROR_PAPER_EMPTY (hết giấy trên khay ADF)
-    if ($useFeeder -and $page -gt 1 -and ($hr -eq -2145320957 -or $_.Exception.Message -match 'paper|empty|feeder|0x80210003')) {{
+    # 0x80210003 = WIA_ERROR_PAPER_EMPTY (-2145320957), 0x80210015 = no more pages
+    if ($useFeeder -and $page -gt 1 -and ($hr -eq -2145320957 -or $hr -eq -2145320939 -or $_.Exception.Message -match 'paper|empty|feeder|0x80210003|0x80210015')) {{
       break
     }}
+    $friendly = $_.Exception.Message
+    if ($hr -eq -2145320958) {{ $friendly = 'Máy scan báo kẹt giấy (WIA_ERROR_PAPER_JAM). Hãy gỡ giấy và thử lại.' }}
+    elseif ($hr -eq -2145320957) {{ $friendly = 'Khay nạp giấy (ADF) đang trống. Hãy đặt giấy hoặc chọn Mặt kính.' }}
+    elseif ($hr -eq -2145320954) {{ $friendly = 'Máy scan đang bận hoặc đang làm nóng. Chờ vài giây rồi bấm Scan lại.' }}
+    elseif ($hr -eq -2145320955) {{ $friendly = 'Máy scan đang tắt hoặc mất kết nối (Offline).' }}
     if ($files.Count -gt 0) {{
-      $warnings.Add('Dừng quét khay ADF ở trang ' + $page + ': ' + $_.Exception.Message)
+      $warnings.Add('Dừng quét khay ADF ở trang ' + $page + ': ' + $friendly)
       break
     }}
-    [ordered]@{{ deviceName = $devName; sourceUsed = $sourceUsed; files = @(); warnings = @($warnings); error = 'Không quét được từ máy scan: ' + $_.Exception.Message }} | ConvertTo-Json -Compress
+    [ordered]@{{ deviceName = $devName; sourceUsed = $sourceUsed; files = @(); warnings = @($warnings); error = 'Không quét được: ' + $friendly }} | ConvertTo-Json -Compress
     exit 0
   }}
 
   if ($null -eq $img) {{ break }}
-
-  # Chuyển về JPEG chuẩn chất lượng 92 nếu ảnh trả về là BMP/PNG
-  if ([string]$img.FormatID -ne $jpgGuid) {{
-    $proc = New-Object -ComObject WIA.ImageProcess
-    $proc.Filters.Add($proc.FilterInfos.Item('Convert').FilterID)
-    $proc.Filters.Item(1).Properties.Item('FormatID').Value = $jpgGuid
-    $proc.Filters.Item(1).Properties.Item('Quality').Value = 92
-    $img = $proc.Apply($img)
-  }}
-
-  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-  $fileName = ('{{0}}-{{1}}-{{2:D3}}.jpg' -f $cfg.prefix, $stamp, $page)
-  $dest = Join-Path $cfg.outDir $fileName
-  $tmp = $dest + '.tmp'
-  if (Test-Path $tmp) {{ Remove-Item -Force $tmp }}
-  $img.SaveFile($tmp)
-  if (Test-Path $dest) {{
-    $dest = Join-Path $cfg.outDir ('{{0}}-{{1}}-{{2:D3}}-{{3}}.jpg' -f $cfg.prefix, $stamp, $page, [System.Guid]::NewGuid().ToString('N').Substring(0,6))
-  }}
-  Move-Item -Force $tmp $dest
-  $files.Add($dest)
+  $saved = Save-WiaAsJpeg $img $cfg.outDir $cfg.prefix $page
+  $files.Add($saved)
 
   if (-not $useFeeder) {{ break }}
 }}
@@ -380,10 +567,21 @@ for ($page = 1; $page -le $limit; $page++) {{
 
 pub fn scan_document(
     runner: &dyn ScriptRunner,
+    device: &ScannerDevice,
     opts: &ScanOptions,
     cancel: &CancelToken,
 ) -> Result<ScanResult, Error> {
     let prefix = validate_options(opts)?;
+    if device.backend == "escl" {
+        let host = device
+            .host
+            .as_deref()
+            .ok_or_else(|| Error::Other("Thiếu địa chỉ IP máy scan mạng eSCL.".into()))?;
+        let port = device.port.unwrap_or(80);
+        let (source_used, files, warnings) =
+            escl::scan_escl(host, port, opts, &prefix, cancel)?;
+        return finalize_scan_result(&device.name, &source_used, &files, warnings, opts, &prefix);
+    }
     let script = build_scan_script(opts, &prefix)?;
     let out = runner.run(&script, cancel)?;
     parse_scan_output(&out.output, opts, &prefix)
@@ -411,32 +609,60 @@ pub fn parse_scan_output(
                 .into(),
         ));
     }
+    let paths: Vec<PathBuf> = resp.files.iter().map(PathBuf::from).collect();
+    finalize_scan_result(
+        &resp.device_name,
+        &resp.source_used,
+        &paths,
+        resp.warnings,
+        opts,
+        clean_prefix,
+    )
+}
 
-    let mut pages = Vec::with_capacity(resp.files.len());
-    let mut jpeg_paths = Vec::with_capacity(resp.files.len());
-    for (idx, file_str) in resp.files.iter().enumerate() {
-        let p = PathBuf::from(file_str);
-        let meta = std::fs::metadata(&p)
+fn finalize_scan_result(
+    device_name: &str,
+    source_used: &str,
+    jpeg_paths: &[PathBuf],
+    mut warnings: Vec<String>,
+    opts: &ScanOptions,
+    clean_prefix: &str,
+) -> Result<ScanResult, Error> {
+    let clock = local_time::now().clock();
+    let mut pages = Vec::with_capacity(jpeg_paths.len());
+    for (idx, p) in jpeg_paths.iter().enumerate() {
+        let meta = fs::metadata(p)
             .map_err(|e| Error::Other(format!("Không đọc được tệp trang {}: {e}", idx + 1)))?;
-        let digest = sha256::hex_of_file(&p)
+        let digest = sha256::hex_of_file(p)
             .map_err(|e| Error::Other(format!("Không tính được SHA-256 trang {}: {e}", idx + 1)))?;
+        let bytes = fs::read(p).unwrap_or_default();
+        let (width, height) = jpeg_pdf::jpeg_dimensions(&bytes).unwrap_or((0, 0));
+        let file_name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("trang-{}.jpg", idx + 1));
         pages.push(ScannedPage {
+            id: random_hex(6).unwrap_or_else(|_| format!("p{}", idx + 1)),
             page_num: (idx + 1) as u32,
+            file_name,
             path: p.display().to_string(),
+            width,
+            height,
             size_bytes: meta.len(),
             sha256: digest,
+            source_used: source_used.to_string(),
+            dpi: opts.dpi,
+            color_mode: opts.color.label().to_string(),
+            review_status: "pending".to_string(),
+            scanned_at: clock.clone(),
         });
-        jpeg_paths.push(p);
     }
 
-    let mut warnings = resp.warnings;
     let pdf_path = if opts.export_pdf {
-        match jpeg_pdf::pack_jpegs_to_pdf(&jpeg_paths, &opts.out_dir, clean_prefix) {
+        match jpeg_pdf::pack_jpegs_to_pdf(jpeg_paths, &opts.out_dir, clean_prefix) {
             Ok(p) => Some(p.display().to_string()),
             Err(e) => {
-                warnings.push(format!(
-                    "Đã lưu ảnh scan nhưng chưa ghép được PDF: {e}"
-                ));
+                warnings.push(format!("Đã lưu ảnh scan nhưng chưa ghép được PDF: {e}"));
                 None
             }
         }
@@ -445,12 +671,29 @@ pub fn parse_scan_output(
     };
 
     Ok(ScanResult {
-        device_name: resp.device_name,
-        source_used: resp.source_used,
+        device_name: device_name.to_string(),
+        source_used: source_used.to_string(),
+        out_dir: opts.out_dir.display().to_string(),
+        name_prefix: clean_prefix.to_string(),
         pages,
         pdf_path,
         warnings,
     })
+}
+
+/// Đọc ảnh JPEG của một trang scan sang dạng `data:image/jpeg;base64,...` để hiển thị xem trước.
+pub fn encode_jpeg_data_url(path: &Path) -> Result<String, Error> {
+    let meta = fs::metadata(path)
+        .map_err(|e| Error::Other(format!("Không đọc được tệp ảnh xem trước: {e}")))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(Error::Other("Tệp ảnh xem trước không tồn tại.".into()));
+    }
+    if meta.len() > 25 * 1024 * 1024 {
+        return Err(Error::Other("Ảnh quá lớn (>25 MB) để xem trước trực tiếp.".into()));
+    }
+    let bytes = fs::read(path)
+        .map_err(|e| Error::Other(format!("Lỗi đọc ảnh xem trước: {e}")))?;
+    Ok(format!("data:image/jpeg;base64,{}", base64_encode(&bytes)))
 }
 
 pub fn default_scan_dir() -> PathBuf {
@@ -458,7 +701,7 @@ pub fn default_scan_dir() -> PathBuf {
 }
 
 /// Mã hóa Base64 chuẩn RFC 4648 (thuần Rust, không cần crate ngoài).
-fn base64_encode(input: &[u8]) -> String {
+pub(crate) fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -482,7 +725,6 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Kiểm tra đường dẫn có tồn tại trên đĩa không (tiện cho cầu nối UI).
 pub fn is_existing_file(path: &Path) -> bool {
     path.is_file()
 }
@@ -506,20 +748,25 @@ mod tests {
     }
 
     #[test]
-    fn discovers_brother_2701_adf_and_flatbed() {
-        let json = r#"{"wiaServiceRunning":true,"devices":[{"id":"{6BDD1FC6-810F-11D0-BEC7-08002BE2092F}\\0001","name":"Brother MFC-L2701DW LAN","manufacturer":"Brother","description":"Brother MFC-L2701DW","isBrother":true,"supportsAdf":true,"supportsFlatbed":true,"adfReady":true}]}"#;
+    fn discovers_multiple_brands_and_detects_vendors() {
+        let json = r#"{"wiaServiceRunning":true,"devices":[
+            {"id":"dev-1","name":"Brother MFC-L2701DW LAN","manufacturer":"Brother","description":"Brother","isBrother":true,"supportsAdf":true,"supportsFlatbed":true,"supportsDuplex":false,"adfReady":true},
+            {"id":"dev-2","name":"HP LaserJet Pro MFP M428fdw","manufacturer":"Hewlett-Packard","description":"HP","isBrother":false,"supportsAdf":true,"supportsFlatbed":true,"supportsDuplex":true,"adfReady":false},
+            {"id":"dev-3","name":"Canon CanoScan LiDE 400","manufacturer":"Canon Inc.","description":"Canon","isBrother":false,"supportsAdf":false,"supportsFlatbed":true,"supportsDuplex":false,"adfReady":false}
+        ]}"#;
         let res = discover(&FakeRunner(json.into()), &CancelToken::new()).unwrap();
-        assert!(res.wia_service_running);
-        assert_eq!(res.devices.len(), 1);
-        assert!(res.devices[0].is_brother);
-        assert!(res.devices[0].supports_adf);
-        assert!(res.devices[0].adf_ready);
+        assert_eq!(res.devices.len(), 3);
+        assert_eq!(res.devices[0].vendor, "Brother");
+        assert_eq!(res.devices[1].vendor, "HP");
+        assert!(res.devices[1].supports_duplex);
+        assert_eq!(res.devices[2].vendor, "Canon");
+        assert!(!res.devices[2].supports_adf);
     }
 
     #[test]
     fn validates_dpi_and_page_bounds() {
         let mut opts = ScanOptions {
-            device_id: "dev-brother".into(),
+            device_id: "dev-any".into(),
             source: ScanSource::Auto,
             color: ColorMode::Color,
             dpi: 999,
@@ -527,6 +774,7 @@ mod tests {
             out_dir: PathBuf::from("/tmp"),
             name_prefix: "HopDong".into(),
             export_pdf: true,
+            use_native_dialog: false,
         };
         assert!(validate_options(&opts).is_err());
         opts.dpi = 300;
@@ -534,43 +782,62 @@ mod tests {
     }
 
     #[test]
-    fn scans_multipage_brother_adf_and_exports_pdf() {
+    fn scans_multipage_populates_dimensions_and_review_metadata() {
         let dir = std::env::temp_dir().join(format!("pctool-scan-test-{}", random_hex(6).unwrap()));
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
         jpg.extend_from_slice(&1700u16.to_be_bytes());
         jpg.extend_from_slice(&1200u16.to_be_bytes());
         jpg.extend_from_slice(&[0x03, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
         let p1 = dir.join("scan-001.jpg");
         let p2 = dir.join("scan-002.jpg");
-        std::fs::write(&p1, &jpg).unwrap();
-        std::fs::write(&p2, &jpg).unwrap();
+        fs::write(&p1, &jpg).unwrap();
+        fs::write(&p2, &jpg).unwrap();
 
         let fake_out = serde_json::json!({
-            "deviceName": "Brother MFC-L2701D",
-            "sourceUsed": "feeder",
+            "deviceName": "Canon imageFORMULA DR-C225",
+            "sourceUsed": "duplex",
             "files": [p1.display().to_string(), p2.display().to_string()],
             "warnings": [],
             "error": null
         })
         .to_string();
+        let dev = ScannerDevice {
+            id: "dev-canon".into(),
+            name: "Canon imageFORMULA DR-C225".into(),
+            manufacturer: "Canon".into(),
+            vendor: "Canon".into(),
+            description: "Canon".into(),
+            backend: "wia".into(),
+            connection: "USB".into(),
+            host: None,
+            port: None,
+            is_brother: false,
+            supports_adf: true,
+            supports_flatbed: false,
+            supports_duplex: true,
+            adf_ready: true,
+        };
         let opts = ScanOptions {
-            device_id: "dev-brother".into(),
-            source: ScanSource::Feeder,
+            device_id: dev.id.clone(),
+            source: ScanSource::Duplex,
             color: ColorMode::Color,
             dpi: 300,
-            max_pages: 35,
+            max_pages: 50,
             out_dir: dir.clone(),
-            name_prefix: "TaiLieuBrother".into(),
+            name_prefix: "HoSo".into(),
             export_pdf: true,
+            use_native_dialog: false,
         };
-        let res = scan_document(&FakeRunner(fake_out), &opts, &CancelToken::new()).unwrap();
-        assert_eq!(res.device_name, "Brother MFC-L2701D");
-        assert_eq!(res.source_used, "feeder");
+        let res = scan_document(&FakeRunner(fake_out), &dev, &opts, &CancelToken::new()).unwrap();
         assert_eq!(res.pages.len(), 2);
+        assert_eq!(res.pages[0].width, 1200);
+        assert_eq!(res.pages[0].height, 1700);
+        assert_eq!(res.pages[0].review_status, "pending");
+        assert!(encode_jpeg_data_url(&p1).unwrap().starts_with("data:image/jpeg;base64,"));
         let pdf = PathBuf::from(res.pdf_path.unwrap());
         assert!(pdf.is_file());
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
