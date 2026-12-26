@@ -184,8 +184,14 @@
     "allow-bo-file-gui-dt",
     "allow-mo-thu-muc-nhan-dt",
     "allow-quet-may-scan",
+    "allow-ds-may-scan",
+    "allow-them-may-scan-mang",
     "allow-thuc-hien-scan",
     "allow-ket-qua-scan-gan-nhat",
+    "allow-xem-anh-trang-scan",
+    "allow-danh-gia-trang-scan",
+    "allow-sap-xep-trang-scan",
+    "allow-xuat-pdf-ban-scan",
     "allow-thu-muc-scan-mac-dinh",
     "allow-gui-ban-scan-sang-dt"
   ]

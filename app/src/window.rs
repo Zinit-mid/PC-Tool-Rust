@@ -1950,6 +1950,20 @@ fn quet_may_scan(
 }
 
 #[tauri::command]
+fn ds_may_scan(state: State<'_, AppState>) -> Vec<pctool_core::scanner::ScannerDevice> {
+    scanner::cached_devices(&state)
+}
+
+#[tauri::command]
+fn them_may_scan_mang(
+    state: State<'_, AppState>,
+    ip: String,
+    cong: Option<u16>,
+) -> Result<Vec<pctool_core::scanner::ScannerDevice>, String> {
+    scanner::add_network_scanner(&state, ip, cong)
+}
+
+#[tauri::command]
 fn thuc_hien_scan(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1964,6 +1978,41 @@ fn ket_qua_scan_gan_nhat(
     state: State<'_, AppState>,
 ) -> Option<pctool_core::scanner::ScanResult> {
     scanner::last_result(&state)
+}
+
+#[tauri::command]
+fn xem_anh_trang_scan(
+    state: State<'_, AppState>,
+    ma_trang: String,
+) -> Result<scanner::PagePreviewView, String> {
+    scanner::preview_page(&state, &ma_trang)
+}
+
+#[tauri::command]
+fn danh_gia_trang_scan(
+    state: State<'_, AppState>,
+    ma_trang: String,
+    trang_thai: String,
+) -> Result<pctool_core::scanner::ScanResult, String> {
+    scanner::mark_page_status(&state, &ma_trang, &trang_thai)
+}
+
+#[tauri::command]
+fn sap_xep_trang_scan(
+    state: State<'_, AppState>,
+    ma_trang: String,
+    thao_tac: String,
+) -> Result<pctool_core::scanner::ScanResult, String> {
+    scanner::edit_page_order(&state, &ma_trang, &thao_tac)
+}
+
+#[tauri::command]
+fn xuat_pdf_ban_scan(
+    state: State<'_, AppState>,
+    ten_file: Option<String>,
+    bo_trang_loi: Option<bool>,
+) -> Result<pctool_core::scanner::ScanResult, String> {
+    scanner::export_review_pdf(&state, ten_file, bo_trang_loi.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -2243,8 +2292,14 @@ pub fn run() {
             bo_file_gui_dt,
             mo_thu_muc_nhan_dt,
             quet_may_scan,
+            ds_may_scan,
+            them_may_scan_mang,
             thuc_hien_scan,
             ket_qua_scan_gan_nhat,
+            xem_anh_trang_scan,
+            danh_gia_trang_scan,
+            sap_xep_trang_scan,
+            xuat_pdf_ban_scan,
             thu_muc_scan_mac_dinh,
             gui_ban_scan_sang_dt,
         ])

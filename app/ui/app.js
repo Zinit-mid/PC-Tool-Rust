@@ -315,7 +315,7 @@ const PAGES = {
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Xem file, đọc chữ (OCR), chuyển Word ↔ PDF, tách trang, ghép file và xoay PDF.", render: renderPdf },
-  scanner: { name: "Scan từ máy in", desc: "Kết nối máy in đa năng / máy scan (Brother MFC-L2701D/DW, WIA 2.0), quét mặt kính hoặc khay ADF và ghép PDF.", render: renderScanner },
+  scanner: { name: "Scan từ máy in / máy scan", desc: "Hỗ trợ đa hãng (HP, Canon, Epson, Brother, Ricoh, Xerox, Kyocera, Fujitsu...) qua USB/WIA và Wi-Fi eSCL; có bảng kiểm tra xem trước và scan lại từng trang.", render: renderScanner },
   connect: { name: "Kết nối điện thoại", desc: "Truyền PDF và ảnh 2 chiều với CAMSCAN Android trong mạng LAN / Wi-Fi qua mã QR.", render: renderConnect },
   github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
   gmail: { name: "Dọn dẹp Gmail", desc: "Quét và chuyển thư quảng cáo / rác vào Thùng rác Gmail, dọn Thùng rác (có khóa Vault).", render: renderGmail },

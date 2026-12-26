@@ -1,13 +1,14 @@
-//! Cầu nối màn hình "Scan từ máy in" (WIA 2.0, tối ưu Brother MFC-L2701D/DW).
+//! Cầu nối màn hình "Scan tài liệu" đa hãng (WIA 2.0 + eSCL mạng LAN) và bảng kiểm tra sau scan.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use pctool_core::scanner::{
-    self, ColorMode, DiscoveryResult, ScanOptions, ScanResult, ScanSource, ScannerDevice,
+    self, ColorMode, DiscoveryResult, ScanOptions, ScanResult, ScanSource, ScannedPage,
+    ScannerDevice, escl, jpeg_pdf,
 };
 use pctool_core::system::ScriptRunner;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::findings::read_output;
 use super::jobs::{EventSink, JobKind};
@@ -16,7 +17,7 @@ use super::{AppState, lock};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanForm {
-    pub device_index: usize,
+    pub device_index: Option<usize>,
     pub source: String,
     pub color: String,
     pub dpi: u32,
@@ -24,14 +25,42 @@ pub struct ScanForm {
     pub out_dir: Option<String>,
     pub name_prefix: Option<String>,
     pub export_pdf: Option<bool>,
+    pub use_native_dialog: Option<bool>,
+    /// `true`: nối thêm các trang mới vào bảng kết quả hiện tại.
+    pub append: Option<bool>,
+    /// Nếu có giá trị: scan lại đúng 1 trang và thay thế vào vị trí trang có `id` này.
+    pub replace_page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagePreviewView {
+    pub page: ScannedPage,
+    pub data_url: String,
 }
 
 pub fn default_dir() -> String {
     scanner::default_scan_dir().display().to_string()
 }
 
+pub fn cached_devices(state: &AppState) -> Vec<ScannerDevice> {
+    lock(&state.scanner_devices).clone()
+}
+
 pub fn last_result(state: &AppState) -> Option<ScanResult> {
     lock(&state.scanner_last).clone()
+}
+
+pub fn add_network_scanner(
+    state: &AppState,
+    ip: String,
+    port: Option<u16>,
+) -> Result<Vec<ScannerDevice>, String> {
+    let dev = escl::probe_escl(&ip, port).map_err(|e| e.to_string())?;
+    let mut devs = lock(&state.scanner_devices);
+    devs.retain(|d| d.id != dev.id);
+    devs.push(dev);
+    Ok(devs.clone())
 }
 
 pub fn start_discover(
@@ -45,9 +74,21 @@ pub fn start_discover(
         JobKind::ReadOnly,
         "Tìm máy scan",
         move |progress, cancel| {
-            progress("Đang dò máy scan WIA 2.0 (Brother MFC-L2701 / USB / Wi-Fi)...");
-            let res: Result<DiscoveryResult, _> = scanner::discover(run.as_ref(), cancel).map(|d| {
-                *lock(&slot) = d.devices.clone();
+            progress("Đang dò tất cả máy scan WIA 2.0 trên Windows (HP, Canon, Epson, Brother, Ricoh...)...");
+            let res: Result<DiscoveryResult, _> = scanner::discover(run.as_ref(), cancel).map(|mut d| {
+                // Giữ lại các máy mạng eSCL mà người dùng đã thêm thủ công trước đó
+                let mut guard = lock(&slot);
+                let existing_escl: Vec<ScannerDevice> = guard
+                    .iter()
+                    .filter(|x| x.backend == "escl")
+                    .cloned()
+                    .collect();
+                for net_dev in existing_escl {
+                    if !d.devices.iter().any(|x| x.id == net_dev.id) {
+                        d.devices.push(net_dev);
+                    }
+                }
+                *guard = d.devices.clone();
                 d
             });
             read_output(res, "Đã quét danh sách máy scan.")
@@ -61,16 +102,46 @@ pub fn start_scan(
     run: Arc<dyn ScriptRunner>,
     form: ScanForm,
 ) -> Result<u64, String> {
-    let device: ScannerDevice = {
+    let use_dialog = form.use_native_dialog.unwrap_or(false);
+    let device: ScannerDevice = if use_dialog {
+        ScannerDevice {
+            id: "wia-dialog".into(),
+            name: "Hộp thoại chuẩn Windows WIA".into(),
+            manufacturer: "Windows".into(),
+            vendor: "Windows".into(),
+            description: "Chọn máy trực tiếp từ hộp thoại Windows".into(),
+            backend: "wia".into(),
+            connection: "Hộp thoại Windows".into(),
+            host: None,
+            port: None,
+            is_brother: false,
+            supports_adf: false,
+            supports_flatbed: true,
+            supports_duplex: false,
+            adf_ready: false,
+        }
+    } else {
+        let idx = form
+            .device_index
+            .ok_or_else(|| "Chưa chọn máy scan. Hãy bấm 'Tìm máy scan' hoặc thêm máy mạng eSCL trước.".to_string())?;
         let devs = lock(&state.scanner_devices);
-        devs.get(form.device_index)
+        devs.get(idx)
             .cloned()
-            .ok_or_else(|| "Chưa thấy máy scan đã chọn. Hãy bấm 'Tìm máy scan' trước.".to_string())?
+            .ok_or_else(|| "Không thấy máy scan đã chọn. Hãy bấm 'Tìm máy scan' lại.".to_string())?
     };
+
+    let replace_id = form
+        .replace_page_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let append_mode = form.append.unwrap_or(false);
 
     let source = match form.source.as_str() {
         "flatbed" => ScanSource::Flatbed,
         "feeder" => ScanSource::Feeder,
+        "duplex" => ScanSource::Duplex,
         _ => ScanSource::Auto,
     };
     let color = match form.color.as_str() {
@@ -85,44 +156,221 @@ pub fn start_scan(
         .map(PathBuf::from)
         .unwrap_or_else(scanner::default_scan_dir);
 
+    let is_single_replace = replace_id.is_some();
     let opts = ScanOptions {
         device_id: device.id.clone(),
-        source,
+        source: if is_single_replace && source == ScanSource::Duplex {
+            ScanSource::Feeder
+        } else {
+            source
+        },
         color,
         dpi: form.dpi,
-        max_pages: form.max_pages.unwrap_or(35).clamp(1, scanner::MAX_SCAN_PAGES),
+        max_pages: if is_single_replace {
+            1
+        } else {
+            form.max_pages.unwrap_or(35).clamp(1, scanner::MAX_SCAN_PAGES)
+        },
         out_dir,
         name_prefix: form.name_prefix.unwrap_or_else(|| "Scan".into()),
-        export_pdf: form.export_pdf.unwrap_or(true),
+        // Khi nối thêm hoặc thay trang, ta sẽ ghép lại PDF sau khi gộp bảng
+        export_pdf: if is_single_replace || append_mode {
+            false
+        } else {
+            form.export_pdf.unwrap_or(true)
+        },
+        use_native_dialog: use_dialog,
     };
     scanner::validate_options(&opts).map_err(|e| e.to_string())?;
 
     let last_slot = Arc::clone(&state.scanner_last);
     let out_slot = Arc::clone(&state.last_output);
     let dev_label = device.name.clone();
+    let title = if is_single_replace {
+        "Scan lại trang"
+    } else if append_mode {
+        "Scan thêm trang"
+    } else {
+        "Scan tài liệu"
+    };
 
     state.jobs.start_timed(
         sink,
         JobKind::ReadOnly,
-        "Scan tài liệu",
+        title,
         move |progress, cancel| {
             progress(&format!("Đang quét từ {dev_label}..."));
-            let res = scanner::scan_document(run.as_ref(), &opts, cancel).map(|result| {
-                if let Some(pdf) = &result.pdf_path {
+            let res = scanner::scan_document(run.as_ref(), &device, &opts, cancel).map(|fresh| {
+                let mut guard = lock(&last_slot);
+                let final_res = if let Some(ref rid) = replace_id {
+                    if let (Some(existing), Some(new_page)) = (guard.as_mut(), fresh.pages.into_iter().next()) {
+                        if let Some(slot_page) = existing.pages.iter_mut().find(|p| p.id == *rid) {
+                            let old_num = slot_page.page_num;
+                            *slot_page = ScannedPage {
+                                page_num: old_num,
+                                ..new_page
+                            };
+                        } else {
+                            existing.pages.push(new_page);
+                        }
+                        renumber_pages(&mut existing.pages);
+                        existing.pdf_path = None; // Cần xuất lại PDF sau khi thay trang
+                        existing.warnings.extend(fresh.warnings);
+                        existing.clone()
+                    } else {
+                        guard.clone().unwrap_or(ScanResult {
+                            device_name: fresh.device_name,
+                            source_used: fresh.source_used,
+                            out_dir: fresh.out_dir,
+                            name_prefix: fresh.name_prefix,
+                            pages: Vec::new(),
+                            pdf_path: None,
+                            warnings: fresh.warnings,
+                        })
+                    }
+                } else if append_mode {
+                    if let Some(existing) = guard.as_mut() {
+                        existing.pages.extend(fresh.pages);
+                        renumber_pages(&mut existing.pages);
+                        existing.pdf_path = None;
+                        existing.warnings.extend(fresh.warnings);
+                        existing.clone()
+                    } else {
+                        *guard = Some(fresh.clone());
+                        fresh
+                    }
+                } else {
+                    *guard = Some(fresh.clone());
+                    fresh
+                };
+
+                if let Some(pdf) = &final_res.pdf_path {
                     *lock(&out_slot) = Some(PathBuf::from(pdf));
-                } else if let Some(first) = result.pages.first() {
+                } else if let Some(first) = final_res.pages.first() {
                     *lock(&out_slot) = Some(PathBuf::from(&first.path));
                 }
-                *lock(&last_slot) = Some(result.clone());
-                result
+                final_res
             });
-            read_output(res, "Đã scan xong tài liệu.")
+            read_output(res, "Đã scan xong. Hãy nhấp vào từng dòng trong bảng để kiểm tra.")
         },
     )
 }
 
+pub fn preview_page(state: &AppState, page_id: &str) -> Result<PagePreviewView, String> {
+    let page = {
+        let guard = lock(&state.scanner_last);
+        let res = guard
+            .as_ref()
+            .ok_or_else(|| "Chưa có bản scan nào để xem trước.".to_string())?;
+        res.pages
+            .iter()
+            .find(|p| p.id == page_id.trim())
+            .cloned()
+            .ok_or_else(|| "Không tìm thấy trang scan đã chọn.".to_string())?
+    };
+    let data_url = scanner::encode_jpeg_data_url(&PathBuf::from(&page.path))
+        .map_err(|e| e.to_string())?;
+    Ok(PagePreviewView { page, data_url })
+}
+
+pub fn mark_page_status(
+    state: &AppState,
+    page_id: &str,
+    status: &str,
+) -> Result<ScanResult, String> {
+    let clean = match status.trim() {
+        "ok" => "ok",
+        "rescan" => "rescan",
+        "pending" => "pending",
+        _ => return Err("Trạng thái đánh giá không hợp lệ.".into()),
+    };
+    let mut guard = lock(&state.scanner_last);
+    let res = guard
+        .as_mut()
+        .ok_or_else(|| "Chưa có bản scan nào.".to_string())?;
+    let page = res
+        .pages
+        .iter_mut()
+        .find(|p| p.id == page_id.trim())
+        .ok_or_else(|| "Không tìm thấy trang cần đánh giá.".to_string())?;
+    page.review_status = clean.to_string();
+    Ok(res.clone())
+}
+
+pub fn edit_page_order(
+    state: &AppState,
+    page_id: &str,
+    action: &str,
+) -> Result<ScanResult, String> {
+    let mut guard = lock(&state.scanner_last);
+    let res = guard
+        .as_mut()
+        .ok_or_else(|| "Chưa có bản scan nào.".to_string())?;
+    let Some(idx) = res.pages.iter().position(|p| p.id == page_id.trim()) else {
+        return Err("Không tìm thấy trang đã chọn.".into());
+    };
+    match action.trim() {
+        "up" if idx > 0 => res.pages.swap(idx, idx - 1),
+        "down" if idx + 1 < res.pages.len() => res.pages.swap(idx, idx + 1),
+        "delete" => {
+            res.pages.remove(idx);
+        }
+        "up" | "down" => {}
+        _ => return Err("Thao tác sắp xếp trang không hợp lệ.".into()),
+    }
+    renumber_pages(&mut res.pages);
+    res.pdf_path = None; // Thay đổi danh sách -> cần xuất lại PDF
+    Ok(res.clone())
+}
+
+pub fn export_review_pdf(
+    state: &AppState,
+    name_prefix: Option<String>,
+    skip_rescan: bool,
+) -> Result<ScanResult, String> {
+    let (paths, out_dir, stem) = {
+        let guard = lock(&state.scanner_last);
+        let res = guard
+            .as_ref()
+            .ok_or_else(|| "Chưa có trang scan nào để xuất PDF.".to_string())?;
+        let selected: Vec<PathBuf> = res
+            .pages
+            .iter()
+            .filter(|p| !skip_rescan || p.review_status != "rescan")
+            .map(|p| PathBuf::from(&p.path))
+            .collect();
+        if selected.is_empty() {
+            return Err("Không có trang hợp lệ nào để xuất PDF.".into());
+        }
+        let stem = name_prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&res.name_prefix)
+            .to_string();
+        let out_dir = if res.out_dir.is_empty() {
+            scanner::default_scan_dir()
+        } else {
+            PathBuf::from(&res.out_dir)
+        };
+        (selected, out_dir, stem)
+    };
+
+    let pdf_path = jpeg_pdf::pack_jpegs_to_pdf(&paths, &out_dir, &stem).map_err(|e| e.to_string())?;
+    *lock(&state.last_output) = Some(pdf_path.clone());
+
+    let mut guard = lock(&state.scanner_last);
+    let res = guard
+        .as_mut()
+        .ok_or_else(|| "Phiên scan đã thay đổi.".to_string())?;
+    res.pdf_path = Some(pdf_path.display().to_string());
+    Ok(res.clone())
+}
+
 /// Đưa bản scan gần nhất (PDF nếu có, hoặc các ảnh trang) thẳng vào hàng đợi gửi sang điện thoại CamScan.
-pub fn send_last_to_phone(state: &AppState) -> Result<pctool_core::connect::ConnectStatusView, String> {
+pub fn send_last_to_phone(
+    state: &AppState,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
     let last = lock(&state.scanner_last)
         .clone()
         .ok_or_else(|| "Chưa có bản scan gần nhất để gửi sang điện thoại.".to_string())?;
@@ -140,4 +388,95 @@ pub fn send_last_to_phone(state: &AppState) -> Result<pctool_core::connect::Conn
         }
     }
     Ok(state.connect.status())
+}
+
+fn renumber_pages(pages: &mut [ScannedPage]) {
+    for (i, p) in pages.iter_mut().enumerate() {
+        p.page_num = (i + 1) as u32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::test_support::{FakeRestorePoints, TempDir};
+    use pctool_core::framework::SettingsService;
+
+    #[test]
+    fn review_table_preview_mark_reorder_and_export_pdf() {
+        let tmp = TempDir::new("scanner-review");
+        let state = AppState::new(
+            Arc::new(SettingsService::open(tmp.0.join("settings.json"))),
+            Arc::new(FakeRestorePoints::default()),
+        );
+        let dir = tmp.0.join("out");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+        jpg.extend_from_slice(&1700u16.to_be_bytes());
+        jpg.extend_from_slice(&1200u16.to_be_bytes());
+        jpg.extend_from_slice(&[0x03, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+        let p1 = dir.join("p1.jpg");
+        let p2 = dir.join("p2.jpg");
+        std::fs::write(&p1, &jpg).unwrap();
+        std::fs::write(&p2, &jpg).unwrap();
+
+        *lock(&state.scanner_last) = Some(ScanResult {
+            device_name: "HP MFP".into(),
+            source_used: "feeder".into(),
+            out_dir: dir.display().to_string(),
+            name_prefix: "KiemTra".into(),
+            pages: vec![
+                ScannedPage {
+                    id: "id-1".into(),
+                    page_num: 1,
+                    file_name: "p1.jpg".into(),
+                    path: p1.display().to_string(),
+                    width: 1200,
+                    height: 1700,
+                    size_bytes: jpg.len() as u64,
+                    sha256: "AA".into(),
+                    source_used: "feeder".into(),
+                    dpi: 300,
+                    color_mode: "Màu".into(),
+                    review_status: "pending".into(),
+                    scanned_at: "10:00:00".into(),
+                },
+                ScannedPage {
+                    id: "id-2".into(),
+                    page_num: 2,
+                    file_name: "p2.jpg".into(),
+                    path: p2.display().to_string(),
+                    width: 1200,
+                    height: 1700,
+                    size_bytes: jpg.len() as u64,
+                    sha256: "BB".into(),
+                    source_used: "feeder".into(),
+                    dpi: 300,
+                    color_mode: "Màu".into(),
+                    review_status: "pending".into(),
+                    scanned_at: "10:00:02".into(),
+                },
+            ],
+            pdf_path: None,
+            warnings: Vec::new(),
+        });
+
+        let preview = preview_page(&state, "id-1").unwrap();
+        assert!(preview.data_url.starts_with("data:image/jpeg;base64,"));
+
+        let marked = mark_page_status(&state, "id-1", "ok").unwrap();
+        assert_eq!(marked.pages[0].review_status, "ok");
+
+        let marked2 = mark_page_status(&state, "id-2", "rescan").unwrap();
+        assert_eq!(marked2.pages[1].review_status, "rescan");
+
+        let swapped = edit_page_order(&state, "id-2", "up").unwrap();
+        assert_eq!(swapped.pages[0].id, "id-2");
+        assert_eq!(swapped.pages[0].page_num, 1);
+
+        let exported = export_review_pdf(&state, Some("BanChinhThuc".into()), true).unwrap();
+        assert!(PathBuf::from(exported.pdf_path.unwrap()).is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -88,7 +88,7 @@ const pinUI = (() => {
     const aliases = {
       video: "dav dhav mp4 mkv mov avi webm ffmpeg",
       pdf: "tài liệu scan",
-      scanner: "máy in brother 2701 adf wia quét giấy",
+      scanner: "máy in máy scan hp canon epson brother 2701 ricoh xerox kyocera fujitsu adf duplex wia escl airscan quét giấy",
       connect: "điện thoại android camscan qr lan wifi gửi file",
       devtest: "bàn phím âm thanh",
     };
