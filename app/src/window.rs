@@ -33,8 +33,8 @@ use crate::bridge::video::{self, EncodeChoice, RealVideo, VideoServices, VideoSt
 use crate::bridge::viewer::{self, RealViewer, ViewerServices};
 use crate::bridge::word::{self, RealWord, WordResultView, WordServices};
 use crate::bridge::{
-    AppState, EventSink, FixPreview, JobEvent, cleanup, defender, fixes, gmail, hardware, log,
-    lowend, netspeed, overview, printer, security, startup,
+    AppState, EventSink, FixPreview, JobEvent, cleanup, connect, defender, fixes, gmail, hardware,
+    log, lowend, netspeed, overview, printer, scanner, security, startup,
 };
 
 /// Tham số dòng lệnh: mở cửa sổ, nạp giao diện, giao diện gọi được Rust thì tự thoát mã 0.
@@ -61,6 +61,8 @@ struct Services {
     update: Arc<dyn UpdateServices>,
     /// PowerShell cho màn Máy in.
     printer: Arc<dyn ScriptRunner>,
+    /// PowerShell cho màn Scan tài liệu (WIA 2.0, timeout dài cho khay ADF 35 tờ).
+    scanner: Arc<dyn ScriptRunner>,
     /// Gỡ / cài driver máy in.
     printer_drivers: printer::DriverDeps,
     /// Đo tốc độ mạng (curl.exe + Cloudflare).
@@ -1874,6 +1876,108 @@ fn xem_truoc_don_rac_gdrive(
     )
 }
 
+#[tauri::command]
+fn trang_thai_ket_noi_dt(
+    state: State<'_, AppState>,
+) -> pctool_core::connect::ConnectStatusView {
+    connect::status(&state)
+}
+
+#[tauri::command]
+fn bat_ket_noi_dt(
+    state: State<'_, AppState>,
+    cong: Option<u16>,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    connect::start(&state, cong)
+}
+
+#[tauri::command]
+fn tat_ket_noi_dt(state: State<'_, AppState>) -> pctool_core::connect::ConnectStatusView {
+    connect::stop(&state)
+}
+
+#[tauri::command]
+fn tao_lai_pin_dt(
+    state: State<'_, AppState>,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    connect::regenerate_pin(&state)
+}
+
+#[tauri::command]
+fn doi_thu_muc_nhan_dt(
+    state: State<'_, AppState>,
+    thu_muc: String,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    connect::set_receive_dir(&state, thu_muc)
+}
+
+#[tauri::command]
+fn thu_hoi_thiet_bi_dt(
+    state: State<'_, AppState>,
+    ma_thiet_bi: String,
+) -> pctool_core::connect::ConnectStatusView {
+    connect::revoke_device(&state, ma_thiet_bi)
+}
+
+#[tauri::command]
+fn them_file_gui_dt(
+    state: State<'_, AppState>,
+    duong_dan: String,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    connect::queue_file(&state, duong_dan)
+}
+
+#[tauri::command]
+fn bo_file_gui_dt(
+    state: State<'_, AppState>,
+    ma_file: String,
+) -> pctool_core::connect::ConnectStatusView {
+    connect::remove_outbox(&state, ma_file)
+}
+
+#[tauri::command]
+fn mo_thu_muc_nhan_dt(state: State<'_, AppState>) -> Result<(), String> {
+    connect::open_receive_dir(&state)
+}
+
+#[tauri::command]
+fn quet_may_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    svc: State<'_, Services>,
+) -> Result<u64, String> {
+    scanner::start_discover(&state, sink(&app), Arc::clone(&svc.scanner))
+}
+
+#[tauri::command]
+fn thuc_hien_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    svc: State<'_, Services>,
+    cau_hinh: scanner::ScanForm,
+) -> Result<u64, String> {
+    scanner::start_scan(&state, sink(&app), Arc::clone(&svc.scanner), cau_hinh)
+}
+
+#[tauri::command]
+fn ket_qua_scan_gan_nhat(
+    state: State<'_, AppState>,
+) -> Option<pctool_core::scanner::ScanResult> {
+    scanner::last_result(&state)
+}
+
+#[tauri::command]
+fn thu_muc_scan_mac_dinh() -> String {
+    scanner::default_dir()
+}
+
+#[tauri::command]
+fn gui_ban_scan_sang_dt(
+    state: State<'_, AppState>,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    scanner::send_last_to_phone(&state)
+}
+
 /// Không mở được cửa sổ (thường do thiếu WebView2): hiện hộp báo của Windows.
 /// Chữ cố định, không ghép dữ liệu nào vào lệnh PowerShell.
 fn show_startup_error() {
@@ -1916,6 +2020,7 @@ pub fn run() {
             doctor: Arc::new(RealDoctor::new()),
             update: Arc::new(RealUpdate),
             printer: Arc::new(PowerShellRunner::new(Duration::from_secs(180))),
+            scanner: Arc::new(PowerShellRunner::new(Duration::from_secs(300))),
             printer_drivers: printer::DriverDeps {
                 run: Arc::new(PowerShellRunner::new(Duration::from_secs(600))),
                 process: Arc::new(pctool_core::system::SystemProcessRunner),
@@ -2128,6 +2233,20 @@ pub fn run() {
             xem_truoc_tao_thu_muc_gdrive,
             xem_truoc_xoa_gdrive,
             xem_truoc_don_rac_gdrive,
+            trang_thai_ket_noi_dt,
+            bat_ket_noi_dt,
+            tat_ket_noi_dt,
+            tao_lai_pin_dt,
+            doi_thu_muc_nhan_dt,
+            thu_hoi_thiet_bi_dt,
+            them_file_gui_dt,
+            bo_file_gui_dt,
+            mo_thu_muc_nhan_dt,
+            quet_may_scan,
+            thuc_hien_scan,
+            ket_qua_scan_gan_nhat,
+            thu_muc_scan_mac_dinh,
+            gui_ban_scan_sang_dt,
         ])
         .run(tauri::generate_context!());
 

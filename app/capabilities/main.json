@@ -173,6 +173,20 @@
     "allow-xem-truoc-download-gdrive",
     "allow-xem-truoc-tao-thu-muc-gdrive",
     "allow-xem-truoc-xoa-gdrive",
-    "allow-xem-truoc-don-rac-gdrive"
+    "allow-xem-truoc-don-rac-gdrive",
+    "allow-trang-thai-ket-noi-dt",
+    "allow-bat-ket-noi-dt",
+    "allow-tat-ket-noi-dt",
+    "allow-tao-lai-pin-dt",
+    "allow-doi-thu-muc-nhan-dt",
+    "allow-thu-hoi-thiet-bi-dt",
+    "allow-them-file-gui-dt",
+    "allow-bo-file-gui-dt",
+    "allow-mo-thu-muc-nhan-dt",
+    "allow-quet-may-scan",
+    "allow-thuc-hien-scan",
+    "allow-ket-qua-scan-gan-nhat",
+    "allow-thu-muc-scan-mac-dinh",
+    "allow-gui-ban-scan-sang-dt"
   ]
 }

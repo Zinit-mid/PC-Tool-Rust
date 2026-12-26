@@ -23,6 +23,8 @@ const pinUI = (() => {
     uninstall: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
     video: "M2 5h14v14H2z M16 10l6-4v12l-6-4 M7 9l4 3-4 3z",
     pdf: "M5 2h9l5 5v15H5z M14 2v6h5 M9 12h6 M9 16h4",
+    scanner: "M4 7l16-3 M4 12h16v6H4z M7 15h3 M14 15h3",
+    connect: "M7 3h10v18H7z M11 17h2 M3 9l2-2m-2 6l2 2 M21 9l-2-2m2 6l-2 2",
     github: "M7 3v12 M19 9q0 7-9 8 M22 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M10 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
     gdrive: "M6 18a4.5 4.5 0 0 1 0-9 6 6 0 0 1 12 0 4.5 4.5 0 0 1 0 9 M12 21V11m-4 4 4-4 4 4",
     tasks: "M3 6l2 2 3-4M3 15l2 2 3-4 M12 7h9M12 16h9",
@@ -83,7 +85,13 @@ const pinUI = (() => {
       } }, text));
     root.append(el("div", { class: "tabs filters", role: "group", "aria-label": "Nhóm công cụ",
       onKeydown: e => keys(e, buttons) }, buttons), results);
-    const aliases = { video: "dav dhav mp4 mkv mov avi webm ffmpeg", pdf: "tài liệu scan", devtest: "bàn phím âm thanh" };
+    const aliases = {
+      video: "dav dhav mp4 mkv mov avi webm ffmpeg",
+      pdf: "tài liệu scan",
+      scanner: "máy in brother 2701 adf wia quét giấy",
+      connect: "điện thoại android camscan qr lan wifi gửi file",
+      devtest: "bàn phím âm thanh",
+    };
     const sections = GROUPS.map((group, i) => {
       const cards = group.items.map(id => {
         const p = PAGES[id];
