@@ -3,6 +3,7 @@
 pub mod batch;
 pub mod care;
 pub mod cleanup;
+pub mod connect;
 pub mod defender;
 pub mod doctor;
 pub mod disks;
@@ -24,6 +25,7 @@ pub mod ocr;
 pub mod overview;
 pub mod pdftools;
 pub mod printer;
+pub mod scanner;
 pub mod scans;
 pub mod security;
 pub mod settings;
@@ -64,6 +66,11 @@ pub struct AppState {
     pub update: Arc<Mutex<Option<update::PendingUpdate>>>,
     /// Kết quả quét máy in gần nhất (nút sửa chỉ gửi số thứ tự máy in).
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
+    /// Danh sách máy scan WIA tìm thấy gần nhất và kết quả scan gần nhất.
+    pub scanner_devices: Arc<Mutex<Vec<pctool_core::scanner::ScannerDevice>>>,
+    pub scanner_last: Arc<Mutex<Option<pctool_core::scanner::ScanResult>>>,
+    /// Dịch vụ CamScan Connect (LAN).
+    pub connect: Arc<pctool_core::connect::ConnectService>,
     /// File đang mở ở thẻ Xem file.
     pub inventory: Arc<inventory::Slot>,
     pub layout: layout::Slot,
@@ -86,6 +93,9 @@ impl AppState {
             word_result: Arc::new(Mutex::new(None)),
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
+            scanner_devices: Arc::new(Mutex::new(Vec::new())),
+            scanner_last: Arc::new(Mutex::new(None)),
+            connect: Arc::new(pctool_core::connect::ConnectService::default()),
             inventory: Arc::default(),
             layout: Default::default(),
             viewer: Arc::new(viewer::ViewerState::new()),

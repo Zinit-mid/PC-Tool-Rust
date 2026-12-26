@@ -292,7 +292,7 @@ function appBadge(name, icon) {
 const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "disks", "devtest", "netspeed", "defender", "security"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "inventory", "uninstall"] },
-  { title: "Tài liệu & video", items: ["video", "pdf"] },
+  { title: "Tài liệu & video", items: ["video", "pdf", "scanner", "connect"] },
   { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive", "gmail"] },
   { title: "Khác", items: ["tasks", "settings"] },
 ];
@@ -315,6 +315,8 @@ const PAGES = {
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Xem file, đọc chữ (OCR), chuyển Word ↔ PDF, tách trang, ghép file và xoay PDF.", render: renderPdf },
+  scanner: { name: "Scan từ máy in", desc: "Kết nối máy in đa năng / máy scan (Brother MFC-L2701D/DW, WIA 2.0), quét mặt kính hoặc khay ADF và ghép PDF.", render: renderScanner },
+  connect: { name: "Kết nối điện thoại", desc: "Truyền PDF và ảnh 2 chiều với CAMSCAN Android trong mạng LAN / Wi-Fi qua mã QR.", render: renderConnect },
   github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
   gmail: { name: "Dọn dẹp Gmail", desc: "Quét và chuyển thư quảng cáo / rác vào Thùng rác Gmail, dọn Thùng rác (có khóa Vault).", render: renderGmail },
   gdrive: { name: "Google Drive (rclone)", desc: "Upload / tải về file lớn Google Drive qua rclone.exe (cần mở khóa).", render: renderGDrive },
