@@ -12,6 +12,7 @@ function renderScanner(root) {
   const statusBox = el("div", {});
   const canvasEl = el("div", { class: "naps-canvas" });
   const footerEl = el("div", { class: "naps-footer-bar" });
+  const viewerEl = el("div", {});
   const devicesBox = el("div", {});
 
   let devices = [];
@@ -20,6 +21,8 @@ function renderScanner(root) {
   let currentResult = null;
   let inspectedPageId = null;
   let previewData = null;
+  let viewerOpen = false;
+  let viewerNote = null;
   const thumbCache = new Map();
   let thumbSize = "md"; // sm | md | lg
   let previewZoom = "fit"; // fit | 100 | 150 | 200
@@ -402,8 +405,18 @@ function renderScanner(root) {
     }
   }
 
-  async function inspectPage(pageId) {
+  async function loadPagePreview(pageId, forceReload) {
     inspectedPageId = pageId;
+    const cachedUrl = !forceReload ? thumbCache.get(pageId) : null;
+    const cachedPage = currentResult && currentResult.pages
+      ? currentResult.pages.find((p) => p.id === pageId)
+      : null;
+    if (cachedUrl && cachedPage) {
+      previewData = { page: cachedPage, dataUrl: cachedUrl };
+      renderAll();
+      return;
+    }
+    if (viewerOpen) renderViewer();
     try {
       previewData = await invoke("xem_anh_trang_scan", { maTrang: pageId });
       if (previewData && previewData.dataUrl) {
@@ -412,9 +425,25 @@ function renderScanner(root) {
       renderAll();
     } catch (e) {
       previewData = null;
-      showNote("bad", "Không mở được ảnh xem trước: " + String(e));
+      const errMsg = "Không mở được ảnh xem trước: " + String(e);
+      showNote("bad", errMsg);
+      if (viewerOpen) viewerNote = { kind: "bad", msg: errMsg };
       renderAll();
     }
+  }
+
+  async function openViewer(pageId) {
+    viewerOpen = true;
+    viewerNote = null;
+    previewZoom = "fit";
+    await loadPagePreview(pageId);
+  }
+
+  function closeViewer() {
+    if (!viewerOpen) return;
+    viewerOpen = false;
+    viewerNote = null;
+    renderAll();
   }
 
   async function markStatus(pageId, status) {
@@ -424,9 +453,19 @@ function renderScanner(root) {
         const updated = currentResult.pages.find((p) => p.id === pageId);
         if (updated) previewData.page = updated;
       }
+      if (viewerOpen) {
+        viewerNote = {
+          kind: "ok",
+          msg: status === "ok" ? "Đã đánh dấu trang này: Đạt." : "Đã đánh dấu trang này: Cần scan lại.",
+        };
+      }
       renderAll();
     } catch (e) {
       showNote("bad", String(e));
+      if (viewerOpen) {
+        viewerNote = { kind: "bad", msg: String(e) };
+        renderViewer();
+      }
     }
   }
 
@@ -436,6 +475,8 @@ function renderScanner(root) {
       if (action === "clear") {
         inspectedPageId = null;
         previewData = null;
+        viewerOpen = false;
+        viewerNote = null;
         thumbCache.clear();
         activeSubbar = "";
         showNote("warn", "Đã xóa toàn bộ trang khỏi vùng làm việc.");
@@ -448,13 +489,19 @@ function renderScanner(root) {
         inspectedPageId = currentResult.pages[0] ? currentResult.pages[0].id : null;
         previewData = null;
         if (inspectedPageId) {
-          await inspectPage(inspectedPageId);
+          await loadPagePreview(inspectedPageId);
           return;
         }
+        viewerOpen = false;
+        viewerNote = null;
       }
       renderAll();
     } catch (e) {
       showNote("bad", String(e));
+      if (viewerOpen) {
+        viewerNote = { kind: "bad", msg: String(e) };
+        renderViewer();
+      }
     }
   }
 
@@ -462,7 +509,12 @@ function renderScanner(root) {
     if (editingImage) return;
     editingImage = true;
     renderSubbar();
-    showNote("ok", "Đang áp dụng: " + label + "...");
+    const busyMsg = "Đang áp dụng: " + label + "...";
+    showNote("ok", busyMsg);
+    if (viewerOpen) {
+      viewerNote = { kind: "", msg: busyMsg };
+      renderViewer();
+    }
     try {
       const updated = await invoke("sua_anh_trang_scan", { maTrang: pageId, thaoTac: op });
       previewData = updated;
@@ -471,13 +523,20 @@ function renderScanner(root) {
         currentResult.pages = currentResult.pages.map((p) => (p.id === pageId ? updated.page : p));
         currentResult.pdfPath = null;
       }
-      showNote("ok", "Đã áp dụng '" + label + "' cho Trang " + updated.page.pageNum + ".");
+      const doneMsg = "Đã áp dụng '" + label + "' cho Trang " + updated.page.pageNum + ".";
+      showNote("ok", doneMsg);
+      if (viewerOpen) viewerNote = { kind: "ok", msg: doneMsg };
       renderAll();
     } catch (e) {
       showNote("bad", String(e));
+      if (viewerOpen) {
+        viewerNote = { kind: "bad", msg: String(e) };
+        renderViewer();
+      }
     } finally {
       editingImage = false;
       renderSubbar();
+      if (viewerOpen) renderViewer();
     }
   }
 
@@ -507,7 +566,7 @@ function renderScanner(root) {
       const lastPage = currentResult.pages[currentResult.pages.length - 1];
       showNote("ok", "Đã nhập ảnh vào Trang " + (lastPage ? lastPage.pageNum : currentResult.pages.length) + ".");
       if (lastPage) {
-        await inspectPage(lastPage.id);
+        await loadPagePreview(lastPage.id);
       } else {
         renderAll();
       }
@@ -519,12 +578,19 @@ function renderScanner(root) {
   async function runScan(extra, label) {
     if (!nativeDialogChk.checked && !devices.length) {
       showProfiles = true;
+      viewerOpen = false;
       renderAll();
       showNote("warn", "Chưa tìm thấy máy scan nào. Hãy bấm 'Tìm máy scan (USB / WIA)' hoặc thêm máy mạng eSCL trong mục Hồ sơ.");
       return;
     }
+    const wasViewerOpen = viewerOpen && !!(extra && extra.replacePageId);
+    const oldPageNum = previewData && previewData.page ? previewData.page.pageNum : 1;
     saveProfile();
     busyScanning = true;
+    if (wasViewerOpen) {
+      viewerNote = { kind: "", msg: "Đang scan lại trang " + oldPageNum + "..." };
+      renderViewer();
+    }
     renderToolbar();
     statusBox.replaceChildren();
     try {
@@ -535,13 +601,16 @@ function renderScanner(root) {
         currentResult = ev.data;
         if (extra && extra.replacePageId) thumbCache.delete(extra.replacePageId);
         const targetId = (extra && extra.replacePageId)
-          ? (currentResult.pages.find((p) => p.pageNum === (previewData && previewData.page ? previewData.page.pageNum : 1))?.id || currentResult.pages[0]?.id)
+          ? (currentResult.pages.find((p) => p.pageNum === oldPageNum)?.id || currentResult.pages[0]?.id)
           : (extra && extra.append
             ? currentResult.pages[currentResult.pages.length - 1]?.id
             : currentResult.pages[0]?.id);
-        if (targetId) {
-          await inspectPage(targetId);
+        if (wasViewerOpen && targetId) {
+          viewerNote = { kind: "ok", msg: "Đã scan lại Trang " + oldPageNum + " xong." };
+          await loadPagePreview(targetId);
         } else {
+          inspectedPageId = targetId || null;
+          previewData = null;
           renderAll();
         }
         void ensureThumbs(currentResult.pages || []);
@@ -549,6 +618,7 @@ function renderScanner(root) {
     } finally {
       busyScanning = false;
       renderToolbar();
+      if (viewerOpen) renderViewer();
     }
   }
 
@@ -583,7 +653,8 @@ function renderScanner(root) {
         const srcUrl = thumbCache.get(p.id);
         return el("div", {
           class: "naps-thumb-card " + sizeCls + (isSel ? " selected" : ""),
-          onClick: () => void inspectPage(p.id),
+          title: "Nhấp để mở cửa sổ xem toàn trang " + p.pageNum,
+          onClick: () => void openViewer(p.id),
         },
           el("div", { class: "naps-thumb-box" },
             srcUrl
@@ -604,7 +675,8 @@ function renderScanner(root) {
         const dim = (p.width && p.height) ? (p.width + "×" + p.height + " px") : "JPEG";
         return el("tr", {
           class: isSelected ? "scan-row-active" : "",
-          onClick: () => void inspectPage(p.id),
+          title: "Nhấp để mở cửa sổ xem toàn trang " + p.pageNum,
+          onClick: () => void openViewer(p.id),
         },
           el("td", {}, el("strong", {}, "Trang " + p.pageNum)),
           el("td", {}, el("code", {}, p.fileName || ("trang-" + p.pageNum + ".jpg"))),
@@ -612,7 +684,7 @@ function renderScanner(root) {
           el("td", {}, dim + " · " + fmtSize(p.sizeBytes)),
           el("td", {}, statusBadge(p.reviewStatus)),
           el("td", { class: "scan-actions-cell" },
-            el("button", { type: "button", class: "small primary", onClick: (e) => { e.stopPropagation(); void inspectPage(p.id); } }, "Xem"),
+            el("button", { type: "button", class: "small primary", onClick: (e) => { e.stopPropagation(); void openViewer(p.id); } }, "Xem toàn trang"),
             el("button", { type: "button", class: "small", onClick: (e) => { e.stopPropagation(); void markStatus(p.id, "ok"); } }, "Đạt"),
             el("button", { type: "button", class: "small", onClick: (e) => { e.stopPropagation(); void runScan({ replacePageId: p.id }, "Scan lại trang " + p.pageNum); } }, "Scan lại"),
             el("button", { type: "button", class: "small", disabled: idx === 0, onClick: (e) => { e.stopPropagation(); void editOrder(p.id, "up"); } }, "↑"),
@@ -634,69 +706,131 @@ function renderScanner(root) {
       )));
     }
 
-    // Khung kiểm tra chi tiết trang đang chọn
-    if (previewData && previewData.page && previewData.dataUrl) {
-      const curPage = previewData.page;
-      const curIdx = res.pages.findIndex((x) => x.id === curPage.id);
-      const prevPage = curIdx > 0 ? res.pages[curIdx - 1] : null;
-      const nextPage = (curIdx >= 0 && curIdx + 1 < res.pages.length) ? res.pages[curIdx + 1] : null;
-      const zoomClass = previewZoom === "100" ? "scan-zoom-100"
-        : previewZoom === "150" ? "scan-zoom-150"
-        : previewZoom === "200" ? "scan-zoom-200"
-        : "scan-zoom-fit";
-
-      topContent.append(el("div", { class: "scan-preview-box" },
-        el("div", { class: "row" },
-          el("strong", {}, "Trang " + curPage.pageNum + " / " + res.pages.length + " — " + curPage.fileName),
-          statusBadge(curPage.reviewStatus),
-          el("button", { type: "button", class: "small", disabled: !prevPage, onClick: () => { if (prevPage) void inspectPage(prevPage.id); } }, "← Trước"),
-          el("button", { type: "button", class: "small", disabled: !nextPage, onClick: () => { if (nextPage) void inspectPage(nextPage.id); } }, "Sau →"),
-          el("button", {
-            type: "button",
-            class: "small primary",
-            onClick: async () => {
-              await markStatus(curPage.id, "ok");
-              if (nextPage) void inspectPage(nextPage.id);
-            },
-          }, "Đạt ✓"),
-          el("button", { type: "button", class: "small", onClick: () => void markStatus(curPage.id, "rescan") }, "Cần scan lại"),
-          el("button", { type: "button", class: "small", onClick: () => void runScan({ replacePageId: curPage.id }, "Scan lại trang " + curPage.pageNum) }, "Scan lại trang này"),
-          el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "rotate_left", "Xoay trái 90°") }, "⟲ 90°"),
-          el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "rotate_right", "Xoay phải 90°") }, "⟳ 90°"),
-          el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "enhance", "Làm rõ văn bản") }, "Làm rõ chữ"),
-          el("button", { type: "button", class: "small", onClick: () => void editOrder(curPage.id, "delete") }, "Xóa trang")
-        ),
-        el("div", { class: "scan-preview-stage" },
-          el("img", {
-            class: "scan-preview-img " + zoomClass,
-            src: previewData.dataUrl,
-            alt: "Xem trước trang scan " + curPage.pageNum,
-          })
-        )
-      ));
-    }
-
     canvasEl.append(topContent);
+  }
+
+  function stepZoom(dir) {
+    const levels = ["fit", "100", "150", "200"];
+    const idx = levels.indexOf(previewZoom);
+    const nextIdx = Math.max(0, Math.min(levels.length - 1, (idx < 0 ? 0 : idx) + dir));
+    previewZoom = levels[nextIdx];
+    renderViewer();
+  }
+
+  function renderViewer() {
+    viewerEl.replaceChildren();
+    if (!viewerOpen || !hasPages()) return;
+
+    const res = currentResult;
+    const curPage = (previewData && previewData.page)
+      ? (res.pages.find((x) => x.id === previewData.page.id) || previewData.page)
+      : res.pages.find((x) => x.id === inspectedPageId);
+    if (!curPage) return;
+
+    const curIdx = res.pages.findIndex((x) => x.id === curPage.id);
+    const prevPage = curIdx > 0 ? res.pages[curIdx - 1] : null;
+    const nextPage = (curIdx >= 0 && curIdx + 1 < res.pages.length) ? res.pages[curIdx + 1] : null;
+    const imgUrl = (previewData && previewData.page && previewData.page.id === curPage.id && previewData.dataUrl)
+      ? previewData.dataUrl
+      : thumbCache.get(curPage.id);
+
+    const zoomLabel = previewZoom === "fit" ? "Vừa trang" : (previewZoom + "%");
+    const imgZoomCls = previewZoom === "100" ? "naps-viewer-img-100"
+      : previewZoom === "150" ? "naps-viewer-img-150"
+      : previewZoom === "200" ? "naps-viewer-img-200"
+      : "naps-viewer-img-fit";
+    const dimText = (curPage.width && curPage.height)
+      ? (curPage.width + "×" + curPage.height + " px · " + fmtSize(curPage.sizeBytes))
+      : fmtSize(curPage.sizeBytes);
+
+    const topBar = el("div", { class: "naps-viewer-bar" },
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "primary", onClick: () => closeViewer() }, "← Quay lại danh sách (Esc)"),
+        el("span", { class: "naps-viewer-title" }, "Trang " + curPage.pageNum + " / " + res.pages.length + " — " + curPage.fileName),
+        statusBadge(curPage.reviewStatus),
+        el("span", { class: "naps-viewer-meta" }, dimText)
+      ),
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "small", disabled: !prevPage, onClick: () => { if (prevPage) void loadPagePreview(prevPage.id); } }, "← Trang trước"),
+        el("button", { type: "button", class: "small", disabled: !nextPage, onClick: () => { if (nextPage) void loadPagePreview(nextPage.id); } }, "Trang sau →"),
+        el("button", { type: "button", class: "small" + (previewZoom === "fit" ? " primary" : ""), onClick: () => { previewZoom = "fit"; renderViewer(); } }, "Vừa trang"),
+        el("button", { type: "button", class: "small", disabled: previewZoom === "fit", onClick: () => stepZoom(-1) }, "−"),
+        el("span", { class: "naps-viewer-meta" }, zoomLabel),
+        el("button", { type: "button", class: "small", disabled: previewZoom === "200", onClick: () => stepZoom(1) }, "+")
+      )
+    );
+
+    const toolsBar = el("div", { class: "naps-viewer-tools" },
+      el("div", { class: "row" },
+        el("button", {
+          type: "button",
+          class: "small viewer-ok",
+          onClick: async () => {
+            await markStatus(curPage.id, "ok");
+            if (nextPage) void loadPagePreview(nextPage.id);
+          },
+        }, nextPage ? "Đạt ✓ → Trang kế" : "Đạt ✓"),
+        el("button", { type: "button", class: "small viewer-warn", onClick: () => void markStatus(curPage.id, "rescan") }, "Cần scan lại"),
+        el("button", { type: "button", class: "small", disabled: busyScanning, onClick: () => void runScan({ replacePageId: curPage.id }, "Scan lại trang " + curPage.pageNum) }, "Scan lại trang này"),
+        el("button", { type: "button", class: "small", disabled: busyScanning, onClick: () => void editOrder(curPage.id, "delete") }, "Xóa trang")
+      ),
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "rotate_left", "Xoay trái 90°") }, "⟲ Trái 90°"),
+        el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "rotate_right", "Xoay phải 90°") }, "⟳ Phải 90°"),
+        el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "rotate_180", "Xoay 180°") }, "⇅ 180°"),
+        el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "flip_h", "Lật ngang") }, "⇄ Lật"),
+        el("button", { type: "button", class: "small primary", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "enhance", "Làm rõ văn bản") }, "Làm rõ chữ"),
+        el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "gray", "Chuyển Xám") }, "Xám"),
+        el("button", { type: "button", class: "small", disabled: editingImage, onClick: () => void applyImageEdit(curPage.id, "bw", "Trắng đen rõ chữ") }, "Trắng đen")
+      )
+    );
+
+    const stageEl = el("div", {
+      class: "naps-viewer-stage" + (previewZoom !== "fit" ? " zoomed" : ""),
+      onClick: (e) => {
+        if (e.target === stageEl) closeViewer();
+      },
+    },
+      imgUrl
+        ? el("img", {
+            class: "naps-viewer-img " + imgZoomCls,
+            src: imgUrl,
+            alt: "Xem toàn trang " + curPage.pageNum,
+            title: previewZoom === "fit" ? "Nhấp vào ảnh để phóng to 150%" : "Nhấp vào ảnh để thu về vừa toàn trang",
+            onClick: (e) => {
+              e.stopPropagation();
+              previewZoom = previewZoom === "fit" ? "150" : "fit";
+              renderViewer();
+            },
+          })
+        : el("span", { class: "naps-viewer-meta" }, "Đang tải ảnh đầy đủ của Trang " + curPage.pageNum + "...")
+    );
+
+    const overlay = el("div", { class: "naps-viewer-overlay" },
+      topBar,
+      toolsBar,
+      viewerNote ? el("div", { class: "naps-viewer-note " + (viewerNote.kind || "") }, viewerNote.msg) : null,
+      stageEl
+    );
+    viewerEl.append(overlay);
   }
 
   function renderFooter() {
     const zoomMinus = el("button", {
       type: "button",
       class: "naps-zoom-btn",
-      title: "Thu nhỏ ảnh xem",
+      title: "Thu nhỏ ảnh thu gọn trên lưới",
       onClick: () => {
         thumbSize = thumbSize === "lg" ? "md" : "sm";
-        previewZoom = previewZoom === "200" ? "150" : previewZoom === "150" ? "100" : "fit";
         renderCanvas();
       },
     }, "−");
     const zoomPlus = el("button", {
       type: "button",
       class: "naps-zoom-btn",
-      title: "Phóng to ảnh xem",
+      title: "Phóng to ảnh thu gọn trên lưới",
       onClick: () => {
         thumbSize = thumbSize === "sm" ? "md" : "lg";
-        previewZoom = previewZoom === "fit" ? "100" : previewZoom === "100" ? "150" : "200";
         renderCanvas();
       },
     }, "+");
@@ -706,7 +840,7 @@ function renderScanner(root) {
       const okCount = currentResult.pages.filter((p) => p.reviewStatus === "ok").length;
       const rescanCount = currentResult.pages.filter((p) => p.reviewStatus === "rescan").length;
       rightInfo.append(el("span", { class: "hint" },
-        currentResult.pages.length + " trang · Đạt: " + okCount + " · Cần scan lại: " + rescanCount));
+        currentResult.pages.length + " trang · Đạt: " + okCount + " · Cần scan lại: " + rescanCount + " · Nhấp vào trang để xem toàn màn hình"));
       if (currentResult.pdfPath) {
         rightInfo.append(el("button", {
           type: "button",
@@ -734,6 +868,7 @@ function renderScanner(root) {
     renderSubbar();
     renderCanvas();
     renderFooter();
+    renderViewer();
   }
 
   async function discover() {
@@ -765,8 +900,40 @@ function renderScanner(root) {
     }
   }
 
+  function onViewerKeyDown(e) {
+    if (!shell.isConnected) {
+      window.removeEventListener("keydown", onViewerKeyDown);
+      return;
+    }
+    if (!viewerOpen || !hasPages()) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeViewer();
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const pages = currentResult.pages;
+      const curIdx = pages.findIndex((p) => p.id === inspectedPageId);
+      if (curIdx < 0) return;
+      const nextIdx = e.key === "ArrowLeft" ? curIdx - 1 : curIdx + 1;
+      if (nextIdx >= 0 && nextIdx < pages.length) {
+        e.preventDefault();
+        void loadPagePreview(pages[nextIdx].id);
+      }
+    } else if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      stepZoom(1);
+    } else if (e.key === "-") {
+      e.preventDefault();
+      stepZoom(-1);
+    } else if (e.key === "0") {
+      e.preventDefault();
+      previewZoom = "fit";
+      renderViewer();
+    }
+  }
+  window.addEventListener("keydown", onViewerKeyDown);
+
   shell.append(toolbarEl, profileStripEl, drawerEl, subbarEl, statusBox, canvasEl, footerEl);
-  root.append(shell);
+  root.append(shell, viewerEl);
   renderAll();
 
   void (async () => {
@@ -775,14 +942,15 @@ function renderScanner(root) {
       drawerDirLabel.textContent = outDir;
       const cached = await invoke("ds_may_scan", {});
       if (cached && cached.length) {
-        renderDevices(cached, "Danh sách máy scan đã dò trong phiên này.");
+        renderDevices(cached, "Danh sách máy scan đã tải sẵn tức thì (bấm 'Tìm máy scan' nếu mới cắm thêm máy).");
       } else {
         void discover();
       }
       const last = await invoke("ket_qua_scan_gan_nhat", {});
       if (last && last.pages && last.pages.length) {
         currentResult = last;
-        await inspectPage(last.pages[0].id);
+        inspectedPageId = last.pages[0].id;
+        renderAll();
         void ensureThumbs(last.pages);
       } else {
         renderAll();

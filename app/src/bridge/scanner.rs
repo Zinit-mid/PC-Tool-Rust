@@ -1,8 +1,9 @@
 //! Cầu nối màn hình "Scan tài liệu" đa hãng (WIA 2.0 + eSCL mạng LAN) và bảng kiểm tra sau scan.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use pctool_core::framework::CancelToken;
 use pctool_core::scanner::{
     self, ColorMode, DiscoveryResult, ScanOptions, ScanResult, ScanSource, ScannedPage,
     ScannerDevice, escl, jpeg_pdf,
@@ -51,16 +52,98 @@ pub fn last_result(state: &AppState) -> Option<ScanResult> {
     lock(&state.scanner_last).clone()
 }
 
+fn load_devices_cache(path: &Path) -> Vec<ScannerDevice> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<ScannerDevice>>(&raw).unwrap_or_default()
+}
+
+fn save_devices_cache(path: &Path, devices: &[ScannerDevice]) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(json) = serde_json::to_string_pretty(devices) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+fn persist_devices_if_configured(
+    cache_slot: &Arc<Mutex<Option<PathBuf>>>,
+    devices: &[ScannerDevice],
+) {
+    let path = lock(cache_slot).clone();
+    if let Some(p) = path {
+        save_devices_cache(&p, devices);
+    }
+}
+
+fn merge_with_existing_escl(
+    fresh: &mut Vec<ScannerDevice>,
+    existing: &[ScannerDevice],
+) {
+    for net_dev in existing.iter().filter(|x| x.backend == "escl") {
+        if !fresh.iter().any(|x| x.id == net_dev.id) {
+            fresh.push(net_dev.clone());
+        }
+    }
+}
+
+/// Gắn tệp cache danh sách máy scan và nạp ngay vào bộ nhớ lúc mở app (0ms).
+pub fn attach_cache(state: &AppState, cache_file: PathBuf) {
+    let cached = load_devices_cache(&cache_file);
+    *lock(&state.scanner_cache_file) = Some(cache_file);
+    if !cached.is_empty() {
+        let mut guard = lock(&state.scanner_devices);
+        if guard.is_empty() {
+            *guard = cached;
+        }
+    }
+}
+
+/// Dò nhanh danh sách máy scan WIA ở nền ngay khi khởi động app để sẵn sàng trước khi người dùng mở mục Scan.
+pub fn warmup_devices(
+    slot: Arc<Mutex<Vec<ScannerDevice>>>,
+    cache_slot: Arc<Mutex<Option<PathBuf>>>,
+    run: Arc<dyn ScriptRunner>,
+) {
+    let cancel = CancelToken::new();
+    let Ok(mut res) = scanner::discover(run.as_ref(), &cancel) else {
+        return;
+    };
+    if res.devices.is_empty() {
+        return;
+    }
+    let updated = {
+        let mut guard = lock(&slot);
+        merge_with_existing_escl(&mut res.devices, &guard);
+        *guard = res.devices;
+        guard.clone()
+    };
+    persist_devices_if_configured(&cache_slot, &updated);
+}
+
 pub fn add_network_scanner(
     state: &AppState,
     ip: String,
     port: Option<u16>,
 ) -> Result<Vec<ScannerDevice>, String> {
     let dev = escl::probe_escl(&ip, port).map_err(|e| e.to_string())?;
-    let mut devs = lock(&state.scanner_devices);
-    devs.retain(|d| d.id != dev.id);
-    devs.push(dev);
-    Ok(devs.clone())
+    let snapshot = {
+        let mut devs = lock(&state.scanner_devices);
+        devs.retain(|d| d.id != dev.id);
+        devs.push(dev);
+        devs.clone()
+    };
+    persist_devices_if_configured(&state.scanner_cache_file, &snapshot);
+    Ok(snapshot)
 }
 
 pub fn start_discover(
@@ -69,29 +152,25 @@ pub fn start_discover(
     run: Arc<dyn ScriptRunner>,
 ) -> Result<u64, String> {
     let slot = Arc::clone(&state.scanner_devices);
+    let cache_slot = Arc::clone(&state.scanner_cache_file);
     state.jobs.start_timed(
         sink,
         JobKind::ReadOnly,
         "Tìm máy scan",
         move |progress, cancel| {
-            progress("Đang dò tất cả máy scan WIA 2.0 trên Windows (HP, Canon, Epson, Brother, Ricoh...)...");
+            progress("Đang dò nhanh danh sách máy scan WIA 2.0 trên Windows...");
             let res: Result<DiscoveryResult, _> = scanner::discover(run.as_ref(), cancel).map(|mut d| {
                 // Giữ lại các máy mạng eSCL mà người dùng đã thêm thủ công trước đó
-                let mut guard = lock(&slot);
-                let existing_escl: Vec<ScannerDevice> = guard
-                    .iter()
-                    .filter(|x| x.backend == "escl")
-                    .cloned()
-                    .collect();
-                for net_dev in existing_escl {
-                    if !d.devices.iter().any(|x| x.id == net_dev.id) {
-                        d.devices.push(net_dev);
-                    }
-                }
-                *guard = d.devices.clone();
+                let snapshot = {
+                    let mut guard = lock(&slot);
+                    merge_with_existing_escl(&mut d.devices, &guard);
+                    *guard = d.devices.clone();
+                    guard.clone()
+                };
+                persist_devices_if_configured(&cache_slot, &snapshot);
                 d
             });
-            read_output(res, "Đã quét danh sách máy scan.")
+            read_output(res, "Đã cập nhật danh sách máy scan.")
         },
     )
 }
@@ -635,5 +714,67 @@ mod tests {
         assert!(PathBuf::from(exported.pdf_path.unwrap()).is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_and_warmup_preserves_escl_and_persists_to_disk() {
+        use pctool_core::framework::Error;
+        use pctool_core::system::ProcessOutput;
+
+        struct FakeDiscoverRunner(String);
+        impl ScriptRunner for FakeDiscoverRunner {
+            fn run(&self, _script: &str, _cancel: &CancelToken) -> Result<ProcessOutput, Error> {
+                Ok(ProcessOutput {
+                    exit_code: 0,
+                    output: self.0.clone(),
+                    error: String::new(),
+                    timed_out: false,
+                })
+            }
+        }
+
+        let tmp = TempDir::new("scanner-cache");
+        let cache_file = tmp.0.join("scan-devices.json");
+        let cached_escl = ScannerDevice {
+            id: "escl-192-168-1-50".into(),
+            name: "Canon Wi-Fi".into(),
+            manufacturer: "Canon".into(),
+            vendor: "Canon".into(),
+            description: "eSCL".into(),
+            backend: "escl".into(),
+            connection: "Mạng LAN (eSCL)".into(),
+            host: Some("192.168.1.50".into()),
+            port: Some(80),
+            is_brother: false,
+            supports_adf: true,
+            supports_flatbed: true,
+            supports_duplex: false,
+            adf_ready: false,
+        };
+        save_devices_cache(&cache_file, &[cached_escl.clone()]);
+
+        let state = AppState::new(
+            Arc::new(SettingsService::open(tmp.0.join("settings.json"))),
+            Arc::new(FakeRestorePoints::default()),
+        );
+        attach_cache(&state, cache_file.clone());
+        assert_eq!(cached_devices(&state).len(), 1);
+        assert_eq!(cached_devices(&state)[0].id, cached_escl.id);
+
+        let fake_wia = r#"{"wiaServiceRunning":true,"devices":[{"id":"wia-brother","name":"Brother MFC-L2700DW LAN","manufacturer":"Brother","description":"Brother","backend":"wia","connection":"Mạng LAN / Wi-Fi (WIA)","isBrother":true,"supportsAdf":true,"supportsFlatbed":true,"supportsDuplex":true,"adfReady":false}]}"#;
+        warmup_devices(
+            Arc::clone(&state.scanner_devices),
+            Arc::clone(&state.scanner_cache_file),
+            Arc::new(FakeDiscoverRunner(fake_wia.into())),
+        );
+
+        let devs = cached_devices(&state);
+        assert_eq!(devs.len(), 2);
+        assert_eq!(devs[0].id, "wia-brother");
+        assert_eq!(devs[1].id, cached_escl.id);
+
+        // Reload on next startup -> both devices ready immediately in 0ms
+        let reloaded = load_devices_cache(&cache_file);
+        assert_eq!(reloaded.len(), 2);
     }
 }

@@ -195,7 +195,9 @@ pub fn detect_vendor(name: &str, manufacturer: &str) -> String {
     "Khác".to_string()
 }
 
-/// Script chỉ ĐỌC: liệt kê toàn bộ thiết bị scan WIA 2.0 của mọi hãng trên Windows.
+/// Script chỉ ĐỌC: liệt kê nhanh toàn bộ thiết bị scan WIA 2.0 của mọi hãng trên Windows.
+/// Không gọi `$info.Connect()` trong lúc dò (tránh treo 10–30 giây với máy scan mạng LAN/WSD);
+/// khả năng ADF/Mặt kính/2 mặt thực tế sẽ được kiểm tra trực tiếp trên đúng máy được chọn khi bấm Scan.
 pub const DISCOVER_SCRIPT: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
 $svc = Get-Service -Name stisvc
 $wiaRunning = ($null -ne $svc -and $svc.Status -eq 'Running')
@@ -212,31 +214,12 @@ try {
     try { $mfg = [string]$info.Properties.Item('Manufacturer').Value } catch {}
     try { $desc = [string]$info.Properties.Item('Description').Value } catch {}
     try { $port = [string]$info.Properties.Item('Port').Value } catch {}
-    $adf = $false
-    $flatbed = $true
-    $duplex = $false
-    $adfReady = $false
-    try {
-      $dev = $info.Connect()
-      $caps = 0
-      try { $caps = [int]$dev.Properties.Item('3086').Value } catch {}
-      if ($caps -gt 0) {
-        $adf = (($caps -band 1) -ne 0)
-        $flatbed = (($caps -band 2) -ne 0)
-        $duplex = (($caps -band 4) -ne 0)
-      }
-      # Một số máy HP / Canon / Epson tách Flatbed và Feeder thành các mục con riêng trong Items
-      foreach ($it in $dev.Items) {
-        $cat = ''
-        try { $cat = [string]$it.Properties.Item('4125').Value } catch {}
-        if ($cat -match 'FE131934') { $adf = $true }
-        if ($cat -match 'FB607B1F') { $flatbed = $true }
-      }
-      $st = 0
-      try { $st = [int]$dev.Properties.Item('3087').Value } catch {}
-      $adfReady = (($st -band 1) -ne 0)
-    } catch {}
-    $conn = if ($port -match 'http|wsd|tcp|ip|escl|network|\\\\') { 'Mạng LAN / Wi-Fi (WIA)' } else { 'USB / Driver Windows (WIA)' }
+    $conn = if ($port -match 'http|wsd|tcp|ip|escl|network|\\\\' -or $name -match '\bLAN\b|Wi-?Fi|Network|\[[0-9a-f]{6,}\]') {
+      'Mạng LAN / Wi-Fi (WIA)'
+    } else {
+      'USB / Driver Windows (WIA)'
+    }
+    $likelyMfp = (($name + ' ' + $desc) -match 'mfc|mfp|dcp|adf|duplex|dr-|ads-|fi-|scanjet|workforce|imageformula|ecosys|laserjet pro')
     $devices += [ordered]@{
       id = [string]$info.DeviceID
       name = $name
@@ -245,10 +228,10 @@ try {
       backend = 'wia'
       connection = $conn
       isBrother = (($name + ' ' + $mfg) -match 'brother')
-      supportsAdf = $adf
-      supportsFlatbed = $flatbed
-      supportsDuplex = $duplex
-      adfReady = $adfReady
+      supportsAdf = $likelyMfp
+      supportsFlatbed = $true
+      supportsDuplex = (($name + ' ' + $desc) -match 'duplex|dw\b|fdw\b|dn\b')
+      adfReady = $false
     }
   }
 } catch {}
@@ -1036,6 +1019,14 @@ mod tests {
         assert!(res.devices[1].supports_duplex);
         assert_eq!(res.devices[2].vendor, "Canon");
         assert!(!res.devices[2].supports_adf);
+    }
+
+    #[test]
+    fn discover_script_avoids_blocking_connect() {
+        assert!(
+            !DISCOVER_SCRIPT.contains(".Connect("),
+            "DISCOVER_SCRIPT không được gọi .Connect() để tránh treo 10-30s trên máy scan LAN"
+        );
     }
 
     #[test]

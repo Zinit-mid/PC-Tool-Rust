@@ -48,6 +48,11 @@ pub fn connect_state_file() -> PathBuf {
     data_dir().join("camscan-connect.json")
 }
 
+/// File lưu danh sách máy scan tìm thấy gần nhất để mở màn hình Scan nhận máy tức thì.
+pub fn scanner_devices_file() -> PathBuf {
+    data_dir().join("scan-devices.json")
+}
+
 #[cfg(windows)]
 pub fn program_data() -> PathBuf {
     // Hỏi thẳng Windows (SHGetKnownFolderPath) giống C# Environment.GetFolderPath,

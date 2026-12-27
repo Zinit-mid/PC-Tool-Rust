@@ -68,6 +68,7 @@ pub struct AppState {
     pub printer: Arc<Mutex<Option<pctool_core::printer::PrinterReport>>>,
     /// Danh sách máy scan WIA tìm thấy gần nhất và kết quả scan gần nhất.
     pub scanner_devices: Arc<Mutex<Vec<pctool_core::scanner::ScannerDevice>>>,
+    pub scanner_cache_file: Arc<Mutex<Option<PathBuf>>>,
     pub scanner_last: Arc<Mutex<Option<pctool_core::scanner::ScanResult>>>,
     /// Dịch vụ CamScan Connect (LAN).
     pub connect: Arc<pctool_core::connect::ConnectService>,
@@ -94,6 +95,7 @@ impl AppState {
             update: Arc::new(Mutex::new(None)),
             printer: Arc::new(Mutex::new(None)),
             scanner_devices: Arc::new(Mutex::new(Vec::new())),
+            scanner_cache_file: Arc::new(Mutex::new(None)),
             scanner_last: Arc::new(Mutex::new(None)),
             connect: Arc::new(pctool_core::connect::ConnectService::default()),
             inventory: Arc::default(),
