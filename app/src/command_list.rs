@@ -180,6 +180,7 @@ pub const COMMANDS: &[&str] = &[
     "them_file_gui_dt",
     "bo_file_gui_dt",
     "mo_thu_muc_nhan_dt",
+    "mo_vi_tri_file_nhan_dt",
     "dat_tu_bat_ket_noi_dt",
     "chon_ip_ket_noi_dt",
     "mo_tuong_lua_ket_noi_dt",

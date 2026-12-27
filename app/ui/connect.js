@@ -143,7 +143,14 @@ function renderConnect(root) {
     // Thư mục nhận tệp
     const dirRow = el("div", { class: "row" },
       el("span", {}, "Thư mục lưu tệp nhận từ điện thoại: "),
-      el("code", {}, st.receiveDir),
+      el("button", {
+        type: "button",
+        class: "path-link",
+        title: "Nhấp để mở thư mục nhận trong Explorer",
+        onClick: async () => {
+          try { await invoke("mo_thu_muc_nhan_dt", {}); } catch (e) { showErr(e); }
+        },
+      }, st.receiveDir),
       el("button", {
         type: "button",
         class: "small",
@@ -251,12 +258,20 @@ function renderConnect(root) {
     if (!st.received.length) {
       rxCard.append(el("p", { class: "hint" }, "Chưa nhận tệp nào trong phiên này."));
     } else {
+      rxCard.append(el("p", { class: "hint" }, "Nhấp trực tiếp vào đường dẫn bên dưới để mở thư mục chứa tệp và chọn sẵn tệp đó."));
       const list = el("ul", {});
       for (const f of st.received) {
         list.append(el("li", {},
           el("strong", {}, f.savedName),
           " (" + fmtSize(f.size) + ", từ " + f.fromDevice + ") — ",
-          el("code", {}, f.path)
+          el("button", {
+            type: "button",
+            class: "path-link",
+            title: "Nhấp để mở thư mục và bôi chọn sẵn tệp này",
+            onClick: async () => {
+              try { await invoke("mo_vi_tri_file_nhan_dt", { maFile: f.id }); } catch (e) { showErr(e); }
+            },
+          }, f.path)
         ));
       }
       rxCard.append(list);

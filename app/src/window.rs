@@ -1941,6 +1941,11 @@ fn mo_thu_muc_nhan_dt(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn mo_vi_tri_file_nhan_dt(state: State<'_, AppState>, ma_file: String) -> Result<(), String> {
+    connect::open_received_location(&state, ma_file)
+}
+
+#[tauri::command]
 fn dat_tu_bat_ket_noi_dt(
     state: State<'_, AppState>,
     bat: bool,
@@ -2320,6 +2325,7 @@ pub fn run() {
             them_file_gui_dt,
             bo_file_gui_dt,
             mo_thu_muc_nhan_dt,
+            mo_vi_tri_file_nhan_dt,
             dat_tu_bat_ket_noi_dt,
             chon_ip_ket_noi_dt,
             mo_tuong_lua_ket_noi_dt,

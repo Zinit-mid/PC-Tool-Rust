@@ -594,3 +594,27 @@ table.scan-table tbody tr.scan-row-active { background: #e3f2fd; outline: 2px so
 .scan-actions-cell { white-space: nowrap }
 .scan-actions-cell button { margin-right: 4px }
 
+/* Đường dẫn tệp/thư mục có thể nhấp để mở thẳng Windows Explorer */
+button.path-link {
+  display: inline;
+  padding: 2px 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+  box-shadow: none;
+}
+button.path-link:hover {
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+
