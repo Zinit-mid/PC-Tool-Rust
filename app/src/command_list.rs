@@ -192,6 +192,8 @@ pub const COMMANDS: &[&str] = &[
     "xem_anh_trang_scan",
     "danh_gia_trang_scan",
     "sap_xep_trang_scan",
+    "sua_anh_trang_scan",
+    "nhap_anh_vao_scan",
     "xuat_pdf_ban_scan",
     "thu_muc_scan_mac_dinh",
     "gui_ban_scan_sang_dt",

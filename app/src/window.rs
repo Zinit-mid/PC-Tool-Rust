@@ -2035,6 +2035,27 @@ fn sap_xep_trang_scan(
 }
 
 #[tauri::command]
+fn sua_anh_trang_scan(
+    state: State<'_, AppState>,
+    ma_trang: String,
+    thao_tac: String,
+) -> Result<scanner::PagePreviewView, String> {
+    let run = PowerShellRunner::new(Duration::from_secs(30));
+    scanner::edit_page_image(&state, &run, &ma_trang, &thao_tac)
+}
+
+#[tauri::command]
+fn nhap_anh_vao_scan(
+    state: State<'_, AppState>,
+    duong_dan: String,
+    thu_muc: Option<String>,
+    ten_file: Option<String>,
+) -> Result<pctool_core::scanner::ScanResult, String> {
+    let run = PowerShellRunner::new(Duration::from_secs(30));
+    scanner::import_image(&state, &run, &duong_dan, thu_muc, ten_file)
+}
+
+#[tauri::command]
 fn xuat_pdf_ban_scan(
     state: State<'_, AppState>,
     ten_file: Option<String>,
@@ -2337,6 +2358,8 @@ pub fn run() {
             xem_anh_trang_scan,
             danh_gia_trang_scan,
             sap_xep_trang_scan,
+            sua_anh_trang_scan,
+            nhap_anh_vao_scan,
             xuat_pdf_ban_scan,
             thu_muc_scan_mac_dinh,
             gui_ban_scan_sang_dt,

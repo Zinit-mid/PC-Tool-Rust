@@ -1,7 +1,8 @@
-// Màn hình Scan tài liệu đa hãng (WIA 2.0 + eSCL/AirScan mạng LAN) và bảng kiểm tra kết quả.
+// Màn hình Scan tài liệu đa hãng (WIA 2.0 + eSCL/AirScan mạng LAN), công cụ chỉnh trang kiểu NAPS2 và bảng kiểm tra kết quả.
 // Xây dựng DOM bằng hàm el() an toàn, không dùng chuỗi HTML hay liên kết ngoài.
 
 function renderScanner(root) {
+  const PROFILE_KEY = "pctool_scan_profile_v1";
   const statusBox = el("div", {});
   const devicesBox = el("div", {});
   const resultBox = el("div", {});
@@ -13,13 +14,13 @@ function renderScanner(root) {
   let inspectedPageId = null;
   let previewData = null;
   let previewZoom = "fit"; // fit | 100 | 150 | 200
-  let previewRot = 0; // 0 | 90 | 180 | 270
+  let editingImage = false;
 
   const sourceSel = el("select", {},
-    el("option", { value: "auto" }, "Tự động (có giấy trên khay ADF thì dùng khay, không thì mặt kính)"),
+    el("option", { value: "auto" }, "Tự động (có giấy khay ADF thì dùng khay, trống tự quét Mặt kính)"),
+    el("option", { value: "flatbed" }, "Mặt kính (Flatbed — đặt tài liệu trên kính)"),
     el("option", { value: "feeder" }, "Khay nạp giấy liên tục (ADF — nhiều tờ)"),
-    el("option", { value: "duplex" }, "Quét 2 mặt tự động (ADF Duplex — nếu máy hỗ trợ)"),
-    el("option", { value: "flatbed" }, "Mặt kính (Flatbed — 1 trang)")
+    el("option", { value: "duplex" }, "Quét 2 mặt tự động (ADF Duplex — nếu máy hỗ trợ)")
   );
   const colorSel = el("select", {},
     el("option", { value: "color" }, "Màu"),
@@ -36,15 +37,54 @@ function renderScanner(root) {
   const maxPagesInput = el("input", { type: "number", value: "35", min: "1", max: "100" });
   const exportPdfChk = el("input", { type: "checkbox", checked: true });
   const nativeDialogChk = el("input", { type: "checkbox", checked: false });
-  const dirLabel = el("code", {}, "Đang tải...");
+  const dirLink = el("button", {
+    type: "button",
+    class: "path-link",
+    title: "Nhấp để mở thư mục lưu bản scan trong Explorer",
+    onClick: async () => {
+      try { await invoke("mo_thu_muc_ket_qua", {}); } catch (e) { showNote("bad", String(e)); }
+    },
+  }, "Đang tải...");
 
   const netIpInput = el("input", { type: "text", placeholder: "IP máy in Wi-Fi (vd: 192.168.1.50)" });
   const netPortInput = el("input", { type: "number", placeholder: "Cổng (trống = tự dò 80/8080)" });
+
+  function saveProfile() {
+    try {
+      localStorage.setItem(PROFILE_KEY, JSON.stringify({
+        source: sourceSel.value,
+        color: colorSel.value,
+        dpi: dpiSel.value,
+        prefix: prefixInput.value.trim() || "TaiLieu-Scan",
+        maxPages: maxPagesInput.value,
+        exportPdf: !!exportPdfChk.checked,
+      }));
+    } catch (_) {}
+  }
+
+  function loadProfile() {
+    try {
+      const raw = localStorage.getItem(PROFILE_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (p.source) sourceSel.value = p.source;
+      if (p.color) colorSel.value = p.color;
+      if (p.dpi) dpiSel.value = String(p.dpi);
+      if (p.prefix) prefixInput.value = p.prefix;
+      if (p.maxPages) maxPagesInput.value = String(p.maxPages);
+      if (typeof p.exportPdf === "boolean") exportPdfChk.checked = p.exportPdf;
+    } catch (_) {}
+  }
+  loadProfile();
+  for (const ctl of [sourceSel, colorSel, dpiSel, prefixInput, maxPagesInput, exportPdfChk]) {
+    ctl.addEventListener("change", saveProfile);
+  }
 
   function sourceLabel(src) {
     if (src === "feeder") return "Khay ADF";
     if (src === "duplex") return "ADF 2 mặt";
     if (src === "dialog") return "Hộp thoại Windows";
+    if (src === "import") return "Ảnh nhập";
     return "Mặt kính";
   }
 
@@ -97,7 +137,7 @@ function renderScanner(root) {
       el("tbody", {}, devices.map((d, idx) => {
         const caps = [];
         if (d.supportsFlatbed) caps.push("Mặt kính");
-        if (d.supportsAdf) caps.push(d.adfReady ? "Khay ADF (có giấy)" : "Khay ADF");
+        if (d.supportsAdf) caps.push("Khay ADF");
         if (d.supportsDuplex) caps.push("2 mặt");
         const rowClass = idx === selectedIdx ? "scan-row-active" : "";
         const pick = () => {
@@ -122,7 +162,6 @@ function renderScanner(root) {
 
   async function inspectPage(pageId) {
     inspectedPageId = pageId;
-    previewRot = 0;
     try {
       previewData = await invoke("xem_anh_trang_scan", { maTrang: pageId });
       renderResult(currentResult);
@@ -146,9 +185,17 @@ function renderScanner(root) {
     }
   }
 
-  async function editOrder(pageId, action) {
+  async function editOrder(pageId, action, msg) {
     try {
-      currentResult = await invoke("sap_xep_trang_scan", { maTrang: pageId, thaoTac: action });
+      currentResult = await invoke("sap_xep_trang_scan", { maTrang: pageId || "", thaoTac: action });
+      if (action === "clear") {
+        inspectedPageId = null;
+        previewData = null;
+        showNote("warn", "Đã xóa toàn bộ trang khỏi bảng scan.");
+        renderResult(currentResult);
+        return;
+      }
+      if (msg) showNote("ok", msg);
       if (action === "delete" && inspectedPageId === pageId) {
         inspectedPageId = currentResult.pages[0] ? currentResult.pages[0].id : null;
         previewData = null;
@@ -163,11 +210,54 @@ function renderScanner(root) {
     }
   }
 
+  async function applyImageEdit(pageId, op, label) {
+    if (editingImage) return;
+    editingImage = true;
+    showNote("ok", "Đang áp dụng: " + label + "...");
+    try {
+      const updated = await invoke("sua_anh_trang_scan", { maTrang: pageId, thaoTac: op });
+      previewData = updated;
+      if (currentResult && currentResult.pages) {
+        currentResult.pages = currentResult.pages.map((p) => (p.id === pageId ? updated.page : p));
+        currentResult.pdfPath = null;
+      }
+      showNote("ok", "Đã áp dụng '" + label + "' trực tiếp lên ảnh Trang " + updated.page.pageNum + " (sẽ giữ nguyên khi xuất PDF).");
+      renderResult(currentResult);
+    } catch (e) {
+      showNote("bad", String(e));
+    } finally {
+      editingImage = false;
+    }
+  }
+
+  async function importImageFromPc() {
+    try {
+      const picked = await invoke("chon_file", {});
+      if (!picked) return;
+      showNote("ok", "Đang nhập ảnh vào bảng scan...");
+      currentResult = await invoke("nhap_anh_vao_scan", {
+        duongDan: picked,
+        thuMuc: outDir || null,
+        tenFile: prefixInput.value.trim() || null,
+      });
+      const lastPage = currentResult.pages[currentResult.pages.length - 1];
+      showNote("ok", "Đã nhập ảnh vào Trang " + (lastPage ? lastPage.pageNum : currentResult.pages.length) + ".");
+      if (lastPage) {
+        await inspectPage(lastPage.id);
+      } else {
+        renderResult(currentResult);
+      }
+    } catch (e) {
+      showNote("bad", String(e));
+    }
+  }
+
   async function runScan(extra, label) {
     if (!nativeDialogChk.checked && !devices.length) {
       showNote("warn", "Hãy bấm 'Tìm máy scan (USB / WIA)' hoặc thêm máy mạng eSCL (hoặc tick Hộp thoại Windows) trước khi quét.");
       return;
     }
+    saveProfile();
     statusBox.replaceChildren();
     const form = buildForm(extra);
     const ev = await runRead("thuc_hien_scan", { cauHinh: form }, statusBox, label || "Scan tài liệu");
@@ -175,7 +265,9 @@ function renderScanner(root) {
       currentResult = ev.data;
       const targetId = (extra && extra.replacePageId)
         ? (currentResult.pages.find((p) => p.pageNum === (previewData && previewData.page ? previewData.page.pageNum : 1))?.id || currentResult.pages[0]?.id)
-        : (currentResult.pages[0] ? currentResult.pages[0].id : null);
+        : (extra && extra.append
+          ? currentResult.pages[currentResult.pages.length - 1]?.id
+          : currentResult.pages[0]?.id);
       if (targetId) {
         await inspectPage(targetId);
       } else {
@@ -195,14 +287,24 @@ function renderScanner(root) {
     const card = el("div", { class: "card" },
       el("h3", {}, "Bảng dữ liệu kiểm tra kết quả scan (" + res.pages.length + " trang)"),
       el("p", { class: "hint" },
-        "Nhấp trực tiếp vào bất kỳ dòng nào bên dưới để xem ảnh scan rõ nét, đánh dấu Đạt hoặc Scan lại đúng trang bị mờ/lệch. " +
+        "Nhấp vào từng dòng để xem rõ, xoay/làm nét thật (kiểu NAPS2), sắp xếp 2 mặt, đánh dấu Đạt hoặc Scan lại đúng trang lỗi. " +
         "Thiết bị: " + res.deviceName + " · Đạt: " + okCount + " · Cần scan lại: " + rescanCount + ".")
     );
 
     if (res.pdfPath) {
-      card.append(el("p", {}, "Tệp PDF hiện tại: ", el("code", {}, res.pdfPath)));
+      card.append(el("p", {},
+        "Tệp PDF hiện tại: ",
+        el("button", {
+          type: "button",
+          class: "path-link",
+          title: "Nhấp để mở thư mục chứa tệp PDF trong Explorer",
+          onClick: async () => {
+            try { await invoke("mo_thu_muc_ket_qua", {}); } catch (e) { showNote("bad", String(e)); }
+          },
+        }, res.pdfPath)
+      ));
     } else {
-      card.append(el("p", { class: "hint" }, "Danh sách trang vừa thay đổi — bấm 'Xuất PDF từ bảng này' sau khi kiểm tra xong."));
+      card.append(el("p", { class: "hint" }, "Danh sách hoặc ảnh trang vừa thay đổi — bấm 'Xuất PDF từ bảng này' để lưu tệp PDF mới nhất."));
     }
 
     if (res.warnings && res.warnings.length) {
@@ -210,6 +312,44 @@ function renderScanner(root) {
         card.append(el("div", { class: "note warn" }, w));
       }
     }
+
+    // Thanh công cụ nhanh kiểu NAPS2 (Scan thêm, Nhập ảnh, Đảo ngược, Xen kẽ 2 mặt, Xóa bảng)
+    const napsBar = el("div", { class: "row" },
+      el("button", {
+        type: "button",
+        class: "primary small",
+        onClick: () => void runScan({ append: true }, "Scan thêm trang"),
+      }, "+ Scan thêm trang"),
+      el("button", {
+        type: "button",
+        class: "small",
+        onClick: () => void importImageFromPc(),
+      }, "+ Nhập ảnh từ máy"),
+      res.pages.length >= 2 ? el("button", {
+        type: "button",
+        class: "small",
+        title: "Đảo ngược thứ tự toàn bộ các trang (1,2,3 -> 3,2,1)",
+        onClick: () => void editOrder("", "reverse", "Đã đảo ngược thứ tự toàn bộ trang."),
+      }, "Đảo ngược thứ tự") : null,
+      res.pages.length >= 3 ? el("button", {
+        type: "button",
+        class: "small",
+        title: "Ghép 2 nửa danh sách thành xen kẽ (1,3,5 + 2,4,6 -> 1,2,3,4,5,6)",
+        onClick: () => void editOrder("", "interleave", "Đã xen kẽ 2 mặt (1,2,3,4...)."),
+      }, "Xen kẽ 2 mặt") : null,
+      res.pages.length >= 3 ? el("button", {
+        type: "button",
+        class: "small",
+        title: "Dùng cho khay ADF 1 mặt: quét mặt lẻ 1,3,5 rồi lật xấp quét 6,4,2 -> ghép thành 1,2,3,4,5,6",
+        onClick: () => void editOrder("", "interleave_reverse", "Đã xen kẽ 2 mặt (đảo nửa sau — chuẩn khay ADF 1 mặt)."),
+      }, "Xen kẽ 2 mặt (mặt sau ngược)") : null,
+      el("button", {
+        type: "button",
+        class: "small",
+        onClick: () => void editOrder("", "clear"),
+      }, "Xóa bảng")
+    );
+    card.append(napsBar);
 
     // Bảng dữ liệu kiểm tra từng trang
     const tbody = el("tbody", {}, res.pages.map((p, idx) => {
@@ -277,7 +417,7 @@ function renderScanner(root) {
     );
     card.append(el("div", { class: "scan-table-wrap" }, table));
 
-    // Khung xem trước ảnh của dòng đang nhấp chọn
+    // Khung xem trước & chỉnh ảnh thật (kiểu NAPS2) của dòng đang nhấp chọn
     if (previewData && previewData.page && previewData.dataUrl) {
       const curPage = previewData.page;
       const curIdx = res.pages.findIndex((x) => x.id === curPage.id);
@@ -288,10 +428,6 @@ function renderScanner(root) {
         : previewZoom === "150" ? "scan-zoom-150"
         : previewZoom === "200" ? "scan-zoom-200"
         : "scan-zoom-fit";
-      const rotClass = previewRot === 90 ? "scan-rot-90"
-        : previewRot === 180 ? "scan-rot-180"
-        : previewRot === 270 ? "scan-rot-270"
-        : "";
 
       const previewBox = el("div", { class: "scan-preview-box" },
         el("div", { class: "row" },
@@ -341,16 +477,50 @@ function renderScanner(root) {
               previewZoom = previewZoom === "fit" ? "100" : previewZoom === "100" ? "150" : "200";
               renderResult(currentResult);
             },
-          }, "Phóng to +"),
+          }, "Phóng to +")
+        ),
+        el("div", { class: "row" },
+          el("span", { class: "hint" }, "Chỉnh ảnh thật (lưu vào PDF):"),
           el("button", {
             type: "button",
             class: "small",
-            onClick: () => { previewRot = (previewRot + 90) % 360; renderResult(currentResult); },
-          }, "Xoay xem 90°")
+            disabled: editingImage,
+            onClick: () => void applyImageEdit(curPage.id, "rotate_left", "Xoay trái 90°"),
+          }, "⟲ Xoay trái 90°"),
+          el("button", {
+            type: "button",
+            class: "small",
+            disabled: editingImage,
+            onClick: () => void applyImageEdit(curPage.id, "rotate_right", "Xoay phải 90°"),
+          }, "⟳ Xoay phải 90°"),
+          el("button", {
+            type: "button",
+            class: "small",
+            disabled: editingImage,
+            onClick: () => void applyImageEdit(curPage.id, "rotate_180", "Xoay 180°"),
+          }, "⇅ Xoay 180°"),
+          el("button", {
+            type: "button",
+            class: "small",
+            disabled: editingImage,
+            onClick: () => void applyImageEdit(curPage.id, "enhance", "Làm rõ văn bản"),
+          }, "Làm rõ văn bản"),
+          el("button", {
+            type: "button",
+            class: "small",
+            disabled: editingImage,
+            onClick: () => void applyImageEdit(curPage.id, "gray", "Chuyển Xám"),
+          }, "Xám"),
+          el("button", {
+            type: "button",
+            class: "small",
+            disabled: editingImage,
+            onClick: () => void applyImageEdit(curPage.id, "bw", "Trắng đen rõ chữ"),
+          }, "Trắng đen")
         ),
         el("div", { class: "scan-preview-stage" },
           el("img", {
-            class: "scan-preview-img " + zoomClass + (rotClass ? " " + rotClass : ""),
+            class: "scan-preview-img " + zoomClass,
             src: previewData.dataUrl,
             alt: "Xem trước trang scan " + curPage.pageNum,
           })
@@ -359,12 +529,8 @@ function renderScanner(root) {
       card.append(previewBox);
     }
 
-    // Thanh hành động sau khi kiểm tra bảng
+    // Thanh hành động xuất & chia sẻ
     const actions = el("div", { class: "row" },
-      el("button", {
-        type: "button",
-        onClick: () => void runScan({ append: true }, "Scan thêm trang"),
-      }, "+ Scan thêm trang vào bảng"),
       el("button", {
         type: "button",
         class: "primary",
@@ -443,9 +609,9 @@ function renderScanner(root) {
   }
 
   const topCard = el("div", { class: "card" },
-    el("h3", {}, "1. Chọn máy scan (hỗ trợ đa hãng: HP, Canon, Epson, Brother, Ricoh, Xerox, Kyocera, Fujitsu...)"),
+    el("h3", {}, "1. Chọn máy scan (đa hãng: Brother, HP, Canon, Epson, Ricoh, Xerox, Kyocera, Fujitsu...)"),
     el("p", { class: "hint" },
-      "Hỗ trợ tất cả máy scan USB/driver Windows (WIA 2.0) và máy in đa năng Wi-Fi/LAN chuẩn eSCL/AirScan (không cần cài driver)."),
+      "Hỗ trợ máy scan USB/driver Windows (WIA 2.0) và máy in Wi-Fi/LAN chuẩn eSCL/AirScan. Chế độ Tự động sẽ tự quét Mặt kính nếu khay ADF trống."),
     el("div", { class: "row" },
       el("button", { type: "button", class: "primary", onClick: () => void discover() }, "Tìm máy scan (USB / WIA)"),
       el("button", { type: "button", onClick: () => showPage("printer") }, "Máy in lỗi? Kiểm tra Máy in")
@@ -459,7 +625,7 @@ function renderScanner(root) {
   );
 
   const formCard = el("div", { class: "card" },
-    el("h3", {}, "2. Tùy chọn quét"),
+    el("h3", {}, "2. Tùy chọn quét (tự nhớ cấu hình gần nhất kiểu NAPS2)"),
     el("div", { class: "row" }, el("label", {}, "Nguồn giấy: ", sourceSel)),
     el("div", { class: "row" }, el("label", {}, "Chế độ màu: ", colorSel), el("label", {}, "Độ phân giải: ", dpiSel)),
     el("div", { class: "row" },
@@ -471,7 +637,7 @@ function renderScanner(root) {
       el("label", {}, nativeDialogChk, " Dùng hộp thoại chuẩn Windows (dự phòng cho máy scan đời cũ)")
     ),
     el("div", { class: "row" },
-      el("span", {}, "Thư mục lưu: "), dirLabel,
+      el("span", {}, "Thư mục lưu: "), dirLink,
       el("button", {
         type: "button",
         class: "small",
@@ -480,14 +646,16 @@ function renderScanner(root) {
             const picked = await invoke("chon_thu_muc", {});
             if (picked) {
               outDir = picked;
-              dirLabel.textContent = outDir;
+              dirLink.textContent = outDir;
             }
           } catch (e) { showNote("bad", String(e)); }
         },
       }, "Chọn thư mục")
     ),
     el("div", { class: "row" },
-      el("button", { type: "button", class: "primary", onClick: () => void runScan({}, "Scan tài liệu") }, "Bắt đầu Scan")
+      el("button", { type: "button", class: "primary", onClick: () => void runScan({}, "Scan tài liệu") }, "Bắt đầu Scan"),
+      el("button", { type: "button", onClick: () => void runScan({ append: true }, "Scan thêm trang") }, "+ Scan thêm trang"),
+      el("button", { type: "button", onClick: () => void importImageFromPc() }, "+ Nhập ảnh từ máy")
     )
   );
 
@@ -496,9 +664,13 @@ function renderScanner(root) {
   void (async () => {
     try {
       outDir = await invoke("thu_muc_scan_mac_dinh", {});
-      dirLabel.textContent = outDir;
+      dirLink.textContent = outDir;
       const cached = await invoke("ds_may_scan", {});
-      if (cached && cached.length) renderDevices(cached, "Danh sách máy scan đã dò trong phiên này.");
+      if (cached && cached.length) {
+        renderDevices(cached, "Danh sách máy scan đã dò trong phiên này.");
+      } else {
+        void discover();
+      }
       const last = await invoke("ket_qua_scan_gan_nhat", {});
       if (last && last.pages && last.pages.length) {
         currentResult = last;

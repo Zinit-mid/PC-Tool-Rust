@@ -195,6 +195,8 @@
     "allow-xem-anh-trang-scan",
     "allow-danh-gia-trang-scan",
     "allow-sap-xep-trang-scan",
+    "allow-sua-anh-trang-scan",
+    "allow-nhap-anh-vao-scan",
     "allow-xuat-pdf-ban-scan",
     "allow-thu-muc-scan-mac-dinh",
     "allow-gui-ban-scan-sang-dt"
