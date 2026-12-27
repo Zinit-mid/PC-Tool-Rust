@@ -652,7 +652,11 @@ mod tests {
         s.write_all(req).unwrap();
         s.flush().unwrap();
         let mut resp = Vec::new();
-        s.read_to_end(&mut resp).unwrap();
+        match s.read_to_end(&mut resp) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && !resp.is_empty() => {}
+            Err(e) => panic!("Lỗi đọc phản hồi HTTP thử nghiệm: {e}"),
+        }
         let pos = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         let head = String::from_utf8_lossy(&resp[..pos]).into_owned();
         let status = head
