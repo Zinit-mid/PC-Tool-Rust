@@ -99,6 +99,47 @@ function renderConnect(root) {
     }
     ctrlCard.append(row);
 
+    // Tự bật khi mở Tool PC (nhớ thiết bị đã ghép nối)
+    const autoChk = el("input", { type: "checkbox" });
+    autoChk.checked = Boolean(st.autoStart);
+    autoChk.addEventListener("change", async () => {
+      try {
+        const next = await invoke("dat_tu_bat_ket_noi_dt", { bat: autoChk.checked });
+        statusBox.replaceChildren(el("div", { class: "note ok" },
+          autoChk.checked
+            ? "Đã bật: Tool PC sẽ nhớ điện thoại và tự mở kết nối LAN khi khởi động."
+            : "Đã tắt tự bật kết nối LAN khi khởi động."));
+        paint(next);
+      } catch (e) { showErr(e); }
+    });
+    ctrlCard.append(el("label", { class: "row" },
+      autoChk,
+      el("span", {}, "Tự bật kết nối LAN khi mở Tool PC (ghi nhớ điện thoại đã ghép nối, không cần quét QR lại)")
+    ));
+
+    // Chẩn đoán và mở tường lửa Windows (chỉ cho mạng LAN cùng lớp mạng)
+    if (st.firewall) {
+      const fwClass = st.firewall.needsFix ? "note warn" : (st.firewall.ruleExists ? "note ok" : "hint");
+      const fwBox = el("div", { class: fwClass },
+        el("div", {}, st.firewall.summary),
+        el("div", { class: "row" },
+          el("button", {
+            type: "button",
+            class: st.firewall.needsFix ? "primary" : "small",
+            onClick: async () => {
+              try {
+                const next = await invoke("mo_tuong_lua_ket_noi_dt", {});
+                statusBox.replaceChildren(el("div", { class: "note ok" },
+                  "Đã mở tường lửa Windows cho cổng " + next.port + " (chỉ thiết bị trong cùng mạng LAN)."));
+                paint(next);
+              } catch (e) { showErr(e); }
+            },
+          }, st.firewall.ruleExists ? "Cập nhật luật tường lửa (" + st.port + ")" : "Mở tường lửa Windows cho cổng " + st.port + " (LAN nội bộ)")
+        )
+      );
+      ctrlCard.append(fwBox);
+    }
+
     // Thư mục nhận tệp
     const dirRow = el("div", { class: "row" },
       el("span", {}, "Thư mục lưu tệp nhận từ điện thoại: "),
@@ -132,6 +173,26 @@ function renderConnect(root) {
         el("h3", {}, "Quét mã QR hoặc nhập tay trên CAMSCAN"),
         el("p", {}, "Máy tính: " + st.pcName + " · Địa chỉ LAN: " + st.ip + ":" + st.port + " · Mã PIN: " + st.pin)
       );
+      if (Array.isArray(st.lanCandidates) && st.lanCandidates.length > 1) {
+        const ipSel = el("select", { "aria-label": "Chọn địa chỉ IP mạng LAN" });
+        for (const cand of st.lanCandidates) {
+          const opt = el("option", { value: cand.ip },
+            cand.ip + " — " + cand.adapter + (cand.isVirtual ? " (card ảo/VPN)" : ""));
+          if (cand.ip === st.ip) opt.selected = true;
+          ipSel.append(opt);
+        }
+        ipSel.addEventListener("change", async () => {
+          try {
+            const next = await invoke("chon_ip_ket_noi_dt", { ip: ipSel.value });
+            statusBox.replaceChildren(el("div", { class: "note ok" }, "Đã đổi IP hiển thị sang " + next.ip + "."));
+            paint(next);
+          } catch (e) { showErr(e); }
+        });
+        qrCard.append(el("div", { class: "row" },
+          el("span", {}, "Nếu máy có nhiều card mạng/VPN, chọn đúng IP Wi-Fi/LAN:"),
+          ipSel
+        ));
+      }
       if (st.pinLocked) {
         qrCard.append(el("div", { class: "note bad" }, "Mã PIN đã bị khóa do nhập sai quá 5 lần. Hãy bấm 'Tạo mã PIN mới'."));
       }

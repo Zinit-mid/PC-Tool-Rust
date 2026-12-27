@@ -310,6 +310,7 @@ fn handle_pair(
         token: token.clone(),
         paired_at: unix_now(),
     });
+    super::persist_inner(&g);
     let pc_name = g.pc_name.clone();
     drop(g);
 
@@ -651,7 +652,11 @@ mod tests {
         s.write_all(req).unwrap();
         s.flush().unwrap();
         let mut resp = Vec::new();
-        s.read_to_end(&mut resp).unwrap();
+        match s.read_to_end(&mut resp) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && !resp.is_empty() => {}
+            Err(e) => panic!("Lỗi đọc phản hồi HTTP thử nghiệm: {e}"),
+        }
         let pos = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         let head = String::from_utf8_lossy(&resp[..pos]).into_owned();
         let status = head
@@ -769,6 +774,67 @@ mod tests {
         assert_eq!(code, 401);
 
         svc.stop();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persisted_paired_device_survives_restart_and_select_ip_validates() {
+        let dir = std::env::temp_dir().join(format!(
+            "pctool-connect-persist-{}",
+            super::random_hex(4).unwrap()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let state_file = dir.join("camscan-connect.json");
+
+        let svc1 = ConnectService::new(dir.clone());
+        svc1.attach_storage(state_file.clone());
+        let st1 = svc1.start(Some(0)).unwrap();
+        assert!(svc1.select_ip("8.8.8.8").is_err());
+        let st_ip = svc1.select_ip("192.168.1.55").unwrap();
+        assert_eq!(st_ip.ip, "192.168.1.55");
+
+        let pair_body = serde_json::json!({
+            "deviceId": "phone-persist-1",
+            "deviceName": "Xiaomi Test",
+            "pin": st1.pin,
+        })
+        .to_string();
+        let pair_req = format!(
+            "POST /api/v1/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{}",
+            pair_body.len(),
+            pair_body
+        );
+        let (code, _, body) = http_raw(st1.port, pair_req.as_bytes());
+        assert_eq!(code, 200);
+        let token = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        svc1.stop();
+
+        // New ConnectService instance reloads paired device + preferred IP from disk.
+        let svc2 = ConnectService::new(dir.clone());
+        svc2.set_auto_start(false);
+        // Attach loads file (which has auto_start=true & 1 device) and preserves device token.
+        {
+            let mut raw: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
+            raw["autoStart"] = serde_json::Value::Bool(false);
+            fs::write(&state_file, serde_json::to_vec(&raw).unwrap()).unwrap();
+        }
+        svc2.attach_storage(state_file.clone());
+        let st2 = svc2.start(Some(0)).unwrap();
+        assert_eq!(st2.devices.len(), 1);
+        assert_eq!(st2.devices[0].device_id, "phone-persist-1");
+
+        // Old token from before restart still authenticates without re-scanning QR!
+        let list_req = format!(
+            "GET /api/v1/outbox HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        let (code, _, _) = http_raw(st2.port, list_req.as_bytes());
+        assert_eq!(code, 200);
+
+        svc2.stop();
         let _ = fs::remove_dir_all(&dir);
     }
 }

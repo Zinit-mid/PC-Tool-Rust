@@ -7,6 +7,7 @@
 //! - Chặn tên tệp thực thi (.exe, .bat, .ps1...), chống path traversal (`../`), ghi file `.tmp`
 //!   kiểm tra SHA-256 trước khi đổi tên nguyên tử; không bao giờ ghi đè tệp sẵn có.
 
+pub mod network;
 pub mod qr;
 pub mod server;
 
@@ -40,12 +41,30 @@ pub struct TrustedDeviceView {
     pub paired_at: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TrustedDevice {
     pub device_id: String,
     pub device_name: String,
     pub token: String,
     pub paired_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedState {
+    #[serde(default = "default_auto_start")]
+    auto_start: bool,
+    #[serde(default)]
+    receive_dir: Option<String>,
+    #[serde(default)]
+    preferred_ip: Option<String>,
+    #[serde(default)]
+    devices: Vec<TrustedDevice>,
+}
+
+fn default_auto_start() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +107,7 @@ pub struct ReceivedFileView {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectStatusView {
     pub running: bool,
+    pub auto_start: bool,
     pub ip: String,
     pub port: u16,
     pub pc_name: String,
@@ -97,6 +117,8 @@ pub struct ConnectStatusView {
     pub qr_size: usize,
     pub qr_bits: String,
     pub receive_dir: String,
+    pub lan_candidates: Vec<network::LanCandidate>,
+    pub firewall: network::FirewallStatus,
     pub devices: Vec<TrustedDeviceView>,
     pub outbox: Vec<OutboxItemView>,
     pub received: Vec<ReceivedFileView>,
@@ -104,12 +126,17 @@ pub struct ConnectStatusView {
 
 pub(crate) struct Inner {
     pub running: bool,
+    pub auto_start: bool,
     pub ip: String,
+    pub preferred_ip: Option<String>,
     pub port: u16,
     pub pc_name: String,
     pub pin: String,
     pub pin_failures: u32,
     pub receive_dir: PathBuf,
+    pub state_file: Option<PathBuf>,
+    pub lan_candidates: Vec<network::LanCandidate>,
+    pub firewall: network::FirewallStatus,
     pub devices: Vec<TrustedDevice>,
     pub outbox: Vec<OutboxItem>,
     pub received: Vec<ReceivedFileView>,
@@ -132,20 +159,58 @@ impl ConnectService {
         let pc_name = default_pc_name();
         let ip = detect_lan_ipv4();
         let pin = random_pin().unwrap_or_else(|_| "000000".to_string());
+        let lan_candidates = network::parse_lan_candidates_json("", &ip);
+        let firewall = network::evaluate_firewall_diagnosis(DEFAULT_PORT, false, "Unknown");
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 running: false,
+                auto_start: true,
                 ip,
+                preferred_ip: None,
                 port: DEFAULT_PORT,
                 pc_name,
                 pin,
                 pin_failures: 0,
                 receive_dir,
+                state_file: None,
+                lan_candidates,
+                firewall,
                 devices: Vec::new(),
                 outbox: Vec::new(),
                 received: Vec::new(),
                 stop_flag: None,
             })),
+        }
+    }
+
+    /// Gắn tệp lưu cấu hình lâu dài (`camscan-connect.json`), nạp thiết bị đã ghép nối trước đó
+    /// và tự bật máy chủ LAN nếu người dùng đang bật `auto_start` và đã có ít nhất 1 điện thoại ghép nối.
+    pub fn attach_storage(&self, state_file: PathBuf) {
+        let mut should_auto_start = false;
+        let loaded = fs::read_to_string(&state_file)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok());
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.state_file = Some(state_file);
+            if let Some(st) = loaded {
+                g.auto_start = st.auto_start;
+                if let Some(dir) = st.receive_dir.filter(|s| !s.trim().is_empty()) {
+                    g.receive_dir = PathBuf::from(dir);
+                }
+                g.preferred_ip = st.preferred_ip.filter(|ip| network::is_private_lan_ipv4(ip));
+                g.devices = st
+                    .devices
+                    .into_iter()
+                    .filter(|d| !d.device_id.trim().is_empty() && d.token.len() >= 16)
+                    .collect();
+                should_auto_start = g.auto_start && !g.devices.is_empty() && !g.running;
+            }
+        }
+        if should_auto_start {
+            let _ = self.start(None);
+        } else {
+            let _ = self.refresh_network();
         }
     }
 
@@ -172,6 +237,7 @@ impl ConnectService {
         };
         ConnectStatusView {
             running: g.running,
+            auto_start: g.auto_start,
             ip: g.ip.clone(),
             port: g.port,
             pc_name: g.pc_name.clone(),
@@ -181,6 +247,8 @@ impl ConnectService {
             qr_size,
             qr_bits,
             receive_dir: g.receive_dir.display().to_string(),
+            lan_candidates: g.lan_candidates.clone(),
+            firewall: g.firewall.clone(),
             devices: g
                 .devices
                 .iter()
@@ -207,29 +275,60 @@ impl ConnectService {
         }
     }
 
+    pub fn refresh_network(&self) -> ConnectStatusView {
+        let (port, fallback_ip, preferred) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (g.port, detect_lan_ipv4(), g.preferred_ip.clone())
+        };
+        let candidates = network::list_lan_candidates(&fallback_ip);
+        let firewall = network::check_firewall_status(port);
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let chosen = preferred
+                .filter(|p| candidates.iter().any(|c| c.ip == *p))
+                .or_else(|| candidates.first().map(|c| c.ip.clone()))
+                .unwrap_or(fallback_ip);
+            g.ip = chosen;
+            g.lan_candidates = candidates;
+            g.firewall = firewall;
+        }
+        self.status()
+    }
+
     pub fn start(&self, requested_port: Option<u16>) -> Result<ConnectStatusView, Error> {
         {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.running {
                 drop(g);
-                return Ok(self.status());
+                return Ok(self.refresh_network());
             }
         }
         let port = requested_port.unwrap_or(DEFAULT_PORT);
         let pin = random_pin()?;
-        let ip = detect_lan_ipv4();
+        let fallback_ip = detect_lan_ipv4();
+        let candidates = network::list_lan_candidates(&fallback_ip);
         let (actual_port, stop_flag) = server::spawn_server(Arc::clone(&self.inner), port)?;
+        let firewall = network::check_firewall_status(actual_port);
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             fs::create_dir_all(&g.receive_dir).map_err(|e| {
                 Error::Other(format!("Không tạo được thư mục nhận tệp: {e}"))
             })?;
+            let chosen = g
+                .preferred_ip
+                .clone()
+                .filter(|p| candidates.iter().any(|c| c.ip == *p))
+                .or_else(|| candidates.first().map(|c| c.ip.clone()))
+                .unwrap_or(fallback_ip);
             g.running = true;
-            g.ip = ip;
+            g.ip = chosen;
             g.port = actual_port;
             g.pin = pin;
             g.pin_failures = 0;
+            g.lan_candidates = candidates;
+            g.firewall = firewall;
             g.stop_flag = Some(stop_flag);
+            persist_inner(&g);
         }
         Ok(self.status())
     }
@@ -242,6 +341,44 @@ impl ConnectService {
         g.running = false;
         drop(g);
         self.status()
+    }
+
+    pub fn set_auto_start(&self, enabled: bool) -> ConnectStatusView {
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.auto_start = enabled;
+            persist_inner(&g);
+        }
+        self.status()
+    }
+
+    pub fn select_ip(&self, ip: &str) -> Result<ConnectStatusView, Error> {
+        let trimmed = ip.trim();
+        if !network::is_private_lan_ipv4(trimmed) {
+            return Err(Error::Other(
+                "Chỉ chấp nhận địa chỉ IPv4 mạng LAN nội bộ (192.168.x.x, 10.x.x.x...).".into(),
+            ));
+        }
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.ip = trimmed.to_string();
+            g.preferred_ip = Some(trimmed.to_string());
+            persist_inner(&g);
+        }
+        Ok(self.status())
+    }
+
+    pub fn allow_firewall(&self) -> Result<ConnectStatusView, Error> {
+        let port = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.port
+        };
+        let fw = network::allow_firewall_port(port)?;
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.firewall = fw;
+        }
+        Ok(self.status())
     }
 
     pub fn regenerate_pin(&self) -> Result<ConnectStatusView, Error> {
@@ -263,6 +400,7 @@ impl ConnectService {
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.receive_dir = dir;
+            persist_inner(&g);
         }
         Ok(self.status())
     }
@@ -271,6 +409,7 @@ impl ConnectService {
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.devices.retain(|d| d.device_id != device_id);
+            persist_inner(&g);
         }
         self.status()
     }
@@ -326,6 +465,32 @@ impl ConnectService {
             g.outbox.retain(|i| i.id != id);
         }
         self.status()
+    }
+}
+
+/// Ghi bền cấu hình ghép nối (thiết bị tin cậy, thư mục nhận, IP ưu tiên, tự bật) theo cách nguyên tử.
+pub(crate) fn persist_inner(g: &Inner) {
+    let Some(path) = g.state_file.as_ref() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let payload = PersistedState {
+        auto_start: g.auto_start,
+        receive_dir: Some(g.receive_dir.display().to_string()),
+        preferred_ip: g.preferred_ip.clone(),
+        devices: g.devices.clone(),
+    };
+    let Ok(bytes) = serde_json::to_vec_pretty(&payload) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, bytes).is_ok() {
+        if fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(path);
+            let _ = fs::rename(&tmp, path);
+        }
     }
 }
 
