@@ -183,6 +183,7 @@
     "allow-them-file-gui-dt",
     "allow-bo-file-gui-dt",
     "allow-mo-thu-muc-nhan-dt",
+    "allow-mo-vi-tri-file-nhan-dt",
     "allow-dat-tu-bat-ket-noi-dt",
     "allow-chon-ip-ket-noi-dt",
     "allow-mo-tuong-lua-ket-noi-dt",
@@ -194,6 +195,8 @@
     "allow-xem-anh-trang-scan",
     "allow-danh-gia-trang-scan",
     "allow-sap-xep-trang-scan",
+    "allow-sua-anh-trang-scan",
+    "allow-nhap-anh-vao-scan",
     "allow-xuat-pdf-ban-scan",
     "allow-thu-muc-scan-mac-dinh",
     "allow-gui-ban-scan-sang-dt"

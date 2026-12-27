@@ -69,3 +69,28 @@ pub fn select_ip(state: &AppState, ip: String) -> Result<ConnectStatusView, Stri
 pub fn allow_firewall(state: &AppState) -> Result<ConnectStatusView, String> {
     state.connect.allow_firewall().map_err(|e| e.to_string())
 }
+
+/// Mở Windows Explorer tới đúng thư mục chứa tệp đã nhận (bôi chọn sẵn tệp nếu còn tồn tại).
+pub fn open_received_location(state: &AppState, file_id: String) -> Result<(), String> {
+    let target = state
+        .connect
+        .received_file_path(file_id.trim())
+        .ok_or_else(|| "Không tìm thấy tệp trong danh sách đã nhận.".to_string())?;
+    if !cfg!(windows) {
+        return Err("Chỉ mở thư mục bằng Explorer trên Windows.".into());
+    }
+    let explorer = pctool_core::system::process::windows_path("explorer.exe");
+    let mut cmd = std::process::Command::new(explorer);
+    if target.is_file() {
+        cmd.arg("/select,").arg(&target);
+    } else if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+        cmd.arg(parent);
+    } else {
+        let dir = state.connect.status().receive_dir;
+        let _ = std::fs::create_dir_all(&dir);
+        cmd.arg(&dir);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Không mở được thư mục chứa tệp: {e}"))
+}

@@ -306,21 +306,178 @@ pub fn edit_page_order(
     let res = guard
         .as_mut()
         .ok_or_else(|| "Chưa có bản scan nào.".to_string())?;
-    let Some(idx) = res.pages.iter().position(|p| p.id == page_id.trim()) else {
-        return Err("Không tìm thấy trang đã chọn.".into());
-    };
     match action.trim() {
-        "up" if idx > 0 => res.pages.swap(idx, idx - 1),
-        "down" if idx + 1 < res.pages.len() => res.pages.swap(idx, idx + 1),
-        "delete" => {
-            res.pages.remove(idx);
+        "reverse" => {
+            res.pages.reverse();
         }
-        "up" | "down" => {}
-        _ => return Err("Thao tác sắp xếp trang không hợp lệ.".into()),
+        "interleave" => {
+            res.pages = scanner::interleave_pages(&res.pages, false);
+        }
+        "interleave_reverse" => {
+            res.pages = scanner::interleave_pages(&res.pages, true);
+        }
+        "clear" => {
+            res.pages.clear();
+        }
+        other => {
+            let Some(idx) = res.pages.iter().position(|p| p.id == page_id.trim()) else {
+                return Err("Không tìm thấy trang đã chọn.".into());
+            };
+            match other {
+                "up" if idx > 0 => res.pages.swap(idx, idx - 1),
+                "down" if idx + 1 < res.pages.len() => res.pages.swap(idx, idx + 1),
+                "delete" => {
+                    res.pages.remove(idx);
+                }
+                "up" | "down" => {}
+                _ => return Err("Thao tác sắp xếp trang không hợp lệ.".into()),
+            }
+        }
     }
     renumber_pages(&mut res.pages);
     res.pdf_path = None; // Thay đổi danh sách -> cần xuất lại PDF
     Ok(res.clone())
+}
+
+/// Áp dụng sửa ảnh thật lên trang scan (xoay 90°/180°, làm rõ văn bản, xám, trắng đen) và trả về ảnh xem trước mới.
+pub fn edit_page_image(
+    state: &AppState,
+    run: &dyn ScriptRunner,
+    page_id: &str,
+    op: &str,
+) -> Result<PagePreviewView, String> {
+    let target_path = {
+        let guard = lock(&state.scanner_last);
+        let res = guard
+            .as_ref()
+            .ok_or_else(|| "Chưa có bản scan nào để chỉnh sửa.".to_string())?;
+        let page = res
+            .pages
+            .iter()
+            .find(|p| p.id == page_id.trim())
+            .ok_or_else(|| "Không tìm thấy trang scan cần sửa.".to_string())?;
+        PathBuf::from(&page.path)
+    };
+    let cancel = pctool_core::framework::CancelToken::new();
+    let (w, h, size_bytes) =
+        scanner::edit_page_image(run, &target_path, op, &cancel).map_err(|e| e.to_string())?;
+
+    let updated_page = {
+        let mut guard = lock(&state.scanner_last);
+        let res = guard
+            .as_mut()
+            .ok_or_else(|| "Phiên scan đã thay đổi.".to_string())?;
+        let page = res
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id.trim())
+            .ok_or_else(|| "Không tìm thấy trang scan sau khi sửa.".to_string())?;
+        if w > 0 && h > 0 {
+            page.width = w;
+            page.height = h;
+        }
+        page.size_bytes = size_bytes;
+        if let Ok(hash) = pctool_core::sha256::hex_of_file(&target_path) {
+            page.sha256 = hash;
+        }
+        res.pdf_path = None;
+        page.clone()
+    };
+    let data_url = scanner::encode_jpeg_data_url(&target_path).map_err(|e| e.to_string())?;
+    Ok(PagePreviewView {
+        page: updated_page,
+        data_url,
+    })
+}
+
+/// Nhập tệp ảnh có sẵn trên PC vào bảng kiểm tra scan (giống nút Import của NAPS2).
+pub fn import_image(
+    state: &AppState,
+    run: &dyn ScriptRunner,
+    src_path: &str,
+    out_dir_opt: Option<String>,
+    prefix_opt: Option<String>,
+) -> Result<ScanResult, String> {
+    let (out_dir, prefix) = {
+        let guard = lock(&state.scanner_last);
+        let dir = out_dir_opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                guard
+                    .as_ref()
+                    .map(|r| r.out_dir.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(scanner::default_scan_dir);
+        let pfx = prefix_opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| guard.as_ref().map(|r| r.name_prefix.clone()))
+            .unwrap_or_else(|| "TaiLieu-Scan".to_string());
+        (dir, pfx)
+    };
+    let cancel = pctool_core::framework::CancelToken::new();
+    let dest = scanner::import_image_to_scan_dir(
+        run,
+        &PathBuf::from(src_path.trim()),
+        &out_dir,
+        &prefix,
+        &cancel,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let raw = std::fs::read(&dest).map_err(|e| format!("Không đọc được ảnh vừa nhập: {e}"))?;
+    let (width, height) = jpeg_pdf::jpeg_dimensions(&raw).unwrap_or((0, 0));
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "nhap.jpg".into());
+    let new_page = ScannedPage {
+        id: format!(
+            "pg-{}",
+            pctool_core::connect::random_hex(6).unwrap_or_else(|_| "imp".into())
+        ),
+        page_num: 1,
+        path: dest.display().to_string(),
+        file_name,
+        size_bytes: raw.len() as u64,
+        width,
+        height,
+        dpi: 300,
+        color_mode: "color".into(),
+        source_used: "import".into(),
+        review_status: "pending".into(),
+        sha256: pctool_core::sha256::hex_of_bytes(&raw),
+        scanned_at: pctool_core::connect::unix_now().to_string(),
+    };
+
+    let mut guard = lock(&state.scanner_last);
+    let final_res = if let Some(existing) = guard.as_mut() {
+        existing.pages.push(new_page);
+        renumber_pages(&mut existing.pages);
+        existing.pdf_path = None;
+        existing.clone()
+    } else {
+        let fresh = ScanResult {
+            device_name: "Ảnh nhập từ máy tính".into(),
+            source_used: "import".into(),
+            out_dir: out_dir.display().to_string(),
+            name_prefix: prefix,
+            pages: vec![new_page],
+            pdf_path: None,
+            warnings: Vec::new(),
+        };
+        *guard = Some(fresh.clone());
+        fresh
+    };
+    *lock(&state.last_output) = Some(dest);
+    Ok(final_res)
 }
 
 pub fn export_review_pdf(

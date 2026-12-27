@@ -466,6 +466,15 @@ impl ConnectService {
         }
         self.status()
     }
+
+    /// Tra cứu đường dẫn thật của tệp đã nhận theo mã (không nhận đường dẫn trực tiếp từ giao diện).
+    pub fn received_file_path(&self, id: &str) -> Option<PathBuf> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.received
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| PathBuf::from(&f.path))
+    }
 }
 
 /// Ghi bền cấu hình ghép nối (thiết bị tin cậy, thư mục nhận, IP ưu tiên, tự bật) theo cách nguyên tử.

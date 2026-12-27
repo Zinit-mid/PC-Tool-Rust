@@ -466,6 +466,50 @@ foreach ($it in $dev.Items) {{
   if ($cat -match 'FB607B1F') {{ $flatbedItem = $it }}
 }}
 
+function Select-WiaScanItem($dev, [bool]$wantFeeder, [bool]$wantDuplex, $flatbedItem, $feederItem, $cfg, $warnings) {{
+  $selectVal = if ($wantDuplex) {{ 5 }} elseif ($wantFeeder) {{ 1 }} else {{ 2 }}
+  $srcUsed = if ($wantDuplex) {{ 'duplex' }} elseif ($wantFeeder) {{ 'feeder' }} else {{ 'flatbed' }}
+  try {{
+    $dev.Properties.Item('3088').Value = $selectVal
+  }} catch {{
+    if ($wantDuplex) {{
+      try {{
+        $dev.Properties.Item('3088').Value = 1
+        $srcUsed = 'feeder'
+        $warnings.Add('Máy scan không hỗ trợ quét 2 mặt tự động (Duplex) qua WIA; đã chuyển sang quét 1 mặt trên khay ADF.')
+      }} catch {{
+        $warnings.Add('Máy scan không cho đổi nguồn giấy qua thuộc tính 3088; dùng cấu hình mặc định/mục con của máy.')
+      }}
+    }} else {{
+      $warnings.Add('Máy scan không cho đổi nguồn giấy qua thuộc tính 3088; dùng cấu hình mặc định/mục con của máy.')
+    }}
+  }}
+  if ($wantFeeder) {{
+    try {{ $dev.Properties.Item('3096').Value = 1 }} catch {{}}
+  }}
+  $chosen = if ($wantFeeder -and $null -ne $feederItem) {{
+    $feederItem
+  }} elseif ((-not $wantFeeder) -and $null -ne $flatbedItem) {{
+    $flatbedItem
+  }} else {{
+    $dev.Items.Item(1)
+  }}
+  try {{ $chosen.Properties.Item('6146').Value = [int]$cfg.intent }} catch {{}}
+  try {{ $chosen.Properties.Item('6147').Value = [int]$cfg.dpi }} catch {{}}
+  try {{ $chosen.Properties.Item('6148').Value = [int]$cfg.dpi }} catch {{}}
+  return [PSCustomObject]@{{ item = $chosen; sourceUsed = $srcUsed }}
+}}
+
+function Invoke-WiaTransfer($scanItem, [string]$jpgGuid, [string]$pngGuid, [string]$bmpGuid) {{
+  try {{ return $scanItem.Transfer($jpgGuid) }} catch {{
+    try {{ return $scanItem.Transfer($pngGuid) }} catch {{
+      try {{ return $scanItem.Transfer($bmpGuid) }} catch {{
+        return $scanItem.Transfer()
+      }}
+    }}
+  }}
+}}
+
 $useFeeder = $false
 $useDuplex = $false
 if ($cfg.source -eq 'duplex') {{
@@ -476,75 +520,48 @@ if ($cfg.source -eq 'duplex') {{
 }} elseif ($cfg.source -eq 'auto') {{
   $useFeeder = ($hasAdf -and $adfReady)
 }}
-$sourceUsed = if ($useDuplex) {{ 'duplex' }} elseif ($useFeeder) {{ 'feeder' }} else {{ 'flatbed' }}
 
-$selectVal = if ($useDuplex) {{ 5 }} elseif ($useFeeder) {{ 1 }} else {{ 2 }}
-try {{
-  $dev.Properties.Item('3088').Value = $selectVal
-}} catch {{
-  if ($useDuplex) {{
-    try {{
-      $dev.Properties.Item('3088').Value = 1
-      $sourceUsed = 'feeder'
-      $warnings.Add('Máy scan không hỗ trợ quét 2 mặt tự động (Duplex) qua WIA; đã chuyển sang quét 1 mặt trên khay ADF.')
-    }} catch {{
-      $warnings.Add('Máy scan không cho đổi nguồn giấy qua thuộc tính 3088; dùng cấu hình mặc định/mục con của máy.')
-    }}
-  }} else {{
-    $warnings.Add('Máy scan không cho đổi nguồn giấy qua thuộc tính 3088; dùng cấu hình mặc định/mục con của máy.')
-  }}
-}}
-if ($useFeeder) {{
-  try {{ $dev.Properties.Item('3096').Value = 1 }} catch {{}}
-}}
-
-$item = if ($useFeeder -and $null -ne $feederItem) {{
-  $feederItem
-}} elseif ((-not $useFeeder) -and $null -ne $flatbedItem) {{
-  $flatbedItem
-}} else {{
-  $dev.Items.Item(1)
-}}
-
-try {{ $item.Properties.Item('6146').Value = [int]$cfg.intent }} catch {{ $warnings.Add('Không chỉnh được chế độ màu; dùng mặc định của máy.') }}
-try {{ $item.Properties.Item('6147').Value = [int]$cfg.dpi }} catch {{ $warnings.Add('Không chỉnh được DPI ngang; dùng mặc định của máy.') }}
-try {{ $item.Properties.Item('6148').Value = [int]$cfg.dpi }} catch {{}}
-
+$sel = Select-WiaScanItem $dev $useFeeder $useDuplex $flatbedItem $feederItem $cfg $warnings
+$item = $sel.item
+$sourceUsed = $sel.sourceUsed
 $limit = if ($useFeeder) {{ [int]$cfg.maxPages }} else {{ 1 }}
 
 for ($page = 1; $page -le $limit; $page++) {{
   $img = $null
   try {{
-    try {{
-      $img = $item.Transfer($jpgGuid)
-    }} catch {{
-      try {{
-        $img = $item.Transfer($pngGuid)
-      }} catch {{
-        try {{
-          $img = $item.Transfer($bmpGuid)
-        }} catch {{
-          $img = $item.Transfer()
-        }}
-      }}
-    }}
+    $img = Invoke-WiaTransfer $item $jpgGuid $pngGuid $bmpGuid
   }} catch {{
     $hr = $_.Exception.HResult
-    # 0x80210003 = WIA_ERROR_PAPER_EMPTY (-2145320957), 0x80210015 = no more pages
-    if ($useFeeder -and $page -gt 1 -and ($hr -eq -2145320957 -or $hr -eq -2145320939 -or $_.Exception.Message -match 'paper|empty|feeder|0x80210003|0x80210015')) {{
+    $isPaperEmpty = ($hr -eq -2145320957 -or $hr -eq -2145320939 -or $_.Exception.Message -match 'paper|empty|feeder|0x80210003|0x80210015')
+    # Driver Brother/HP/Canon thường báo FEED_READY=1 dù khay ADF trống: ở chế độ Tự động, lập tức chuyển sang Mặt kính!
+    if ($cfg.source -eq 'auto' -and $useFeeder -and $files.Count -eq 0 -and $isPaperEmpty) {{
+      $useFeeder = $false
+      $useDuplex = $false
+      $limit = 1
+      $selFb = Select-WiaScanItem $dev $false $false $flatbedItem $feederItem $cfg $warnings
+      $item = $selFb.item
+      $sourceUsed = 'flatbed'
+      try {{
+        $img = Invoke-WiaTransfer $item $jpgGuid $pngGuid $bmpGuid
+      }} catch {{
+        [ordered]@{{ deviceName = $devName; sourceUsed = 'flatbed'; files = @(); warnings = @($warnings); error = 'Không quét được từ Mặt kính: ' + $_.Exception.Message }} | ConvertTo-Json -Compress
+        exit 0
+      }}
+    }} elseif ($useFeeder -and $page -gt 1 -and $isPaperEmpty) {{
       break
+    }} else {{
+      $friendly = $_.Exception.Message
+      if ($hr -eq -2145320958) {{ $friendly = 'Máy scan báo kẹt giấy (WIA_ERROR_PAPER_JAM). Hãy gỡ giấy và thử lại.' }}
+      elseif ($hr -eq -2145320957) {{ $friendly = 'Khay nạp giấy (ADF) đang trống. Hãy đặt giấy lên khay hoặc chuyển Nguồn giấy sang Mặt kính.' }}
+      elseif ($hr -eq -2145320954) {{ $friendly = 'Máy scan đang bận hoặc đang làm nóng. Chờ vài giây rồi bấm Scan lại.' }}
+      elseif ($hr -eq -2145320955) {{ $friendly = 'Máy scan đang tắt hoặc mất kết nối (Offline).' }}
+      if ($files.Count -gt 0) {{
+        $warnings.Add('Dừng quét khay ADF ở trang ' + $page + ': ' + $friendly)
+        break
+      }}
+      [ordered]@{{ deviceName = $devName; sourceUsed = $sourceUsed; files = @(); warnings = @($warnings); error = 'Không quét được: ' + $friendly }} | ConvertTo-Json -Compress
+      exit 0
     }}
-    $friendly = $_.Exception.Message
-    if ($hr -eq -2145320958) {{ $friendly = 'Máy scan báo kẹt giấy (WIA_ERROR_PAPER_JAM). Hãy gỡ giấy và thử lại.' }}
-    elseif ($hr -eq -2145320957) {{ $friendly = 'Khay nạp giấy (ADF) đang trống. Hãy đặt giấy hoặc chọn Mặt kính.' }}
-    elseif ($hr -eq -2145320954) {{ $friendly = 'Máy scan đang bận hoặc đang làm nóng. Chờ vài giây rồi bấm Scan lại.' }}
-    elseif ($hr -eq -2145320955) {{ $friendly = 'Máy scan đang tắt hoặc mất kết nối (Offline).' }}
-    if ($files.Count -gt 0) {{
-      $warnings.Add('Dừng quét khay ADF ở trang ' + $page + ': ' + $friendly)
-      break
-    }}
-    [ordered]@{{ deviceName = $devName; sourceUsed = $sourceUsed; files = @(); warnings = @($warnings); error = 'Không quét được: ' + $friendly }} | ConvertTo-Json -Compress
-    exit 0
   }}
 
   if ($null -eq $img) {{ break }}
@@ -729,6 +746,264 @@ pub fn is_existing_file(path: &Path) -> bool {
     path.is_file()
 }
 
+/// Xen kẽ 2 mặt giống NAPS2:
+/// - `reverse_second_half = false`: [1,3,5,2,4,6] -> [1,2,3,4,5,6] (Interleave)
+/// - `reverse_second_half = true`:  [1,3,5,6,4,2] -> [1,2,3,4,5,6] (Alt Interleave — đúng cho khay ADF 1 mặt)
+pub fn interleave_pages<T: Clone>(items: &[T], reverse_second_half: bool) -> Vec<T> {
+    if items.len() <= 2 {
+        return items.to_vec();
+    }
+    let mid = items.len().div_ceil(2);
+    let front = &items[..mid];
+    let mut back: Vec<T> = items[mid..].to_vec();
+    if reverse_second_half {
+        back.reverse();
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for i in 0..front.len() {
+        out.push(front[i].clone());
+        if i < back.len() {
+            out.push(back[i].clone());
+        }
+    }
+    out
+}
+
+const ALLOWED_IMAGE_OPS: &[&str] = &[
+    "rotate_left",
+    "rotate_right",
+    "rotate_180",
+    "flip_h",
+    "enhance",
+    "gray",
+    "bw",
+];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PsEditImagePayload {
+    path: String,
+    op: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PsImportImagePayload {
+    src: String,
+    dest: String,
+}
+
+/// Dựng script PowerShell `.NET System.Drawing` xử lý ảnh thật (xoay, lật, làm rõ chữ, xám, đen trắng) — tham số Base64 JSON.
+pub fn build_edit_image_script(path: &Path, op: &str) -> Result<String, Error> {
+    let clean_op = op.trim();
+    if !ALLOWED_IMAGE_OPS.contains(&clean_op) {
+        return Err(Error::Other(format!(
+            "Thao tác sửa ảnh không được hỗ trợ: {clean_op}."
+        )));
+    }
+    let payload = PsEditImagePayload {
+        path: path.display().to_string(),
+        op: clean_op.to_string(),
+    };
+    let json = serde_json::to_string(&payload)
+        .map_err(|e| Error::Other(format!("Không đóng gói được lệnh sửa ảnh: {e}")))?;
+    let b64 = base64_encode(json.as_bytes());
+    Ok(format!(
+        r#"$ErrorActionPreference = 'Stop'
+$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64}')) | ConvertFrom-Json
+Add-Type -AssemblyName System.Drawing
+$srcPath = [string]$cfg.path
+$op = [string]$cfg.op
+$tmp = $srcPath + '.edit.tmp'
+if (Test-Path $tmp) {{ Remove-Item -Force $tmp }}
+
+$rawBytes = [System.IO.File]::ReadAllBytes($srcPath)
+$ms = New-Object System.IO.MemoryStream(,$rawBytes)
+$bmp = [System.Drawing.Bitmap]::FromStream($ms)
+$outBmp = $null
+try {{
+  if ($op -eq 'rotate_left') {{
+    $bmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate270FlipNone)
+    $outBmp = $bmp
+  }} elseif ($op -eq 'rotate_right') {{
+    $bmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone)
+    $outBmp = $bmp
+  }} elseif ($op -eq 'rotate_180') {{
+    $bmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate180FlipNone)
+    $outBmp = $bmp
+  }} elseif ($op -eq 'flip_h') {{
+    $bmp.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX)
+    $outBmp = $bmp
+  }} else {{
+    $outBmp = New-Object System.Drawing.Bitmap($bmp.Width, $bmp.Height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($outBmp)
+    try {{
+      $ia = New-Object System.Drawing.Imaging.ImageAttributes
+      if ($op -eq 'gray') {{
+        $m = [float[][]]@(
+          [float[]]@(0.299, 0.299, 0.299, 0, 0),
+          [float[]]@(0.587, 0.587, 0.587, 0, 0),
+          [float[]]@(0.114, 0.114, 0.114, 0, 0),
+          [float[]]@(0, 0, 0, 1, 0),
+          [float[]]@(0, 0, 0, 0, 1)
+        )
+      }} elseif ($op -eq 'bw') {{
+        # Trắng đen độ tương phản cao cho văn bản giống NAPS2
+        $c = 2.6
+        $t = 0.5 * (1.0 - $c) + 0.10
+        $m = [float[][]]@(
+          [float[]]@(0.299*$c, 0.299*$c, 0.299*$c, 0, 0),
+          [float[]]@(0.587*$c, 0.587*$c, 0.587*$c, 0, 0),
+          [float[]]@(0.114*$c, 0.114*$c, 0.114*$c, 0, 0),
+          [float[]]@(0, 0, 0, 1, 0),
+          [float[]]@($t, $t, $t, 0, 1)
+        )
+      }} else {{
+        # Làm rõ văn bản: tăng tương phản + sáng nhẹ nền giấy
+        $c = 1.28
+        $t = 0.5 * (1.0 - $c) + 0.05
+        $m = [float[][]]@(
+          [float[]]@($c, 0, 0, 0, 0),
+          [float[]]@(0, $c, 0, 0, 0),
+          [float[]]@(0, 0, $c, 0, 0),
+          [float[]]@(0, 0, 0, 1, 0),
+          [float[]]@($t, $t, $t, 0, 1)
+        )
+      }}
+      $cm = New-Object System.Drawing.Imaging.ColorMatrix(,$m)
+      $ia.SetColorMatrix($cm)
+      $rect = New-Object System.Drawing.Rectangle(0, 0, $bmp.Width, $bmp.Height)
+      $g.DrawImage($bmp, $rect, 0, 0, $bmp.Width, $bmp.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+    }} finally {{
+      $g.Dispose()
+    }}
+  }}
+
+  $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {{ $_.MimeType -eq 'image/jpeg' }} | Select-Object -First 1
+  $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+  $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]92)
+  if ($null -ne $enc) {{
+    $outBmp.Save($tmp, $enc, $ep)
+  }} else {{
+    $outBmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  }}
+}} finally {{
+  if ($null -ne $outBmp -and -not [object]::ReferenceEquals($outBmp, $bmp)) {{ $outBmp.Dispose() }}
+  $bmp.Dispose()
+  $ms.Dispose()
+}}
+Move-Item -Force $tmp $srcPath
+'OK'
+"#
+    ))
+}
+
+/// Áp dụng thao tác sửa ảnh thật lên trang scan (xoay, làm rõ văn bản, xám, trắng đen) và trả `(w, h, size)`.
+pub fn edit_page_image(
+    runner: &dyn ScriptRunner,
+    path: &Path,
+    op: &str,
+    cancel: &CancelToken,
+) -> Result<(u32, u32, u64), Error> {
+    if !path.is_file() {
+        return Err(Error::Other("Không tìm thấy tệp ảnh trang scan trên đĩa.".into()));
+    }
+    let script = build_edit_image_script(path, op)?;
+    let out = runner.run(&script, cancel)?;
+    if out.exit_code != 0 {
+        let msg = if !out.error.trim().is_empty() {
+            out.error.trim()
+        } else {
+            out.output.trim()
+        };
+        return Err(Error::Other(format!("Không sửa được ảnh trang scan: {msg}")));
+    }
+    let bytes = fs::read(path)
+        .map_err(|e| Error::Other(format!("Không đọc lại được ảnh sau khi sửa: {e}")))?;
+    let (w, h) = jpeg_pdf::jpeg_dimensions(&bytes).unwrap_or((0, 0));
+    Ok((w, h, bytes.len() as u64))
+}
+
+/// Nhập ảnh có sẵn trên máy tính (JPG/PNG/BMP/TIFF) vào thư mục scan dưới dạng JPEG để ghép chung PDF.
+pub fn import_image_to_scan_dir(
+    runner: &dyn ScriptRunner,
+    src: &Path,
+    out_dir: &Path,
+    prefix: &str,
+    cancel: &CancelToken,
+) -> Result<PathBuf, Error> {
+    let meta = fs::metadata(src)
+        .map_err(|e| Error::Other(format!("Không đọc được tệp ảnh đã chọn: {e}")))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(Error::Other("Tệp ảnh không hợp lệ hoặc bị rỗng.".into()));
+    }
+    if meta.len() > 50 * 1024 * 1024 {
+        return Err(Error::Other("Tệp ảnh vượt quá giới hạn 50 MB.".into()));
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "bmp" | "tif" | "tiff") {
+        return Err(Error::Other(
+            "Chỉ hỗ trợ nhập tệp ảnh JPG, PNG, BMP hoặc TIFF vào bảng scan.".into(),
+        ));
+    }
+
+    fs::create_dir_all(out_dir)
+        .map_err(|e| Error::Other(format!("Không tạo được thư mục lưu scan: {e}")))?;
+    let clean_prefix = sanitize_filename(prefix.trim()).unwrap_or_else(|_| "Scan".to_string());
+    let dest = crate::connect::unique_receive_path(out_dir, &format!("{clean_prefix}-nhap.jpg"));
+
+    let raw = fs::read(src)
+        .map_err(|e| Error::Other(format!("Không đọc được dữ liệu ảnh: {e}")))?;
+    if jpeg_pdf::jpeg_dimensions(&raw).is_some() {
+        let tmp = dest.with_extension("jpg.tmp");
+        fs::write(&tmp, &raw)
+            .map_err(|e| Error::Other(format!("Không sao chép được ảnh JPEG: {e}")))?;
+        fs::rename(&tmp, &dest)
+            .map_err(|e| Error::Other(format!("Không lưu được ảnh nhập: {e}")))?;
+        return Ok(dest);
+    }
+
+    // PNG / BMP / TIFF -> chuyển sang JPEG chuẩn bằng System.Drawing trên Windows
+    let payload = PsImportImagePayload {
+        src: src.display().to_string(),
+        dest: dest.display().to_string(),
+    };
+    let json = serde_json::to_string(&payload)
+        .map_err(|e| Error::Other(format!("Không đóng gói được tham số nhập ảnh: {e}")))?;
+    let b64 = base64_encode(json.as_bytes());
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64}')) | ConvertFrom-Json
+Add-Type -AssemblyName System.Drawing
+$tmp = [string]$cfg.dest + '.tmp'
+if (Test-Path $tmp) {{ Remove-Item -Force $tmp }}
+$img = [System.Drawing.Image]::FromFile([string]$cfg.src)
+try {{
+  $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {{ $_.MimeType -eq 'image/jpeg' }} | Select-Object -First 1
+  $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+  $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]92)
+  if ($null -ne $enc) {{ $img.Save($tmp, $enc, $ep) }} else {{ $img.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Jpeg) }}
+}} finally {{
+  $img.Dispose()
+}}
+Move-Item -Force $tmp ([string]$cfg.dest)
+'OK'
+"#
+    );
+    let out = runner.run(&script, cancel)?;
+    if out.exit_code != 0 || !dest.is_file() {
+        return Err(Error::Other(format!(
+            "Không chuyển đổi được ảnh sang JPEG: {}",
+            out.error.trim()
+        )));
+    }
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,6 +1054,52 @@ mod tests {
         assert!(validate_options(&opts).is_err());
         opts.dpi = 300;
         assert_eq!(validate_options(&opts).unwrap(), "HopDong");
+    }
+
+    #[test]
+    fn auto_scan_script_contains_adf_to_flatbed_fallback() {
+        let opts = ScanOptions {
+            device_id: "dev-brother".into(),
+            source: ScanSource::Auto,
+            color: ColorMode::Color,
+            dpi: 300,
+            max_pages: 35,
+            out_dir: PathBuf::from(r"C:\Temp"),
+            name_prefix: "HopDong".into(),
+            export_pdf: true,
+            use_native_dialog: false,
+        };
+        let script = build_scan_script(&opts, "HopDong").unwrap();
+        assert!(script.contains("Select-WiaScanItem"));
+        assert!(script.contains("$sourceUsed = 'flatbed'"));
+        assert!(script.contains("$isPaperEmpty"));
+    }
+
+    #[test]
+    fn interleave_pages_handles_normal_and_alt_duplex() {
+        assert_eq!(interleave_pages(&[1, 3, 5, 2, 4, 6], false), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(interleave_pages(&[1, 3, 5, 6, 4, 2], true), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(interleave_pages(&[1, 3, 5, 4, 2], true), vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn edit_image_script_validates_allowlist_and_import_copies_jpeg() {
+        assert!(build_edit_image_script(Path::new("a.jpg"), "evil; rm -rf").is_err());
+        let ok_script = build_edit_image_script(Path::new("a.jpg"), "rotate_right").unwrap();
+        assert!(ok_script.contains("Rotate90FlipNone"));
+
+        let dir = std::env::temp_dir().join(format!("pctool-import-test-{}", random_hex(6).unwrap()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+        jpg.extend_from_slice(&800u16.to_be_bytes());
+        jpg.extend_from_slice(&600u16.to_be_bytes());
+        jpg.extend_from_slice(&[0x03, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+        let src = dir.join("sample.jpg");
+        fs::write(&src, &jpg).unwrap();
+        let imported = import_image_to_scan_dir(&FakeRunner("OK".into()), &src, &dir, "HopDong", &CancelToken::new()).unwrap();
+        assert!(imported.is_file());
+        assert_ne!(imported, src);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

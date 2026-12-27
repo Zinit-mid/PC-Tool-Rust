@@ -1941,6 +1941,11 @@ fn mo_thu_muc_nhan_dt(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn mo_vi_tri_file_nhan_dt(state: State<'_, AppState>, ma_file: String) -> Result<(), String> {
+    connect::open_received_location(&state, ma_file)
+}
+
+#[tauri::command]
 fn dat_tu_bat_ket_noi_dt(
     state: State<'_, AppState>,
     bat: bool,
@@ -2027,6 +2032,27 @@ fn sap_xep_trang_scan(
     thao_tac: String,
 ) -> Result<pctool_core::scanner::ScanResult, String> {
     scanner::edit_page_order(&state, &ma_trang, &thao_tac)
+}
+
+#[tauri::command]
+fn sua_anh_trang_scan(
+    state: State<'_, AppState>,
+    ma_trang: String,
+    thao_tac: String,
+) -> Result<scanner::PagePreviewView, String> {
+    let run = PowerShellRunner::new(Duration::from_secs(30));
+    scanner::edit_page_image(&state, &run, &ma_trang, &thao_tac)
+}
+
+#[tauri::command]
+fn nhap_anh_vao_scan(
+    state: State<'_, AppState>,
+    duong_dan: String,
+    thu_muc: Option<String>,
+    ten_file: Option<String>,
+) -> Result<pctool_core::scanner::ScanResult, String> {
+    let run = PowerShellRunner::new(Duration::from_secs(30));
+    scanner::import_image(&state, &run, &duong_dan, thu_muc, ten_file)
 }
 
 #[tauri::command]
@@ -2320,6 +2346,7 @@ pub fn run() {
             them_file_gui_dt,
             bo_file_gui_dt,
             mo_thu_muc_nhan_dt,
+            mo_vi_tri_file_nhan_dt,
             dat_tu_bat_ket_noi_dt,
             chon_ip_ket_noi_dt,
             mo_tuong_lua_ket_noi_dt,
@@ -2331,6 +2358,8 @@ pub fn run() {
             xem_anh_trang_scan,
             danh_gia_trang_scan,
             sap_xep_trang_scan,
+            sua_anh_trang_scan,
+            nhap_anh_vao_scan,
             xuat_pdf_ban_scan,
             thu_muc_scan_mac_dinh,
             gui_ban_scan_sang_dt,
