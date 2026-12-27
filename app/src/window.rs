@@ -243,10 +243,16 @@ fn luu_giu_lai_gmail(
     gmail::update_keep_list(&state, danh_sach)
 }
 
-/// Trang Gmail: quét thư theo nhóm sẵn và top người gửi (chỉ đọc).
+/// Trang Gmail: quét hộp thư (mặc định Hộp thư đến, 100 thư mỗi lần) có chọn phạm vi, từ khóa và phân trang.
 #[tauri::command]
-fn quet_gmail(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
-    gmail::start_scan(&state, sink(&app))
+fn quet_gmail(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pham_vi: Option<String>,
+    tu_khoa: Option<String>,
+    page_token: Option<String>,
+) -> Result<u64, String> {
+    gmail::start_scan(&state, sink(&app), pham_vi, tu_khoa, page_token)
 }
 
 /// Trang Gmail: xem trước chuyển các thư đã chọn vào Thùng rác Gmail.
@@ -1785,6 +1791,24 @@ fn xem_truoc_cai_rclone(state: State<'_, AppState>) -> Result<FixPreview, String
 }
 
 #[tauri::command]
+fn ket_noi_gdrive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ten_remote: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<u64, String> {
+    crate::bridge::gdrive::start_connect(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        sink(&app),
+        ten_remote.unwrap_or_else(|| "gdrive".to_string()),
+        client_id,
+        client_secret,
+    )
+}
+
+#[tauri::command]
 fn liet_ke_gdrive(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2343,6 +2367,7 @@ pub fn run() {
             xem_truoc_xoa_github,
             trang_thai_gdrive,
             xem_truoc_cai_rclone,
+            ket_noi_gdrive,
             liet_ke_gdrive,
             xem_truoc_upload_gdrive,
             xem_truoc_download_gdrive,

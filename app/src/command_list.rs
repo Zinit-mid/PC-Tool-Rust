@@ -165,6 +165,7 @@ pub const COMMANDS: &[&str] = &[
     "xem_truoc_xoa_github",
     "trang_thai_gdrive",
     "xem_truoc_cai_rclone",
+    "ket_noi_gdrive",
     "liet_ke_gdrive",
     "xem_truoc_upload_gdrive",
     "xem_truoc_download_gdrive",

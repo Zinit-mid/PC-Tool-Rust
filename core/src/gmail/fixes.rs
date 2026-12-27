@@ -109,7 +109,7 @@ impl Fix for TrashMessagesFix {
             let body = json!({
                 "ids": chunk,
                 "addLabelIds": ["TRASH"],
-                "removeLabelIds": ["INBOX"]
+                "removeLabelIds": ["INBOX", "SPAM"]
             })
             .to_string();
             let resp = self.http.request(
