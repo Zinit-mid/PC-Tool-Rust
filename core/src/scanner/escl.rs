@@ -330,14 +330,13 @@ fn http_request(
         req.push_str("Content-Length: 0\r\n");
     }
     req.push_str("\r\n");
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| Error::Other(format!("Lỗi gửi yêu cầu tới máy scan: {e}")))?;
+    let mut payload = req.into_bytes();
     if let Some(b) = body {
-        stream
-            .write_all(b)
-            .map_err(|e| Error::Other(format!("Lỗi gửi cấu hình scan: {e}")))?;
+        payload.extend_from_slice(b);
     }
+    stream
+        .write_all(&payload)
+        .map_err(|e| Error::Other(format!("Lỗi gửi yêu cầu tới máy scan: {e}")))?;
     let _ = stream.flush();
 
     let mut reader = BufReader::new(&mut stream);
@@ -522,9 +521,36 @@ mod tests {
                 let Ok((mut s, _)) = listener.accept() else {
                     break;
                 };
+                let mut raw = Vec::new();
                 let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut header_end = None;
+                let mut expected_body = 0usize;
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let end = pos + 4;
+                            header_end = Some(end);
+                            let head = String::from_utf8_lossy(&raw[..end]);
+                            for line in head.lines() {
+                                if let Some((k, v)) = line.split_once(':') {
+                                    if k.trim().eq_ignore_ascii_case("content-length") {
+                                        expected_body = v.trim().parse().unwrap_or(0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end {
+                        if raw.len() >= end + expected_body {
+                            break;
+                        }
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw);
                 let first = req.lines().next().unwrap_or("");
                 if first.starts_with("GET /eSCL/ScannerCapabilities") {
                     let xml = "<scan:ScannerCapabilities><pwg:MakeAndModel>HP LaserJet Pro MFP M428fdw</pwg:MakeAndModel><scan:Platen/><scan:Adf><scan:AdfDuplexInputCaps/></scan:Adf></scan:ScannerCapabilities>";
@@ -549,6 +575,8 @@ mod tests {
                 } else {
                     let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
                 }
+                let _ = s.flush();
+                let _ = s.shutdown(std::net::Shutdown::Write);
             }
         });
 
