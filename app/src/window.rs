@@ -2103,6 +2103,18 @@ pub fn run() {
             connect.attach_storage(pctool_core::framework::paths::connect_state_file());
         });
     }
+    scanner::attach_cache(&state, pctool_core::framework::paths::scanner_devices_file());
+    {
+        let devs = Arc::clone(&state.scanner_devices);
+        let cache = Arc::clone(&state.scanner_cache_file);
+        std::thread::spawn(move || {
+            scanner::warmup_devices(
+                devs,
+                cache,
+                Arc::new(PowerShellRunner::new(Duration::from_secs(20))),
+            );
+        });
+    }
     let log_buffer = Arc::clone(&state.log);
     // PDF tạm của lần xem file Word / Excel / PowerPoint trước (thư mục riêng của Tool PC).
     pctool_core::office::clear_temp(&pctool_core::office::temp_root());

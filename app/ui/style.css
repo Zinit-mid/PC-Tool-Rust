@@ -865,5 +865,148 @@ button.path-link:hover {
   color: #1d4ed8;
 }
 
+/* Cửa sổ toàn màn hình xem chi tiết từng trang đã scan */
+.naps-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #0f172a;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+}
+.naps-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+  flex-shrink: 0;
+}
+.naps-viewer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #172033;
+  border-bottom: 1px solid #334155;
+  flex-shrink: 0;
+}
+.naps-viewer-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.naps-viewer-meta {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.naps-viewer-overlay button {
+  background: #334155;
+  color: #f8fafc;
+  border: 1px solid #475569;
+  box-shadow: none;
+}
+.naps-viewer-overlay button:hover:not(:disabled) {
+  background: #475569;
+  border-color: #64748b;
+}
+.naps-viewer-overlay button.primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+.naps-viewer-overlay button.primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+.naps-viewer-overlay button.viewer-ok {
+  background: #16a34a;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+.naps-viewer-overlay button.viewer-ok:hover:not(:disabled) {
+  background: #15803d;
+}
+.naps-viewer-overlay button.viewer-warn {
+  background: #b45309;
+  border-color: #d97706;
+  color: #ffffff;
+}
+.naps-viewer-overlay button.viewer-warn:hover:not(:disabled) {
+  background: #92400e;
+}
+.naps-viewer-overlay button:disabled {
+  opacity: 0.45;
+}
+.naps-viewer-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+.naps-viewer-stage.zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.naps-viewer-img {
+  display: block;
+  background: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  cursor: zoom-in;
+}
+.naps-viewer-img-fit {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.naps-viewer-img-100 {
+  margin: auto;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.naps-viewer-img-150 {
+  margin: auto;
+  width: 145%;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.naps-viewer-img-200 {
+  margin: auto;
+  width: 200%;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.naps-viewer-note {
+  padding: 6px 14px;
+  font-size: 13px;
+  background: #1e293b;
+  color: #e2e8f0;
+  border-bottom: 1px solid #334155;
+  flex-shrink: 0;
+}
+.naps-viewer-note.bad {
+  background: #7f1d1d;
+  color: #fee2e2;
+}
+.naps-viewer-note.ok {
+  background: #14532d;
+  color: #dcfce7;
+}
+
 
 
