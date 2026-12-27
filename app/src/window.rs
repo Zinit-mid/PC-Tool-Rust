@@ -1941,6 +1941,29 @@ fn mo_thu_muc_nhan_dt(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn dat_tu_bat_ket_noi_dt(
+    state: State<'_, AppState>,
+    bat: bool,
+) -> pctool_core::connect::ConnectStatusView {
+    connect::set_auto_start(&state, bat)
+}
+
+#[tauri::command]
+fn chon_ip_ket_noi_dt(
+    state: State<'_, AppState>,
+    ip: String,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    connect::select_ip(&state, ip)
+}
+
+#[tauri::command]
+fn mo_tuong_lua_ket_noi_dt(
+    state: State<'_, AppState>,
+) -> Result<pctool_core::connect::ConnectStatusView, String> {
+    connect::allow_firewall(&state)
+}
+
+#[tauri::command]
 fn quet_may_scan(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2048,6 +2071,12 @@ pub fn run() {
         });
     }
     let state = AppState::new(settings, Arc::new(RestorePointService::new()));
+    {
+        let connect = Arc::clone(&state.connect);
+        std::thread::spawn(move || {
+            connect.attach_storage(pctool_core::framework::paths::connect_state_file());
+        });
+    }
     let log_buffer = Arc::clone(&state.log);
     // PDF tạm của lần xem file Word / Excel / PowerPoint trước (thư mục riêng của Tool PC).
     pctool_core::office::clear_temp(&pctool_core::office::temp_root());
@@ -2291,6 +2320,9 @@ pub fn run() {
             them_file_gui_dt,
             bo_file_gui_dt,
             mo_thu_muc_nhan_dt,
+            dat_tu_bat_ket_noi_dt,
+            chon_ip_ket_noi_dt,
+            mo_tuong_lua_ket_noi_dt,
             quet_may_scan,
             ds_may_scan,
             them_may_scan_mang,

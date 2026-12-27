@@ -43,6 +43,11 @@ pub fn gmail_keep_file() -> PathBuf {
     data_dir().join("gmail-keep.json")
 }
 
+/// File lưu trạng thái ghép nối điện thoại CAMSCAN (thiết bị tin cậy, thư mục nhận, tự bật).
+pub fn connect_state_file() -> PathBuf {
+    data_dir().join("camscan-connect.json")
+}
+
 #[cfg(windows)]
 pub fn program_data() -> PathBuf {
     // Hỏi thẳng Windows (SHGetKnownFolderPath) giống C# Environment.GetFolderPath,

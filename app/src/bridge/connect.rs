@@ -57,3 +57,15 @@ pub fn open_receive_dir(state: &AppState) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| format!("Không mở được thư mục nhận: {e}"))
 }
+
+pub fn set_auto_start(state: &AppState, enabled: bool) -> ConnectStatusView {
+    state.connect.set_auto_start(enabled)
+}
+
+pub fn select_ip(state: &AppState, ip: String) -> Result<ConnectStatusView, String> {
+    state.connect.select_ip(&ip).map_err(|e| e.to_string())
+}
+
+pub fn allow_firewall(state: &AppState) -> Result<ConnectStatusView, String> {
+    state.connect.allow_firewall().map_err(|e| e.to_string())
+}
