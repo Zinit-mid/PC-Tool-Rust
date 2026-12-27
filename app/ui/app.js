@@ -5584,14 +5584,68 @@ function renderGDrive(container) {
         return;
       }
 
+      function buildConnectPanel(defaultName, onDone) {
+        const nameIn = el("input", {
+          type: "text",
+          value: defaultName,
+          placeholder: "Tên gợi nhớ (vd: gdrive)",
+          autocomplete: "off",
+        });
+        const cidIn = el("input", {
+          type: "text",
+          placeholder: "Client ID riêng (để trống = dùng mặc định của rclone)",
+          autocomplete: "off",
+        });
+        const csecIn = el("input", {
+          type: "password",
+          placeholder: "Client Secret riêng (tùy chọn)",
+          autocomplete: "off",
+        });
+        const connectBtn = el("button", {
+          type: "button",
+          class: "primary",
+          onClick: async () => {
+            connectBtn.disabled = true;
+            fill(jobBox);
+            try {
+              const jobId = await invoke("ket_noi_gdrive", {
+                tenRemote: nameIn.value.trim() || "gdrive",
+                clientId: cidIn.value.trim() || null,
+                clientSecret: csecIn.value.trim() || null,
+              });
+              const ev = await watchJob(jobId, jobBox, "Đăng nhập Google Drive qua trình duyệt");
+              if (ev && ev.data && ev.data.remote) {
+                currentRemote = ev.data.remote;
+                await loadStatus();
+                if (onDone) onDone();
+                return;
+              }
+            } catch (e) {
+              await showMessage("Chưa kết nối được Google Drive", errorText(e));
+            } finally {
+              connectBtn.disabled = false;
+            }
+          },
+        }, "Kết nối Google Drive ngay (mở trình duyệt)");
+
+        return el("div", {},
+          el("p", { class: "hint" },
+            "Không cần mở PowerShell hay gõ lệnh. Chỉ cần bấm nút bên dưới, Tool PC sẽ mở trình duyệt để bạn đăng nhập tài khoản Google và bấm Cho phép."),
+          el("div", { class: "row" },
+            el("label", {}, "Tên kết nối: ", nameIn),
+            connectBtn,
+            el("button", { type: "button", onClick: loadStatus }, "Tải lại danh sách")),
+          el("details", {},
+            el("summary", {}, "Tùy chọn nâng cao: dùng Google Client ID / Secret riêng (không bắt buộc)"),
+            el("div", { class: "row" }, cidIn, csecIn)));
+      }
+
       const rcloneInfo = readyDetails("rclone đã cài", ["rclone đã sẵn sàng (" + (st.version || "rclone") + ")"]);
       if (!st.remotes || st.remotes.length === 0) {
         fill(statusBox, el("div", { class: "card" },
           rcloneInfo,
-          el("div", { class: "note warn" },
-            "Chưa có cấu hình Google Drive (remote) nào trong rclone. Hãy mở Terminal/PowerShell và chạy lệnh: rclone config → chọn 'n' (New remote) → đặt tên (ví dụ: gdrive) → chọn Google Drive rồi đăng nhập."),
-          el("div", { class: "row" },
-            el("button", { type: "button", class: "primary", onClick: loadStatus }, "Tải lại danh sách remote"))));
+          el("h3", {}, "Kết nối tài khoản Google Drive"),
+          buildConnectPanel("gdrive")));
         return;
       }
 
@@ -5814,7 +5868,10 @@ function renderGDrive(container) {
           el("div", { class: "row" },
             newFolderIn,
             el("button", { type: "button", onClick: createFolder }, "+ Tạo thư mục mới"),
-            el("button", { type: "button", onClick: cleanupTrash }, "Dọn sạch Thùng rác Drive"))),
+            el("button", { type: "button", onClick: cleanupTrash }, "Dọn sạch Thùng rác Drive")),
+          el("details", {},
+            el("summary", {}, "+ Thêm / kết nối lại tài khoản Google Drive khác (không cần PowerShell)"),
+            buildConnectPanel("gdrive" + (st.remotes.length + 1)))),
         el("div", { class: "card" },
           el("h3", {}, "Upload file / thư mục lớn lên Google Drive"),
           el("p", { class: "hint" }, "Dùng rclone copy (--drive-chunk-size 64M), có tiến độ và nút Dừng."),

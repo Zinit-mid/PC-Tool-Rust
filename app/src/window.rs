@@ -1791,6 +1791,24 @@ fn xem_truoc_cai_rclone(state: State<'_, AppState>) -> Result<FixPreview, String
 }
 
 #[tauri::command]
+fn ket_noi_gdrive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ten_remote: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<u64, String> {
+    crate::bridge::gdrive::start_connect(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        sink(&app),
+        ten_remote.unwrap_or_else(|| "gdrive".to_string()),
+        client_id,
+        client_secret,
+    )
+}
+
+#[tauri::command]
 fn liet_ke_gdrive(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2349,6 +2367,7 @@ pub fn run() {
             xem_truoc_xoa_github,
             trang_thai_gdrive,
             xem_truoc_cai_rclone,
+            ket_noi_gdrive,
             liet_ke_gdrive,
             xem_truoc_upload_gdrive,
             xem_truoc_download_gdrive,

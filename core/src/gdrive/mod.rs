@@ -259,6 +259,77 @@ pub fn list_remote_files(
     parse_lsjson_output(&out.output)
 }
 
+/// Tạo kết nối Google Drive trực tiếp trong rclone (tự mở trình duyệt đăng nhập Google, không cần mở Terminal/PowerShell).
+pub fn connect_google_drive(
+    runner: &dyn ProcessRunner,
+    remote_name: &str,
+    client_id: Option<&str>,
+    client_secret: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<String, Error> {
+    let raw_name = remote_name.trim();
+    let clean_name = if raw_name.is_empty() {
+        "gdrive".to_string()
+    } else {
+        validate_remote_name(raw_name)?
+    };
+    let clean_cid = client_id.map(str::trim).filter(|s| !s.is_empty());
+    let clean_csec = client_secret.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(cid) = clean_cid {
+        if cid.len() > 256 || cid.chars().any(char::is_control) {
+            return Err(Error::Other("Google Client ID không hợp lệ.".to_string()));
+        }
+    }
+    if let Some(csec) = clean_csec {
+        if csec.len() > 256 || csec.chars().any(char::is_control) {
+            return Err(Error::Other("Google Client Secret không hợp lệ.".to_string()));
+        }
+    }
+
+    let exe = find_rclone_executable();
+    let mut args: Vec<&str> = vec![
+        "config",
+        "create",
+        &clean_name,
+        "drive",
+        "scope",
+        "drive",
+        "config_is_local",
+        "true",
+    ];
+    if let (Some(cid), Some(csec)) = (clean_cid, clean_csec) {
+        args.push("client_id");
+        args.push(cid);
+        args.push("client_secret");
+        args.push(csec);
+    }
+
+    let out = runner.run(&exe, &args, Duration::from_secs(180), cancel)?;
+    if out.timed_out {
+        return Err(Error::Other(
+            "Quá thời gian chờ đăng nhập Google Drive trong trình duyệt (3 phút). Hãy bấm kết nối lại và xác nhận trên trình duyệt."
+                .to_string(),
+        ));
+    }
+    if out.exit_code != 0 {
+        let err = out.error.trim();
+        let msg = if err.is_empty() {
+            out.output.trim()
+        } else {
+            err
+        };
+        return Err(Error::Other(if msg.is_empty() {
+            format!(
+                "Không tạo được kết nối Google Drive (rclone mã thoát {}).",
+                out.exit_code
+            )
+        } else {
+            format!("Không kết nối được Google Drive: {msg}")
+        }));
+    }
+    Ok(clean_name)
+}
+
 // ---------------------------------------------------------------- Fix: Cài rclone qua winget
 
 pub struct InstallRcloneFix {
@@ -319,7 +390,7 @@ impl Fix for InstallRcloneFix {
         }
         if out.exit_code == 0 {
             Ok(FixResult::succeeded(
-                "Đã cài đặt rclone thành công. Bạn có thể chạy 'rclone config' trong Terminal để liên kết Google Drive.",
+                "Đã cài đặt rclone thành công. Bấm 'Kết nối Google Drive ngay (mở trình duyệt)' để đăng nhập trực tiếp.",
             ))
         } else {
             let detail = out.error.trim();
@@ -1026,5 +1097,95 @@ mod tests {
         assert_eq!(calls[0][0], "copy");
         assert!(calls[0].contains(&"--drive-chunk-size".to_string()));
         assert!(calls[0].contains(&"64M".to_string()));
+    }
+
+    #[test]
+    fn connect_google_drive_passes_discrete_oauth_args() {
+        use crate::system::ProcessOutput;
+
+        struct RecordingRunner {
+            calls: Mutex<Vec<Vec<String>>>,
+        }
+        impl ProcessRunner for RecordingRunner {
+            fn run(
+                &self,
+                _program: &str,
+                args: &[&str],
+                _timeout: Duration,
+                _cancel: &CancelToken,
+            ) -> Result<ProcessOutput, Error> {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(args.iter().map(|s| (*s).to_string()).collect());
+                Ok(ProcessOutput {
+                    exit_code: 0,
+                    output: "OK".into(),
+                    error: String::new(),
+                    timed_out: false,
+                })
+            }
+            fn run_in(
+                &self,
+                program: &str,
+                args: &[&str],
+                _dir: &Path,
+                timeout: Duration,
+                cancel: &CancelToken,
+            ) -> Result<ProcessOutput, Error> {
+                self.run(program, args, timeout, cancel)
+            }
+        }
+
+        let runner = RecordingRunner {
+            calls: Mutex::new(Vec::new()),
+        };
+        let cancel = CancelToken::new();
+        assert!(connect_google_drive(&runner, "bad name!", None, None, &cancel).is_err());
+
+        let name = connect_google_drive(&runner, "", None, None, &cancel).unwrap();
+        assert_eq!(name, "gdrive");
+
+        let custom = connect_google_drive(
+            &runner,
+            "drive_congviec",
+            Some("cid-123"),
+            Some("sec-456"),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(custom, "drive_congviec");
+
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(
+            calls[0],
+            vec![
+                "config",
+                "create",
+                "gdrive",
+                "drive",
+                "scope",
+                "drive",
+                "config_is_local",
+                "true"
+            ]
+        );
+        assert_eq!(
+            calls[1],
+            vec![
+                "config",
+                "create",
+                "drive_congviec",
+                "drive",
+                "scope",
+                "drive",
+                "config_is_local",
+                "true",
+                "client_id",
+                "cid-123",
+                "client_secret",
+                "sec-456"
+            ]
+        );
     }
 }

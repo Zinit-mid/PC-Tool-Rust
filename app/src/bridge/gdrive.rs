@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pctool_core::framework::{CancelToken, FixResult};
 use pctool_core::gdrive::{
     CleanupTrashFix, CreateDirFix, DeleteEntryFix, DriveTransferFix, InstallRcloneFix,
-    RcloneStatus, RcloneTransferRunner, check_status, list_remote_files,
+    RcloneStatus, RcloneTransferRunner, check_status, connect_google_drive, list_remote_files,
 };
 use pctool_core::system::ProcessRunner;
 
@@ -28,6 +28,43 @@ pub fn preview_install_rclone(
         state,
         Box::new(InstallRcloneFix::new(runner)),
     ))
+}
+
+pub fn start_connect(
+    state: &AppState,
+    runner: Arc<dyn ProcessRunner>,
+    sink: Arc<dyn EventSink>,
+    remote_name: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<u64, String> {
+    state.vault.require_unlocked()?;
+    state
+        .jobs
+        .start(sink, JobKind::ReadOnly, move |progress, cancel| {
+            progress(
+                "Đang mở trình duyệt đăng nhập Google Drive... Hãy chọn tài khoản Google và bấm Cho phép trong trình duyệt.",
+            );
+            match connect_google_drive(
+                runner.as_ref(),
+                &remote_name,
+                client_id.as_deref(),
+                client_secret.as_deref(),
+                cancel,
+            ) {
+                Ok(name) => JobOutput {
+                    result: FixResult::succeeded(format!(
+                        "Đã kết nối Google Drive thành công (remote: {name})."
+                    )),
+                    data: serde_json::to_value(serde_json::json!({ "remote": name })).ok(),
+                },
+                Err(pctool_core::framework::Error::Cancelled) => {
+                    FixResult::cancelled("Đã hủy kết nối Google Drive.").into()
+                }
+                Err(e) => JobOutput::failed(e.to_string()),
+            }
+        })
+        .map_err(|e| e.to_string())
 }
 
 pub fn start_list(
