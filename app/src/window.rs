@@ -243,10 +243,16 @@ fn luu_giu_lai_gmail(
     gmail::update_keep_list(&state, danh_sach)
 }
 
-/// Trang Gmail: quét thư theo nhóm sẵn và top người gửi (chỉ đọc).
+/// Trang Gmail: quét hộp thư (mặc định Hộp thư đến, 100 thư mỗi lần) có chọn phạm vi, từ khóa và phân trang.
 #[tauri::command]
-fn quet_gmail(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
-    gmail::start_scan(&state, sink(&app))
+fn quet_gmail(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pham_vi: Option<String>,
+    tu_khoa: Option<String>,
+    page_token: Option<String>,
+) -> Result<u64, String> {
+    gmail::start_scan(&state, sink(&app), pham_vi, tu_khoa, page_token)
 }
 
 /// Trang Gmail: xem trước chuyển các thư đã chọn vào Thùng rác Gmail.

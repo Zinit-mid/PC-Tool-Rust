@@ -9,7 +9,9 @@ use pctool_core::gmail::auth::{
 };
 use pctool_core::gmail::fixes::{EmptyGmailTrashFix, TrashMessagesFix};
 use pctool_core::gmail::http::{CurlGmailHttp, GmailHttp};
-use pctool_core::gmail::scan::{default_keep_list, save_keep_list, scan_gmail};
+use pctool_core::gmail::scan::{
+    GmailScanOptions, default_keep_list, save_keep_list, scan_gmail_with_options,
+};
 use serde::Serialize;
 
 use super::AppState;
@@ -92,23 +94,42 @@ pub fn update_keep_list(state: &AppState, items: Vec<String>) -> Result<Vec<Stri
     save_keep_list(&paths::gmail_keep_file(), &items).map_err(|e| e.to_string())
 }
 
-pub fn start_scan(state: &AppState, sink: Arc<dyn EventSink>) -> Result<u64, String> {
+pub fn start_scan(
+    state: &AppState,
+    sink: Arc<dyn EventSink>,
+    scope: Option<String>,
+    keyword: Option<String>,
+    page_token: Option<String>,
+) -> Result<u64, String> {
     state.vault.require_unlocked()?;
     let creds = load_credentials(&default_store())
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Chưa đăng nhập Gmail. Hãy đăng nhập trước khi quét.".to_string())?;
     let keep = default_keep_list();
     let http = default_http();
+    let opts = GmailScanOptions {
+        scope,
+        keyword,
+        page_token,
+    };
     state.jobs.start_timed(
         sink,
         JobKind::ReadOnly,
-        "Quét thư Gmail",
+        "Quét hộp thư Gmail (100 thư/lần)",
         move |progress, cancel| {
             progress("Đang kết nối Gmail...");
             let res = fetch_access_token(http.as_ref(), &creds, cancel).and_then(|tok| {
-                scan_gmail(http.as_ref(), &tok, &creds.email, &keep, progress, cancel)
+                scan_gmail_with_options(
+                    http.as_ref(),
+                    &tok,
+                    &creds.email,
+                    &keep,
+                    &opts,
+                    progress,
+                    cancel,
+                )
             });
-            read_output(res, "Đã quét xong Gmail.")
+            read_output(res, "Đã quét xong hộp thư Gmail.")
         },
     )
 }

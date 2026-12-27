@@ -5103,11 +5103,46 @@ function renderGmail(container) {
     let status = null;
     let report = null;
     let running = false;
+    let currentScope = "inbox";
+    let pageIndex = 0;
+    let pageTokens = [null];
     const selected = new Map(); // id -> subject
+
+    const scopeSel = el("select", {
+      onChange: () => {
+        currentScope = scopeSel.value;
+      },
+    },
+      el("option", { value: "inbox" }, "Hộp thư đến (Inbox) — 100 thư/lần"),
+      el("option", { value: "all" }, "Tất cả hộp thư (trừ Thùng rác & Spam)"),
+      el("option", { value: "unread" }, "Thư chưa đọc"),
+      el("option", { value: "promotions" }, "Quảng cáo / Khuyến mãi"),
+      el("option", { value: "social" }, "Thông báo mạng xã hội"),
+      el("option", { value: "newsletters" }, "Bản tin có nút Hủy đăng ký"),
+      el("option", { value: "large" }, "Thư đính kèm nặng (>5 MB)"),
+      el("option", { value: "spam" }, "Thư rác (Spam)"));
+    const keywordInput = el("input", {
+      type: "text",
+      placeholder: "Lọc thêm người gửi / tiêu đề (tùy chọn, vd: shopee)...",
+      autocomplete: "off",
+      onKeydown: (e) => {
+        if (e.key === "Enter" && !running && status && status.connected) {
+          void scanMailbox(0, true);
+        }
+      },
+    });
+
+    function fmtSize(n) {
+      if (!n || n <= 0) return "";
+      if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+      if (n >= 1024) return Math.max(1, Math.round(n / 1024)) + " KB";
+      return n + " B";
+    }
 
     function setBusy(b) {
       running = b;
       drawScanControls();
+      if (report) drawReport();
     }
 
     async function refreshStatus() {
@@ -5122,6 +5157,67 @@ function renderGmail(container) {
       drawScanControls();
     }
 
+    async function scanMailbox(targetIdx, resetStack) {
+      if (running || !(status && status.connected)) return;
+      if (resetStack) {
+        pageTokens = [null];
+        targetIdx = 0;
+      }
+      const token = pageTokens[targetIdx] || null;
+      setBusy(true);
+      selected.clear();
+      jobs.replaceChildren();
+      resultBox.replaceChildren();
+      const done = await runRead("quet_gmail", {
+        phamVi: scopeSel.value || "inbox",
+        tuKhoa: keywordInput.value.trim() || null,
+        pageToken: token,
+      }, jobs, "Quét hộp thư Gmail (100 thư/lần)");
+      running = false;
+      if (done && done.data) {
+        jobs.replaceChildren();
+        report = done.data;
+        currentScope = report.scope || scopeSel.value || "inbox";
+        pageIndex = targetIdx;
+        if (report.nextPageToken) {
+          pageTokens[targetIdx + 1] = report.nextPageToken;
+        } else {
+          pageTokens.length = targetIdx + 1;
+        }
+        drawScanControls();
+        drawReport();
+      } else {
+        drawScanControls();
+      }
+    }
+
+    async function trashSelected() {
+      if (running || !(status && status.connected) || selected.size === 0) return;
+      const ids = [...selected.keys()];
+      const tieuDeMau = [...selected.values()].slice(0, 8);
+      const done = await previewAndRun("xem_truoc_chuyen_thung_gmail", { ids, tieuDeMau }, jobs, setBusy);
+      if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
+        const removedSet = new Set(ids);
+        selected.clear();
+        if (report && Array.isArray(report.messages)) {
+          report.messages = report.messages.filter((m) => !removedSet.has(m.id));
+          if (Array.isArray(report.topSenders)) {
+            report.topSenders = report.topSenders
+              .map((s) => {
+                const remain = (s.messageIds || []).filter((id) => !removedSet.has(id));
+                return { ...s, messageIds: remain, count: remain.length };
+              })
+              .filter((s) => s.count > 0);
+          }
+          report.trashEstimate = (report.trashEstimate || 0) + ids.length;
+        }
+        drawScanControls();
+        if (report) drawReport();
+        jobs.append(el("p", { class: "hint" },
+          "Đã chuyển " + ids.length + " thư vào Thùng rác Gmail. Bấm \"Quét hộp thư (100 thư/lần)\" hoặc \"100 thư tiếp theo →\" để tải thêm."));
+      }
+    }
+
     function drawAuth() {
       if (status && status.connected) {
         const logoutBtn = el("button", {
@@ -5130,6 +5226,8 @@ function renderGmail(container) {
             try {
               await invoke("dang_xuat_gmail");
               report = null;
+              pageIndex = 0;
+              pageTokens = [null];
               selected.clear();
               resultBox.replaceChildren();
               await refreshStatus();
@@ -5194,7 +5292,7 @@ function renderGmail(container) {
       }, "Lưu danh sách giữ lại");
       keepCard.replaceChildren(
         el("h3", {}, "Danh sách người gửi luôn giữ lại"),
-        el("p", { class: "hint" }, "Thư gắn sao, thư quan trọng và các địa chỉ / tên miền dưới đây sẽ luôn được đánh dấu bảo vệ, không chọn xóa tự động."),
+        el("p", { class: "hint" }, "Các địa chỉ / tên miền dưới đây sẽ luôn được đánh dấu \"Giữ\" để tránh chọn xóa nhầm."),
         ta,
         el("div", { class: "row" }, saveBtn),
         msg);
@@ -5202,38 +5300,20 @@ function renderGmail(container) {
 
     function drawScanControls() {
       const connected = !!(status && status.connected);
+      scopeSel.disabled = running || !connected;
+      keywordInput.disabled = running || !connected;
+
       const scanBtn = el("button", {
         type: "button",
         class: "primary",
         disabled: running || !connected,
-        onClick: async () => {
-          setBusy(true);
-          selected.clear();
-          jobs.replaceChildren();
-          resultBox.replaceChildren();
-          const done = await runRead("quet_gmail", {}, jobs, "Quét thư Gmail");
-          setBusy(false);
-          if (done && done.data) {
-            jobs.replaceChildren();
-            report = done.data;
-            drawReport();
-          }
-        },
-      }, "Quét Gmail (chỉ đọc)");
+        onClick: () => void scanMailbox(0, true),
+      }, "Quét hộp thư (100 thư/lần)");
 
       const trashBtn = el("button", {
         type: "button",
         disabled: running || !connected || selected.size === 0,
-        onClick: async () => {
-          const ids = [...selected.keys()];
-          const tieuDeMau = [...selected.values()].slice(0, 8);
-          const done = await previewAndRun("xem_truoc_chuyen_thung_gmail", { ids, tieuDeMau }, jobs, setBusy);
-          if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
-            selected.clear();
-            drawScanControls();
-            jobs.append(el("p", { class: "hint" }, "Bấm \"Quét Gmail\" để cập nhật lại danh sách."));
-          }
-        },
+        onClick: () => void trashSelected(),
       }, "Chuyển vào Thùng rác (" + selected.size + " thư)");
 
       const emptyBtn = el("button", {
@@ -5243,75 +5323,200 @@ function renderGmail(container) {
         onClick: async () => {
           const done = await previewAndRun("xem_truoc_don_thung_gmail", {}, jobs, setBusy);
           if (done && done.outcome !== "simulated" && done.outcome !== "blocked") {
-            jobs.append(el("p", { class: "hint" }, "Đã dọn Thùng rác Gmail."));
+            if (report) report.trashEstimate = 0;
+            drawScanControls();
+            jobs.append(el("p", { class: "hint" }, "Đã dọn sạch Thùng rác Gmail."));
           }
         },
       }, "Dọn sạch Thùng rác Gmail (xóa vĩnh viễn)");
 
-      const trashInfo = report ? "Thùng rác Gmail hiện có khoảng " + report.trashEstimate + " thư." : "";
+      const summaryText = report
+        ? ((report.scopeTitle || "Hộp thư") + ": đang hiện " + (report.messages ? report.messages.length : 0) +
+          " thư (Trang " + (pageIndex + 1) + " · ước tính ~" + (report.totalEstimate || 0) +
+          " thư) · Thùng rác Gmail: ~" + (report.trashEstimate || 0) + " thư.")
+        : "Chọn hộp thư muốn quét (mặc định Hộp thư đến) rồi bấm \"Quét hộp thư (100 thư/lần)\" để xem 100 thư mỗi trang và chọn xóa.";
+
       scanCard.replaceChildren(
-        el("h3", {}, "Quét & Dọn dẹp"),
-        el("p", { class: "hint" }, trashInfo || "Bấm \"Quét Gmail\" để xem các nhóm thư quảng cáo / mạng xã hội / đính kèm nặng và top người gửi nhiều nhất."),
+        el("h3", {}, "Quét hộp thư & Dọn dẹp Gmail"),
+        el("p", { class: "hint" }, summaryText),
+        el("div", { class: "row" }, scopeSel, keywordInput),
         el("div", { class: "row" }, scanBtn, trashBtn, emptyBtn),
         confirmHint());
     }
 
+    function buildPagerBar(msgs) {
+      const hasPrev = pageIndex > 0;
+      const hasNext = !!(report && report.nextPageToken);
+      const startNum = pageIndex * 100 + 1;
+      const endNum = pageIndex * 100 + msgs.length;
+      return el("div", { class: "row" },
+        el("button", {
+          type: "button",
+          disabled: running || !hasPrev,
+          onClick: () => void scanMailbox(pageIndex - 1, false),
+        }, "← 100 thư trước"),
+        el("strong", {}, msgs.length > 0
+          ? ("Trang " + (pageIndex + 1) + " (thư " + startNum + "–" + endNum + ")")
+          : ("Trang " + (pageIndex + 1) + " (0 thư)")),
+        el("button", {
+          type: "button",
+          class: hasNext ? "primary" : null,
+          disabled: running || !hasNext,
+          onClick: () => void scanMailbox(pageIndex + 1, false),
+        }, "100 thư tiếp theo →"));
+    }
+
     function drawReport() {
       if (!report) return;
+      const msgs = Array.isArray(report.messages) ? report.messages : [];
       resultBox.replaceChildren();
       tabbed(resultBox, [
         {
-          name: "Theo nhóm sẵn",
+          name: "Hộp thư (" + msgs.length + " thư · Trang " + (pageIndex + 1) + ")",
           render: (tab) => {
-            for (const cat of report.categories) {
-              const selectable = cat.messages.filter((m) => !m.protected);
-              const pickAll = el("button", {
-                type: "button",
-                disabled: selectable.length === 0,
-                onClick: () => {
-                  for (const m of selectable) selected.set(m.id, m.fromEmail + ": " + m.subject);
-                  drawScanControls();
-                  drawReport();
-                },
-              }, "Chọn cả nhóm (" + selectable.length + " thư mẫu)");
-              tab.append(el("div", { class: "card" },
-                el("h4", {}, cat.title + " — ước tính " + cat.totalEstimate + " thư"),
-                el("div", { class: "row" }, pickAll),
-                cat.messages.length === 0
-                  ? el("p", { class: "hint" }, "Không có thư nào trong nhóm này.")
-                  : el("table", { class: "findings" },
-                      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Người gửi"), el("th", {}, "Tiêu đề"), el("th", {}, "Ngày"))),
-                      el("tbody", {}, cat.messages.map((m) => el("tr", { class: m.protected ? "blocked" : null },
-                        el("td", {}, m.protected ? "Giữ" : el("input", {
-                          type: "checkbox",
-                          checked: selected.has(m.id),
-                          onChange: (e) => {
-                            if (e.target.checked) selected.set(m.id, m.fromEmail + ": " + m.subject);
-                            else selected.delete(m.id);
-                            drawScanControls();
-                          },
-                        })),
-                        el("td", {}, m.fromEmail || m.from),
-                        el("td", {}, m.subject),
-                        el("td", {}, m.date)))))));
+            const selectable = msgs.filter((m) => !m.protected);
+            const selectableNoStar = selectable.filter((m) => !m.starred);
+            const allSelected = selectable.length > 0 && selectable.every((m) => selected.has(m.id));
+
+            const pickAllBtn = el("button", {
+              type: "button",
+              disabled: running || selectable.length === 0,
+              onClick: () => {
+                for (const m of selectable) selected.set(m.id, (m.fromEmail || m.from) + ": " + m.subject);
+                drawScanControls();
+                drawReport();
+              },
+            }, "Chọn cả trang (" + selectable.length + " thư)");
+
+            const pickNoStarBtn = el("button", {
+              type: "button",
+              disabled: running || selectableNoStar.length === 0,
+              onClick: () => {
+                selected.clear();
+                for (const m of selectableNoStar) selected.set(m.id, (m.fromEmail || m.from) + ": " + m.subject);
+                drawScanControls();
+                drawReport();
+              },
+            }, "Chọn nhanh trừ gắn sao (" + selectableNoStar.length + " thư)");
+
+            const clearSelBtn = el("button", {
+              type: "button",
+              disabled: running || selected.size === 0,
+              onClick: () => {
+                selected.clear();
+                drawScanControls();
+                drawReport();
+              },
+            }, "Bỏ chọn (" + selected.size + ")");
+
+            const masterChk = el("input", {
+              type: "checkbox",
+              checked: allSelected,
+              disabled: running || selectable.length === 0,
+              title: "Chọn / bỏ chọn toàn bộ thư trên trang này (trừ danh sách giữ lại)",
+              onChange: (e) => {
+                if (e.target.checked) {
+                  for (const m of selectable) selected.set(m.id, (m.fromEmail || m.from) + ": " + m.subject);
+                } else {
+                  for (const m of selectable) selected.delete(m.id);
+                }
+                drawScanControls();
+                drawReport();
+              },
+            });
+
+            const bottomTrashBtn = el("button", {
+              type: "button",
+              class: "primary",
+              disabled: running || selected.size === 0,
+              onClick: () => void trashSelected(),
+            }, "Chuyển vào Thùng rác (" + selected.size + " thư)");
+
+            function syncSelectionUi() {
+              const allNow = selectable.length > 0 && selectable.every((m) => selected.has(m.id));
+              masterChk.checked = allNow;
+              clearSelBtn.textContent = "Bỏ chọn (" + selected.size + ")";
+              clearSelBtn.disabled = running || selected.size === 0;
+              bottomTrashBtn.textContent = "Chuyển vào Thùng rác (" + selected.size + " thư)";
+              bottomTrashBtn.disabled = running || selected.size === 0;
+              drawScanControls();
             }
+
+            const box = el("div", { class: "card" },
+              el("h4", {}, (report.scopeTitle || "Hộp thư") + " — hiển thị " + msgs.length + " thư (ước tính ~" + (report.totalEstimate || 0) + " thư)"),
+              el("div", { class: "row" }, pickAllBtn, pickNoStarBtn, clearSelBtn),
+              buildPagerBar(msgs));
+
+            if (msgs.length === 0) {
+              box.append(el("p", { class: "hint" }, "Không có thư nào trong phạm vi này."));
+            } else {
+              const startNum = pageIndex * 100;
+              box.append(el("table", { class: "findings" },
+                el("thead", {}, el("tr", {},
+                  el("th", {}, masterChk),
+                  el("th", {}, "#"),
+                  el("th", {}, "Người gửi"),
+                  el("th", {}, "Tiêu đề"),
+                  el("th", {}, "Dung lượng"),
+                  el("th", {}, "Ngày"))),
+                el("tbody", {}, msgs.map((m, idx) => {
+                  const toggleRow = (checked) => {
+                    if (m.protected) return;
+                    if (checked) selected.set(m.id, (m.fromEmail || m.from) + ": " + m.subject);
+                    else selected.delete(m.id);
+                    syncSelectionUi();
+                  };
+                  const chk = m.protected ? null : el("input", {
+                    type: "checkbox",
+                    checked: selected.has(m.id),
+                    disabled: running,
+                    onClick: (e) => e.stopPropagation(),
+                    onChange: (e) => toggleRow(e.target.checked),
+                  });
+                  const prefix = (m.starred ? "★ " : "") + (m.unread ? "[Mới] " : "");
+                  const subjNode = m.unread
+                    ? el("strong", {}, prefix + m.subject)
+                    : el("span", {}, prefix + m.subject);
+                  return el("tr", {
+                    class: m.protected ? "blocked" : null,
+                    onClick: () => {
+                      if (!chk || running) return;
+                      chk.checked = !chk.checked;
+                      toggleRow(chk.checked);
+                    },
+                  },
+                    el("td", {}, m.protected ? "Giữ" : chk),
+                    el("td", {}, String(startNum + idx + 1)),
+                    el("td", {}, m.fromEmail || m.from),
+                    el("td", {}, subjNode),
+                    el("td", {}, fmtSize(m.sizeEstimate)),
+                    el("td", {}, m.date));
+                }))));
+              box.append(el("div", { class: "row" }, bottomTrashBtn, buildPagerBar(msgs)));
+            }
+            tab.append(box);
           },
         },
         {
-          name: "Theo người gửi (Top gửi nhiều)",
+          name: "Theo người gửi (" + (report.topSenders ? report.topSenders.length : 0) + ")",
           render: (tab) => {
-            if (report.topSenders.length === 0) {
-              tab.append(el("p", { class: "hint" }, "Chưa có dữ liệu người gửi."));
+            if (!report.topSenders || report.topSenders.length === 0) {
+              tab.append(el("p", { class: "hint" }, "Chưa có dữ liệu người gửi trong 100 thư này."));
               return;
             }
             tab.append(el("table", { class: "findings" },
-              el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Người gửi"), el("th", {}, "Số thư mẫu"), el("th", {}, "Tiêu đề mẫu"))),
+              el("thead", {}, el("tr", {},
+                el("th", {}, ""),
+                el("th", {}, "Người gửi"),
+                el("th", {}, "Số thư trong trang này"),
+                el("th", {}, "Tiêu đề mẫu"))),
               el("tbody", {}, report.topSenders.map((s) => {
                 const allChecked = !s.protected && s.messageIds.length > 0 && s.messageIds.every((id) => selected.has(id));
                 return el("tr", { class: s.protected ? "blocked" : null },
                   el("td", {}, s.protected ? "Giữ" : el("input", {
                     type: "checkbox",
                     checked: allChecked,
+                    disabled: running,
                     onChange: (e) => {
                       for (let i = 0; i < s.messageIds.length; i++) {
                         const id = s.messageIds[i];
@@ -5323,7 +5528,7 @@ function renderGmail(container) {
                   })),
                   el("td", {}, s.email),
                   el("td", {}, String(s.count)),
-                  el("td", {}, s.sampleSubjects.join(" | ")));
+                  el("td", {}, (s.sampleSubjects || []).join(" | ")));
               }))));
           },
         },
