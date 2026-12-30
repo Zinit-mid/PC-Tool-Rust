@@ -5,6 +5,8 @@
 //! - Cài đặt (`InstallFileeFix`) và chuyển đổi (`FileeConvertFix`) đi qua [`crate::framework::FixExecutor`]
 //!   để đảm bảo Chế độ an toàn, xem trước, xác nhận, nút Dừng và nhật ký.
 
+#[cfg(windows)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
