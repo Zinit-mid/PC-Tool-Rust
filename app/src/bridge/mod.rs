@@ -6,6 +6,7 @@ pub mod cleanup;
 pub mod connect;
 pub mod defender;
 pub mod doctor;
+pub mod filee;
 pub mod disks;
 pub mod findings;
 pub mod fixes;

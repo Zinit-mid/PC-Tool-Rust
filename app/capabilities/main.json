@@ -200,6 +200,10 @@
     "allow-nhap-anh-vao-scan",
     "allow-xuat-pdf-ban-scan",
     "allow-thu-muc-scan-mac-dinh",
-    "allow-gui-ban-scan-sang-dt"
+    "allow-gui-ban-scan-sang-dt",
+    "allow-trang-thai-filee",
+    "allow-xem-truoc-cai-filee",
+    "allow-chon-file-filee",
+    "allow-xem-truoc-chuyen-filee"
   ]
 }

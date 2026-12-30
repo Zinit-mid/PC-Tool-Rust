@@ -2108,6 +2108,56 @@ fn show_startup_error() {
     let _ = PowerShellRunner::new(Duration::from_secs(600)).run(SCRIPT, &CancelToken::new());
 }
 
+#[tauri::command]
+fn trang_thai_filee() -> crate::bridge::filee::FileePageStatus {
+    crate::bridge::filee::status(&pctool_core::system::SystemProcessRunner)
+}
+
+#[tauri::command]
+fn xem_truoc_cai_filee(state: State<'_, AppState>) -> FixPreview {
+    crate::bridge::filee::preview_install(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+    )
+}
+
+#[tauri::command]
+async fn chon_file_filee(app: AppHandle) -> Result<Vec<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Chọn file để chuyển đổi (Filee)")
+        .blocking_pick_files()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for p in picked {
+        if let Some(t) = path_text(Some(p))? {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn xem_truoc_chuyen_filee(
+    state: State<'_, AppState>,
+    cac_file: Vec<String>,
+    dinh_dang_dich: String,
+    thu_muc_luu: Option<String>,
+    chat_luong: Option<u8>,
+    ghi_de: Option<bool>,
+) -> Result<FixPreview, String> {
+    crate::bridge::filee::preview_convert(
+        &state,
+        Arc::new(pctool_core::system::SystemProcessRunner),
+        cac_file,
+        dinh_dang_dich,
+        thu_muc_luu,
+        chat_luong,
+        ghi_de.unwrap_or(false),
+    )
+}
+
 pub fn run() {
     // Mốc 0 để đo thời gian mở app.
     pctool_core::perf::PerfTimer::since_process_start();
@@ -2400,6 +2450,10 @@ pub fn run() {
             xuat_pdf_ban_scan,
             thu_muc_scan_mac_dinh,
             gui_ban_scan_sang_dt,
+            trang_thai_filee,
+            xem_truoc_cai_filee,
+            chon_file_filee,
+            xem_truoc_chuyen_filee,
         ])
         .run(tauri::generate_context!());
 
