@@ -198,4 +198,8 @@ pub const COMMANDS: &[&str] = &[
     "xuat_pdf_ban_scan",
     "thu_muc_scan_mac_dinh",
     "gui_ban_scan_sang_dt",
+    "trang_thai_filee",
+    "xem_truoc_cai_filee",
+    "chon_file_filee",
+    "xem_truoc_chuyen_filee",
 ];

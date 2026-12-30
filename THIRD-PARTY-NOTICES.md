@@ -6,7 +6,8 @@ tauri-plugin-dialog (MIT/Apache-2.0).
 
 Chương trình chạy riêng, KHÔNG đóng gói kèm Tool PC (người dùng tự cài khi cần):
 FFmpeg (bản Gyan, LGPL/GPL), Tesseract OCR (Apache-2.0) và dữ liệu tessdata_fast (Apache-2.0),
-pdfium.dll (bblanchon/pdfium-binaries, BSD-3-Clause/Apache-2.0).
+pdfium.dll (bblanchon/pdfium-binaries, BSD-3-Clause/Apache-2.0),
+Filee (`KnifeLemon/Filee`, MIT — gọi qua `filee` CLI; các engine tùy chọn bên trong Filee giữ nguyên giấy phép gốc của từng engine).
 
 ## Dữ liệu lấy từ dự án khác
 

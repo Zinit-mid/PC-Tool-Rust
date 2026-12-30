@@ -292,7 +292,7 @@ function appBadge(name, icon) {
 const GROUPS = [
   { title: "Kiểm tra & sửa lỗi", items: ["status", "doctor", "notebook", "printer", "hardware", "disks", "devtest", "netspeed", "defender", "security"] },
   { title: "Dọn dẹp & ứng dụng", items: ["cleanup", "startup", "installer", "inventory", "uninstall"] },
-  { title: "Tài liệu & video", items: ["video", "pdf", "scanner", "connect"] },
+  { title: "Tài liệu & video", items: ["video", "pdf", "filee", "scanner", "connect"] },
   { title: "Cá nhân & Đám mây (Có khóa)", items: ["github", "gdrive", "gmail"] },
   { title: "Khác", items: ["tasks", "settings"] },
 ];
@@ -315,6 +315,7 @@ const PAGES = {
   uninstall: { name: "Gỡ ứng dụng", desc: "Chương trình, ứng dụng Store, tàn dư (chỉ cách ly).", render: renderUninstall },
   video: { name: "Cắt / ghép video", desc: "Cắt, ghép, đổi định dạng video và trích xuất MP3.", render: renderVideo },
   pdf: { name: "PDF & tài liệu", desc: "Xem file, đọc chữ (OCR), chuyển Word ↔ PDF, tách trang, ghép file và xoay PDF.", render: renderPdf },
+  filee: { name: "Đổi định dạng file (Filee)", desc: "Chuyển đổi 300+ định dạng (ảnh, tài liệu, âm thanh, video, nén...) offline qua Filee CLI.", render: renderFilee },
   scanner: { name: "Scan từ máy in / máy scan", desc: "Hỗ trợ đa hãng (HP, Canon, Epson, Brother, Ricoh, Xerox, Kyocera, Fujitsu...) qua USB/WIA và Wi-Fi eSCL; có bảng kiểm tra xem trước và scan lại từng trang.", render: renderScanner },
   connect: { name: "Kết nối điện thoại", desc: "Truyền PDF và ảnh 2 chiều với CAMSCAN Android trong mạng LAN / Wi-Fi qua mã QR.", render: renderConnect },
   github: { name: "Dọn dẹp kho GitHub", desc: "Quét Releases & Artifacts, giữ lại X bản mới nhất, xóa an toàn (cần mở khóa).", render: renderGitHub },
