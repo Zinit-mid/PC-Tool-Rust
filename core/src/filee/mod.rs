@@ -183,39 +183,79 @@ pub fn validate_quality(quality: Option<u8>) -> Result<Option<u8>, Error> {
 
 // ---------------------------------------------------------------- Tìm & kiểm tra filee
 
-/// Tìm đường dẫn `filee.exe` (ưu tiên thư mục cài đặt phổ biến trên Windows, sau đó đến PATH).
+/// Tên file thực thi CLI của Filee.
+///
+/// QUAN TRỌNG trên Windows: `Filee.exe` là ứng dụng giao diện (mở cửa sổ riêng), còn `filee-cli.exe`
+/// mới là bản dòng lệnh chạy ngầm không mở cửa sổ. Tuyệt đối không gọi `filee.exe` / `Filee.exe`.
+const CLI_EXE_NAME: &str = if cfg!(windows) {
+    "filee-cli.exe"
+} else {
+    "filee"
+};
+
+/// Dò `filee-cli.exe` (hoặc `filee` trên Unix) từ danh sách thư mục cài đặt và các thư mục trong `PATH`.
+///
+/// Filee Setup đặt shim `cli\filee.cmd` vào `PATH`, còn `filee-cli.exe` nằm ngay thư mục cha của `cli`.
+fn find_cli_in_dirs(
+    install_dirs: &[PathBuf],
+    path_dirs: &[PathBuf],
+    cli_name: &str,
+) -> Option<PathBuf> {
+    for dir in install_dirs {
+        let exe = dir.join(cli_name);
+        if exe.is_file() {
+            return Some(exe);
+        }
+    }
+    for dir in path_dirs {
+        let direct = dir.join(cli_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        // Shim `cli\filee.cmd` -> `..\filee-cli.exe`
+        if dir.join("filee.cmd").is_file() {
+            if let Some(parent) = dir.parent() {
+                let sibling = parent.join(cli_name);
+                if sibling.is_file() {
+                    return Some(sibling);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Tìm đường dẫn CLI của Filee (`filee-cli.exe` trên Windows, không bao giờ gọi GUI `Filee.exe`).
 pub fn find_filee_executable() -> String {
-    let exe_name = if cfg!(windows) { "filee.exe" } else { "filee" };
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut install_dirs: Vec<PathBuf> = Vec::new();
 
     #[cfg(windows)]
     {
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            candidates.push(Path::new(&local).join("Programs").join("Filee").join(exe_name));
-            candidates.push(
-                Path::new(&local)
-                    .join("Microsoft")
-                    .join("WinGet")
-                    .join("Links")
-                    .join(exe_name),
-            );
-        }
         if let Ok(pf) = std::env::var("ProgramFiles") {
-            candidates.push(Path::new(&pf).join("Filee").join(exe_name));
+            install_dirs.push(Path::new(&pf).join("Filee"));
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            install_dirs.push(Path::new(&local).join("Programs").join("Filee"));
+            install_dirs.push(Path::new(&local).join("Filee").join("current"));
+        }
+        if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+            install_dirs.push(Path::new(&pf86).join("Filee"));
         }
     }
 
-    for path in candidates {
-        if path.is_file() {
-            return path.to_string_lossy().into_owned();
-        }
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+
+    if let Some(found) = find_cli_in_dirs(&install_dirs, &path_dirs, CLI_EXE_NAME) {
+        return found.to_string_lossy().into_owned();
     }
 
-    exe_name.to_string()
+    CLI_EXE_NAME.to_string()
 }
 
-/// Kiểm tra `filee` đã cài chưa và lấy phiên bản.
+/// Kiểm tra `filee-cli` đã cài chưa và lấy phiên bản.
 pub fn check_status(runner: &dyn ProcessRunner, cancel: &CancelToken) -> FileeStatus {
     let exe = find_filee_executable();
     let out = match runner.run(&exe, &["version"], QUICK_TIMEOUT, cancel) {
@@ -278,7 +318,7 @@ impl Fix for InstallFileeFix {
 
     fn actions(&self) -> Vec<String> {
         vec![
-            "Cài đặt công cụ Filee (mã gói winget: KnifeLemon.Filee, giấy phép MIT) để chuyển đổi 300+ định dạng file offline."
+            "Cài đặt công cụ Filee (mã gói winget: KnifeLemon.Filee, giấy phép MIT) ở chế độ im lặng, không tự mở cửa sổ riêng, để Tool PC gọi ngầm qua filee-cli.exe."
                 .to_string(),
         ]
     }
@@ -306,6 +346,8 @@ impl Fix for InstallFileeFix {
                 "-e",
                 "--accept-package-agreements",
                 "--accept-source-agreements",
+                "--override",
+                "/VERYSILENT /SUPPRESSMSGBOXES /NOLAUNCH /MERGETASKS=!startup,!desktopicon",
             ],
             INSTALL_TIMEOUT,
             cancel,
@@ -565,6 +607,38 @@ mod tests {
     }
 
     #[test]
+    fn find_cli_ignores_gui_exe_and_resolves_cli_shim() {
+        let root = std::env::temp_dir().join(format!(
+            "pctool_filee_find_{}",
+            std::process::id()
+        ));
+        let cli_dir = root.join("cli");
+        std::fs::create_dir_all(&cli_dir).unwrap();
+        // Chỉ có Filee.exe (GUI) -> tuyệt đối không được chọn.
+        std::fs::write(root.join("Filee.exe"), b"gui").unwrap();
+        assert_eq!(
+            find_cli_in_dirs(std::slice::from_ref(&root), &[], "filee-cli.exe"),
+            None
+        );
+
+        // Có filee-cli.exe bên cạnh Filee.exe và shim cli\filee.cmd trong PATH.
+        let cli_exe = root.join("filee-cli.exe");
+        std::fs::write(&cli_exe, b"cli").unwrap();
+        std::fs::write(cli_dir.join("filee.cmd"), b"@echo off").unwrap();
+
+        assert_eq!(
+            find_cli_in_dirs(std::slice::from_ref(&root), &[], "filee-cli.exe"),
+            Some(cli_exe.clone())
+        );
+        assert_eq!(
+            find_cli_in_dirs(&[], std::slice::from_ref(&cli_dir), "filee-cli.exe"),
+            Some(cli_exe)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn install_filee_fix_runs_winget_with_exact_id() {
         let runner = Arc::new(FakeProcessRunner::ok("Successfully installed"));
         let fix = InstallFileeFix::new(runner.clone());
@@ -574,6 +648,8 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].program, "winget");
         assert!(calls[0].args.contains(&"KnifeLemon.Filee".to_string()));
+        assert!(calls[0].args.contains(&"--override".to_string()));
+        assert!(calls[0].args.iter().any(|a| a.contains("/NOLAUNCH")));
     }
 
     #[test]
